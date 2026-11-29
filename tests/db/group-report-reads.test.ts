@@ -53,7 +53,7 @@ describe('Module 20: listAssignmentsOfGroupForReport (real MariaDB)', () => {
           { id: randomUUID(), groupId, student, school, org, actor, assignedAt: new Date(`${assignedAt}Z`), unassignedAt: unassignedAt ? new Date(`${unassignedAt}Z`) : null, endReason: unassignedAt ? 'MOVED' : null, active: unassignedAt ? null : 1 },
         );
       await assign(group, a, '2026-09-05T08:00:00.000', null); // still in the group
-      await assign(group, b, '2026-09-05T08:00:00.000', '2026-10-10T08:00:00.000'); // moved out in October
+      await assign(group, b, '2026-09-05T09:00:00.000', '2026-10-10T08:00:00.000'); // moved out in October (an hour after a, so the order is not decided by the random id)
       await assign(group, c, '2026-11-12T08:00:00.000', null); // joined in November
       await assign(other, d, '2026-09-05T08:00:00.000', null); // another group
 

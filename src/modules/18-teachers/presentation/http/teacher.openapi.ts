@@ -26,8 +26,7 @@ const schoolManager = (permissionId: string, scope: string): AuthorizationDoc =>
 const NOT_ALLOWED: ErrorDoc = { status: 403, codes: ['ACCESS_DENIED', 'PASSWORD_CHANGE_REQUIRED'], description: 'The caller lacks the permission or the scope (no reason is given), or the account must first change its initial password.' };
 const notFound: ErrorDoc = { status: 404, codes: ['TEACHER_NOT_FOUND'], description: 'The Teacher does not exist.' };
 
-const teacherSchema = s.object(
-  {
+const teacherProperties = {
     id: s.uuid(),
     userId: s.uuid({ description: 'The login account (Module 08).' }),
     organizationId: s.uuid({ description: 'The organization of the school that registered the Teacher. Never changes.' }),
@@ -36,8 +35,16 @@ const teacherSchema = s.object(
     schoolIds: s.array(s.uuid(), { description: 'The schools the Teacher is currently linked to (all in the same organization).' }),
     createdAt: s.dateTime(),
     updatedAt: s.dateTime(),
+};
+const teacherRequired = ['id', 'userId', 'organizationId', 'name', 'phone', 'schoolIds', 'createdAt', 'updatedAt'];
+const teacherSchema = s.object(teacherProperties, teacherRequired);
+
+const teacherListItemSchema = s.object(
+  {
+    ...teacherProperties,
+    groupsCount: s.integer({ minimum: 0, description: 'The ACTIVE groups this Teacher teaches in THIS school (the school of the list); 0 when none. Counted from the groups themselves (never inflated by joins) and limited to the school the caller was authorized for.', example: 3 }),
   },
-  ['id', 'userId', 'organizationId', 'name', 'phone', 'schoolIds', 'createdAt', 'updatedAt'],
+  [...teacherRequired, 'groupsCount'],
 );
 
 const linkSchema = s.object(
@@ -144,7 +151,7 @@ export const teacherApiDoc: ModuleApiDoc = {
       authorization: schoolManager(TeacherPermissions.LIST, 'The school in the path (the caller must be its active manager).'),
       pathParams: schoolIdParam,
       query: listQueryParameters(TEACHER_LIST_SPEC),
-      success: { status: 200, description: 'A page of Teachers.', paginated: true, data: ref('Teacher'), example: teacherExample() },
+      success: { status: 200, description: 'A page of Teachers, each with `groupsCount`.', paginated: true, data: ref('TeacherListItem'), example: teacherExample({ groupsCount: 3 }) },
       errors: [NOT_ALLOWED],
     },
     {
@@ -178,6 +185,7 @@ export const teacherApiDoc: ModuleApiDoc = {
   ],
   schemas: {
     Teacher: teacherSchema,
+    TeacherListItem: teacherListItemSchema,
     TeacherSchoolLink: linkSchema,
     TeacherRegistration: s.object(
       {

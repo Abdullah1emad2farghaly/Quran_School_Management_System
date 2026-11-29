@@ -13,8 +13,7 @@ export function serializeSchool(s: SchoolDto) {
     status: s.status,
     organizationId: s.organizationId,
     countryId: s.countryId,
-    governorateId: s.governorateId,
-    centerName: s.centerName,
+    administrativeUnitId: s.administrativeUnitId,
     villageName: s.villageName,
     gps: { latitude: s.latitude, longitude: s.longitude, accuracyMeters: s.gpsAccuracyMeters },
     createdBy: s.createdBy,
@@ -58,7 +57,7 @@ export function serializeOrganization(o: OrganizationDto) {
     name: o.name,
     status: o.status,
     countryId: o.countryId,
-    address: { governorateId: o.governorateId, centerName: o.centerName, villageName: o.villageName },
+    address: { administrativeUnitId: o.administrativeUnitId, villageName: o.villageName },
     createdAt: o.createdAt.toISOString(),
     updatedAt: o.updatedAt.toISOString(),
   };

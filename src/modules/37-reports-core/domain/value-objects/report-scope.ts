@@ -27,6 +27,8 @@ export type ReportScopeDenialReason =
   /** The role may report but the user currently has no assignment to report on (no organization, school, group, child or geographic area). */
   | 'NO_CURRENT_ASSIGNMENT'
   /** The geographic manager role exists but its area assignment is not stored anywhere yet, so no area can be proven: deny. */
-  | 'GEOGRAPHIC_ASSIGNMENT_UNAVAILABLE';
+  | 'GEOGRAPHIC_ASSIGNMENT_UNAVAILABLE'
+  /** The role acts in an ENTITY (organization, school, region assignment) but the session has none selected: no scope until the client selects one (never "everything the user has"). */
+  | 'NO_ACTIVE_ENTITY';
 
 export const isEmptyScope = (scope: ReportScope): boolean => scope.kind === 'NONE';

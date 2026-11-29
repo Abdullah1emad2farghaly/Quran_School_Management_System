@@ -36,7 +36,7 @@ describe('Module 21 authorization (approved: all authenticated users may read; n
     expect(policy).toBeDefined();
     expect(policy.scope).toBe('UNSCOPED');
     expect([...policy.roles].sort()).toEqual([...ASSIGNABLE_ROLE_CODES].sort());
-    expect(ASSIGNABLE_ROLE_CODES.length).toBeGreaterThanOrEqual(9);
+    expect(ASSIGNABLE_ROLE_CODES.length).toBeGreaterThanOrEqual(7); // 0.65.0: ONE generic REGION_MANAGER replaced the three level-specific administrative roles
     expect(ROLE_CODES.filter((r) => !(ASSIGNABLE_ROLE_CODES as readonly string[]).includes(r))).toEqual(['STUDENT']); // a Student has no account, so no permission
     expect(Object.values(QuranPermissions)).toEqual(['quran.structure.read']);
   });

@@ -53,12 +53,12 @@ afterAll(async () => {
 });
 
 describe('organizations schema (migration)', () => {
-  it('has the approved columns, unique code and unique NAME (the V1 single-organization guard is gone), and the geography foreign keys (country and governorate only: center and village are free text)', async () => {
+  it('has the approved columns, unique code and unique NAME (the V1 single-organization guard is gone), and the administrative-geography foreign keys (country, and the composite unit+country; the old governorate/center/village columns are legacy and unconstrained)', async () => {
     const columns = await sequelize.query<{ COLUMN_NAME: string }>(
       "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'organizations' ORDER BY ORDINAL_POSITION",
       { type: QueryTypes.SELECT },
     );
-    expect(columns.map((c) => c.COLUMN_NAME)).toEqual(['id', 'code', 'name', 'status', 'country_id', 'governorate_id', 'center_name', 'village_name', 'v1_single_guard', 'created_at', 'updated_at']);
+    expect(columns.map((c) => c.COLUMN_NAME)).toEqual(['id', 'code', 'name', 'status', 'country_id', 'administrative_unit_id', 'governorate_id', 'center_name', 'village_name', 'v1_single_guard', 'created_at', 'updated_at']);
 
     const unique = await sequelize.query<{ INDEX_NAME: string }>(
       "SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'organizations' AND NON_UNIQUE = 0",
@@ -70,7 +70,7 @@ describe('organizations schema (migration)', () => {
       "SELECT COLUMN_NAME, REFERENCED_TABLE_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'organizations' AND REFERENCED_TABLE_NAME IS NOT NULL",
       { type: QueryTypes.SELECT },
     );
-    expect(fks.map((f) => `${f.COLUMN_NAME}>${f.REFERENCED_TABLE_NAME}`).sort()).toEqual(['country_id>countries', 'governorate_id>governorates']);
+    expect(fks.map((f) => `${f.COLUMN_NAME}>${f.REFERENCED_TABLE_NAME}`).sort()).toEqual(['administrative_unit_id>administrative_units', 'country_id>administrative_countries', 'country_id>administrative_units']); // the composite (unit, country) FK has two columns; the old governorate FK is gone
 
     const [name] = await sequelize.query<{ CHARACTER_SET_NAME: string }>(
       "SELECT CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'organizations' AND COLUMN_NAME = 'name'",

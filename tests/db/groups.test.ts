@@ -15,8 +15,8 @@ import { OutboxService, SequelizeOutboxStore } from '../../src/modules/06-domain
 import { BcryptPasswordHasher, IdentityService, SequelizeUserRepository } from '../../src/modules/08-identity-core/public';
 import { PermissionRegistry, RoleService, SequelizeRoleAssignmentRepository } from '../../src/modules/09-roles-permissions/public';
 import { OrganizationService, SequelizeOrganizationAdminRepository, SequelizeOrganizationRepository } from '../../src/modules/13-organization-core/public';
-import { GeographyService, SequelizeGeographyRepository } from '../../src/modules/14-geography/public';
-import { UnifiedAddressService } from '../../src/modules/15-unified-address/public';
+import { AdministrativeGeographyService, SequelizeAdministrativeGeographyRepository } from '../../src/modules/41-administrative-geography/public';
+import { createAdministrativeUnitFixture, randomIso } from '../helpers/db-administrative-unit';
 import { SchoolService, SequelizeSchoolCodeSequence, SequelizeSchoolManagerRepository, SequelizeSchoolRepository } from '../../src/modules/16-schools/public';
 import { ParentService, SequelizeParentRepository, SequelizeParentSchoolLinkRepository } from '../../src/modules/17-parents/public';
 
@@ -30,7 +30,6 @@ const outbox = new OutboxService(new SequelizeOutboxStore(sequelize));
 const identity = new IdentityService({ repository: new SequelizeUserRepository(sequelize), hasher: new BcryptPasswordHasher(4), unitOfWork: uow, outbox });
 const roleService = new RoleService({ repository: new SequelizeRoleAssignmentRepository(sequelize), identity, permissions: new PermissionRegistry(), unitOfWork: uow, outbox });
 const organizations = new OrganizationService({ repository: new SequelizeOrganizationRepository(sequelize), admins: new SequelizeOrganizationAdminRepository(sequelize), unitOfWork: uow, outbox });
-const geography = new GeographyService(new SequelizeGeographyRepository(sequelize));
 
 class Rollback extends Error {}
 const swallowRollback = (error: unknown) => {
@@ -78,12 +77,8 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failL
       };
 
       const stamp = String(Math.floor(Math.random() * 90000) + 10000);
-      const country = randomUUID();
-      const gov = randomUUID();
-      const governorateName = `محافظة آباء ${stamp}`;
-      await run(`INSERT INTO countries (id, code, name, status, created_at, updated_at) VALUES (:id, :code, :name, 'ACTIVE', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`, { id: country, code: `CNT-6${stamp}`, name: `دولة آباء ${stamp}` });
-      await run(`INSERT INTO governorates (id, code, name, status, country_id, created_at, updated_at) VALUES (:id, :code, :name, 'ACTIVE', :country, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`, { id: gov, code: `GOV-6${stamp}`, name: governorateName, country });
-      const organization = await organizations.createOrganization({ name: `Students DB test organization ${stamp}`, countryId: country, governorateId: gov }, tx);
+      const adminFx = await createAdministrativeUnitFixture(run, { ...randomIso() }); // the organization's country and unit (Module 41); the parents' addresses follow the school's unit
+      const organization = await organizations.createOrganization({ name: `Students DB test organization ${stamp}`, countryId: adminFx.countryId, administrativeUnitId: adminFx.unitId }, tx);
 
       let phone = Math.floor(Math.random() * 40000);
       const newUser = async (role?: string) => {
@@ -109,7 +104,6 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failL
           }
         },
       };
-      const address = new UnifiedAddressService({ geography, organizations });
       const schools = new SchoolService({
         repository: new SequelizeSchoolRepository(sequelize),
         managers: new SequelizeSchoolManagerRepository(sequelize),
@@ -117,13 +111,13 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failL
         unitOfWork: savepointUnitOfWork,
         outbox,
         organizations,
-        address,
+        administrativeUnits: new AdministrativeGeographyService({ repository: new SequelizeAdministrativeGeographyRepository(sequelize) }),
         identity,
         roles: roleService,
         generateApplicantPassword: () => 'Qx7mK2pL9vTn',
       });
       const newSchool = async (name: string) => {
-        const created = await schools.createSchool({ actorId: admin, organizationId: organization.id, name: `${name} ${stamp}`, governorateId: gov, gps }, tx);
+        const created = await schools.createSchool({ actorId: admin, organizationId: organization.id, name: `${name} ${stamp}`, administrativeUnitId: adminFx.unitId, gps }, tx);
         await schools.approveSchool(created.id, admin, tx);
         return created;
       };
@@ -138,7 +132,6 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failL
         parents: new SequelizeParentRepository(sequelize),
         links: new SequelizeParentSchoolLinkRepository(sequelize),
         schools,
-        address,
         identity,
         roles: roleService,
         studentDependencies: { countStudentsOfParentInSchool: (parentId, schoolId, t) => students!.countStudentsOfParentInSchool(parentId, schoolId, t) },
@@ -148,7 +141,7 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failL
       const studentRepo = new SequelizeStudentRepository(sequelize);
       students = new StudentService({ students: studentRepo, schools, parents, unitOfWork: savepointUnitOfWork, outbox });
       const newParent: Fixture['newParent'] = async (schoolId, name = 'أحمد محمد علي') => {
-        const result = await parents.registerParent({ schoolId, name, phone: phoneOf(), address: { kind: 'raw', text: `${governorateName} / سمالوط / برمشا` } }, manager, tx);
+        const result = await parents.registerParent({ schoolId, name, phone: phoneOf(), villageName: 'برمشا' }, manager, tx);
         return result.parent;
       };
       // The real Groups guard is installed lazily, exactly like src/config/teachers.ts does.
@@ -167,12 +160,15 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failL
         identity,
         roles: roleService,
         parents,
-        groupDependencies: { countGroupsOfTeacherInSchool: (teacherId, schoolId, t) => groups!.countGroupsOfTeacherInSchool(teacherId, schoolId, t) },
+        groupDependencies: {
+          countGroupsOfTeacherInSchool: (teacherId, schoolId, t) => groups!.countGroupsOfTeacherInSchool(teacherId, schoolId, t),
+          countGroupsOfTeachersInSchool: (teacherIds, schoolId, t) => groups!.countGroupsOfTeachersInSchool(teacherIds, schoolId, t),
+        },
         unitOfWork: savepointUnitOfWork,
         outbox,
       });
       const groupRepo = new SequelizeGroupRepository(sequelize);
-      groups = new GroupService({ groups: groupRepo, schools, teachers, students, unitOfWork: savepointUnitOfWork, outbox });
+      groups = new GroupService({ groups: groupRepo, schools, teachers, students, unitOfWork: savepointUnitOfWork, outbox, access: { canManage: (query, t) => schools.isSchoolManager(query.userId, query.schoolId, t) } });
       const newTeacher: Fixture['newTeacher'] = async (schoolId, name = 'خالد أحمد حسن') => (await teachers.registerTeacher({ schoolId, name, phone: phoneOf() }, manager, tx)).teacher;
       const newStudent: Fixture['newStudent'] = async (schoolId, parentId, over = {}) =>
         students!.registerStudent({ schoolId, parentId, fullName: 'عمر أحمد محمد', nationalId: nationalIdOf(), ...over }, manager, tx);
@@ -402,6 +398,36 @@ describe('GroupService against the real database', () => {
       expect((await groups.listGroupsOfSchool(school.id, { status: ['ARCHIVED'], page: { page: 1, pageSize: 10 } }, tx)).items.map((g) => g.id)).toEqual([b.id]);
       const { userId } = (await groups['teachers'].findById(teacher.id, tx))!;
       expect((await groups.listOwnGroups(userId, { page: 1, pageSize: 10 }, 'asc', tx)).items.map((g) => g.name)).toEqual(['ج']);
+    });
+  });
+
+  it('studentsCount, groupsCount and the Teacher\'s groups come from single grouped queries and are never inflated by joins', async () => {
+    await withFixture(async ({ tx, groups, teachers, newTeacher, newParent, newStudent, newGroup, school, school2, manager }) => {
+      const teacher = await newTeacher(school.id);
+      const idle = await newTeacher(school.id, 'سعيد حسن محمود');
+      const g1 = await newGroup(school.id, { name: 'أ', teacherId: teacher.id });
+      const g2 = await newGroup(school.id, { name: 'ب', teacherId: teacher.id });
+      const g3 = await newGroup(school.id, { name: 'ج' });
+      const parent = await newParent(school.id);
+      const students = [await newStudent(school.id, parent.id), await newStudent(school.id, parent.id), await newStudent(school.id, parent.id)];
+      for (const s of students) await groups.assignStudent(g1.id, s.id, manager, tx);
+      await groups.moveStudent(g1.id, students[0]!.id, g2.id, manager, tx); // an ended period must not be counted
+
+      const list = await groups.listGroupsOfSchool(school.id, { sort: 'name', direction: 'asc', page: { page: 1, pageSize: 10 } }, tx);
+      expect(list.items.map((g) => [g.name, g.studentsCount])).toEqual([['أ', 2], ['ب', 1], ['ج', 0]]);
+      expect((await groups.getGroup(g3.id, tx)).studentsCount).toBe(0);
+
+      const counts = await groups.countGroupsOfTeachersInSchool([teacher.id, idle.id], school.id, tx);
+      expect([counts.get(teacher.id), counts.get(idle.id)]).toEqual([2, 0]); // 3 students per group never multiply the count
+      expect((await groups.countGroupsOfTeachersInSchool([teacher.id], school2.id, tx)).get(teacher.id)).toBe(0); // another school
+      const teachersList = await teachers.listTeachersOfSchool({ schoolId: school.id, sort: 'createdAt', direction: 'asc', page: { page: 1, pageSize: 10 } }, tx);
+      expect(Object.fromEntries(teachersList.items.map((x) => [x.id, x.groupsCount]))).toEqual({ [teacher.id]: 2, [idle.id]: 0 });
+
+      await groups.archiveGroup(g2.id, null, manager, tx);
+      const viewer = { userId: manager, role: 'SCHOOL_MANAGER' as const };
+      expect((await groups.listGroupsOfTeacher(teacher.id, { page: { page: 1, pageSize: 10 } }, viewer, tx)).items.map((g) => [g.id, g.studentsCount])).toEqual([[g1.id, 2]]);
+      expect((await groups.listGroupsOfTeacher(teacher.id, { status: ['ACTIVE', 'ARCHIVED'], sort: 'name', direction: 'desc', page: { page: 1, pageSize: 1 } }, viewer, tx))).toMatchObject({ total: 2, totalPages: 2 });
+      expect((await groups.listGroupsOfTeacher(idle.id, { page: { page: 1, pageSize: 10 } }, viewer, tx)).total).toBe(0);
     });
   });
 });

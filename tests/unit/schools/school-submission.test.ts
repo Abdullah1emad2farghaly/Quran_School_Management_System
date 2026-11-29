@@ -14,7 +14,7 @@ describe('public school submission: the applicant account', () => {
     expect(t.users.rows.size).toBe(usersBefore + 1);
     const user = (await t.identity.findByPhone('+201012345678'))!; // normalized to E.164
     expect(user).toMatchObject({ id: result.applicant.userId, isActive: true });
-    expect(result.school).toMatchObject({ status: 'PENDING', createdBy: user.id, applicantUserId: user.id, applicantName: 'أحمد محمد علي', decidedBy: null, organizationId: t.org.id, countryId: t.country.id });
+    expect(result.school).toMatchObject({ status: 'PENDING', createdBy: user.id, applicantUserId: user.id, applicantName: 'أحمد محمد علي', decidedBy: null, organizationId: t.org.id, countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId });
     expect(result.school).not.toHaveProperty('type');
     expect(await t.activeRoles(user.id)).toEqual([]); // no role at all: not MAIN_ADMIN, not ORGANIZATION_MANAGER, not SCHOOL_MANAGER
     expect(await t.service.isSchoolManager(user.id, result.school.id)).toBe(false);
@@ -22,11 +22,12 @@ describe('public school submission: the applicant account', () => {
     expect(t.events()).toEqual(expect.arrayContaining(['UserCreated', 'SchoolCreated']));
   });
 
-  it('takes the free-text address like every other school', async () => {
+  it('takes the administrative unit and the free-text locality like every other school', async () => {
     const t = await createSchoolsHarness();
-    const result = await t.service.submitSchool({ ...t.form(), centerName: 'مركز غير مسجل', villageName: 'قرية غير مسجلة' });
-    expect(result.school).toMatchObject({ centerName: 'مركز غير مسجل', villageName: 'قرية غير مسجلة' });
-    expect(await codeOf(t.service.submitSchool({ ...t.form({ phone: '01055555555', schoolName: 'x' }), villageName: 'قرية' }))).toBe('INVALID_PARENT_ADDRESS');
+    const result = await t.service.submitSchool({ ...t.form(), villageName: 'قرية غير مسجلة' });
+    expect(result.school).toMatchObject({ administrativeUnitId: t.defaultUnitId, villageName: 'قرية غير مسجلة' });
+    expect(await codeOf(t.service.submitSchool({ ...t.form({ phone: '01055555555', schoolName: 'x' }), villageName: 'x'.repeat(201) }))).toBe('INVALID_PARENT_ADDRESS');
+    expect(await codeOf(t.service.submitSchool({ ...t.form({ phone: '01066666666', schoolName: 'y' }), administrativeUnitId: undefined }))).toBe('SCHOOL_ADMINISTRATIVE_UNIT_REQUIRED');
   });
 
   it('the new account is created with the password the applicant typed: they can log in with it, the phone-derived password does not work, and it is never returned', async () => {
@@ -107,7 +108,7 @@ describe('public school submission: the applicant account', () => {
     expect(t.users.rows.size).toBe(usersBefore);
     expect(t.codes.last).toBe(codeBefore);
     // an invalid address fails after the account was created inside the transaction: it is rolled back as well
-    expect(await codeOf(t.service.submitSchool({ ...t.form({ phone: '01033333333', schoolName: 'other' }), governorateId: 'no-such-governorate' }))).toBe('PARENT_ADDRESS_GOVERNORATE_NOT_FOUND');
+    expect(await codeOf(t.service.submitSchool({ ...t.form({ phone: '01033333333', schoolName: 'other' }), administrativeUnitId: '00000000-0000-4000-8000-000000000000' }))).toBe('ADMINISTRATIVE_UNIT_NOT_FOUND');
     expect(await t.identity.findByPhone('+201033333333')).toBeUndefined();
     expect(t.users.rows.size).toBe(usersBefore);
   });

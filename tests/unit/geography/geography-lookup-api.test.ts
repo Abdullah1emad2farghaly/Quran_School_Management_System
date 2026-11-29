@@ -16,7 +16,7 @@ async function build() {
   const app = express();
   app.use(requestContextMiddleware);
   app.use(express.json());
-  app.use(GEO, createGeographyRouter({ getGeography: () => t.geography, getOrganizations: () => t.organizations }));
+  app.use(GEO, createGeographyRouter({ getGeography: () => t.geography, getOrganizations: () => t.legacyOrganizations }));
   app.use(notFoundHandler);
   app.use(errorHandler);
   return { app, t };
@@ -59,7 +59,7 @@ describe('GET /geography/countries and /geography/governorates (public registrat
 
   it('governorates by organizationId: the country is DERIVED from the organization (never from the client)', async () => {
     const { app, t } = await build();
-    const french = await t.newOrganization('Maison du Coran', t.france.id, t.paris.id);
+    const french = await t.newOrganization('Maison du Coran', t.adminFrance, t.unitIdOf('V1', 'FR'));
     const res = await request(app).get(`${GEO}/governorates`).query({ organizationId: french.id });
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual([{ id: t.paris.id, name: t.paris.name }]);

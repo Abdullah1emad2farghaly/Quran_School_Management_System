@@ -25,7 +25,7 @@ export interface AttendanceAuthorizationDeps {
 export function registerAttendanceAuthorization(deps: AttendanceAuthorizationDeps): void {
   deps.policies.register({ code: AttendancePermissions.RECORD_STUDENTS, roles: ['TEACHER'], scope: 'MANAGEMENT' });
   deps.policies.register({ code: AttendancePermissions.CHECK_IN_TEACHER, roles: ['TEACHER'], scope: 'MANAGEMENT' });
-  deps.policies.register({ code: AttendancePermissions.CORRECT, roles: ['SCHOOL_MANAGER'], scope: 'MANAGEMENT' });
-  deps.policies.register({ code: AttendancePermissions.READ_SESSION, roles: ['SCHOOL_MANAGER', 'TEACHER'], scope: 'MANAGEMENT' });
-  deps.policies.register({ code: AttendancePermissions.READ_STUDENT, roles: ['SCHOOL_MANAGER', 'PARENT'], scope: 'MANAGEMENT' });
+  deps.policies.register({ code: AttendancePermissions.CORRECT, roles: ['SCHOOL_MANAGER', 'REGION_MANAGER'], scope: 'MANAGEMENT' });
+  deps.policies.register({ code: AttendancePermissions.READ_SESSION, roles: ['SCHOOL_MANAGER', 'REGION_MANAGER', 'TEACHER'], scope: 'MANAGEMENT' });
+  deps.policies.register({ code: AttendancePermissions.READ_STUDENT, roles: ['SCHOOL_MANAGER', 'REGION_MANAGER', 'PARENT'], scope: 'MANAGEMENT' });
 }

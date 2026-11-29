@@ -5,7 +5,7 @@ type Harness = Awaited<ReturnType<typeof createSchoolsHarness>>;
 const NAME = 'أحمد محمد علي';
 const orgForm = (t: Harness, over: { phone?: string; applicantName?: unknown; orgName?: string } = {}) => ({
   applicant: { name: 'applicantName' in over ? over.applicantName : NAME, phone: over.phone ?? '01012345678', password: 'Pass1234' },
-  organization: { name: over.orgName ?? 'دار القرآن', countryId: t.country.id, governorateId: t.gov.id },
+  organization: { name: over.orgName ?? 'دار القرآن', administrativeUnitId: t.defaultUnitId },
 });
 
 describe('the personal name must be EXACTLY three parts (organization creator, school applicant)', () => {
@@ -65,7 +65,7 @@ describe('the personal name is stored on the ACCOUNT (users.full_name), not only
     expect((await t.identity.findById(user.id))!.fullName).toBeNull();
     const phone = (await t.identity.findById(user.id))!.phone;
     const submit = (name: string, schoolName: string) =>
-      t.service.submitSchool({ applicant: { name, phone }, organizationId: t.org.id, name: schoolName, governorateId: t.gov.id, gps, authenticatedUserId: user.id });
+      t.service.submitSchool({ applicant: { name, phone }, organizationId: t.org.id, name: schoolName, administrativeUnitId: t.defaultUnitId, gps, authenticatedUserId: user.id });
     await submit(NAME, 'مدرسة أ');
     expect((await t.identity.findById(user.id))!.fullName).toBe(NAME);
     await submit(' أحمد  محمد علي ', 'مدرسة ب');
@@ -81,7 +81,7 @@ describe('the personal name is stored on the ACCOUNT (users.full_name), not only
       applicant: { name: 'محمود خالد سعيد', phone: '01012345678' },
       organizationId: result.organization.id,
       name: 'مدرسة ج',
-      governorateId: t.gov.id,
+      administrativeUnitId: t.defaultUnitId,
       gps,
       authenticatedUserId: userId,
     });
@@ -97,7 +97,7 @@ describe('the personal name is stored on the ACCOUNT (users.full_name), not only
       applicant: { name: 'احمد محمد علي', phone: '01012345678' },
       organizationId: result.organization.id,
       name: 'مدرسة د',
-      governorateId: t.gov.id,
+      administrativeUnitId: t.defaultUnitId,
       gps,
       authenticatedUserId: result.applicant.userId,
     });
@@ -114,8 +114,8 @@ describe('ORGANIZATION_MANAGER and SCHOOL_MANAGER on ONE account (approved case)
     const accounts = t.users.rows.size;
 
     // the organization manager creates two schools of their own organization; they apply to manage only the first
-    const submitted = await t.service.submitSchool({ applicant: { name: NAME, phone: '01012345678' }, organizationId: orgId, name: 'المدرسة الأولى', governorateId: t.gov.id, gps, authenticatedUserId: userId });
-    const second = await t.service.createSchool({ organizationId: orgId, name: 'المدرسة الثانية', governorateId: t.gov.id, gps, actorId: userId });
+    const submitted = await t.service.submitSchool({ applicant: { name: NAME, phone: '01012345678' }, organizationId: orgId, name: 'المدرسة الأولى', administrativeUnitId: t.defaultUnitId, gps, authenticatedUserId: userId });
+    const second = await t.service.createSchool({ organizationId: orgId, name: 'المدرسة الثانية', administrativeUnitId: t.defaultUnitId, gps, actorId: userId });
     await t.service.approveSchool(second.id, userId);
     await t.service.approveSchool(submitted.school.id, userId);
 

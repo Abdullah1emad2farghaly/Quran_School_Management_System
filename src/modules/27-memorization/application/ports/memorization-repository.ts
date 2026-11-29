@@ -13,6 +13,8 @@ export interface MemorizationRepository {
   /** Writes the new range/status of an assignment AND appends its history entry, together. */
   applyAssignmentChange(assignment: MemorizationAssignment, entry: AssignmentHistoryEntry, tx: TransactionContext): Promise<void>;
   findAssignment(id: string, tx?: TransactionContext): Promise<MemorizationAssignment | undefined>;
+  /** Several assignments in ONE query (a read for the Evaluations lists: no N+1). Unknown ids are simply absent. */
+  findAssignmentsByIds(ids: readonly string[], tx?: TransactionContext): Promise<MemorizationAssignment[]>;
   listAssignmentsDefinedInSession(sessionId: string, tx?: TransactionContext): Promise<MemorizationAssignment[]>;
   /** ACTIVE assignments of a group (any defining session). */
   listActiveAssignmentsOfGroup(groupId: string, tx?: TransactionContext): Promise<MemorizationAssignment[]>;

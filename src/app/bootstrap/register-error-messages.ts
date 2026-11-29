@@ -7,6 +7,7 @@ import { SESSION_ERROR_MESSAGES } from '../../modules/10-sessions-jwt/public';
 import { RECOVERY_ERROR_MESSAGES } from '../../modules/11-otp-password-recovery/public';
 import { ORGANIZATION_ERROR_MESSAGES } from '../../modules/13-organization-core/public';
 import { GEOGRAPHY_ERROR_MESSAGES } from '../../modules/14-geography/public';
+import { ADMINISTRATIVE_GEOGRAPHY_ERROR_MESSAGES } from '../../modules/41-administrative-geography/public';
 import { SCHOOL_ERROR_MESSAGES } from '../../modules/16-schools/public';
 import { PARENT_ERROR_MESSAGES } from '../../modules/17-parents/public';
 import { TEACHER_ERROR_MESSAGES } from '../../modules/18-teachers/public';
@@ -46,6 +47,7 @@ export function registerAllErrorMessages(): void {
   registerErrorMessages(AUTHORIZATION_ERROR_MESSAGES);
   registerErrorMessages(ORGANIZATION_ERROR_MESSAGES);
   registerErrorMessages(GEOGRAPHY_ERROR_MESSAGES);
+  registerErrorMessages(ADMINISTRATIVE_GEOGRAPHY_ERROR_MESSAGES);
   registerErrorMessages(UNIFIED_ADDRESS_ERROR_MESSAGES);
   registerErrorMessages(SCHOOL_ERROR_MESSAGES);
   registerErrorMessages(PARENT_ERROR_MESSAGES);

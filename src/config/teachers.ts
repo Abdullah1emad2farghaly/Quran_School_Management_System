@@ -12,7 +12,7 @@ import { getOutboxService } from './outbox';
 import { getParentService } from './parents';
 import { getRoleService } from './roles';
 import { getGroupService } from './groups';
-import { getSchoolService } from './schools';
+import { getSchoolManagementAccess, getSchoolService } from './schools';
 
 let service: TeacherService | undefined;
 
@@ -32,7 +32,10 @@ export function getTeacherService(): TeacherService {
       parents: getParentService(),
       // Module 20 (Groups): the ACTIVE groups of the Teacher in the school, counted inside the unlink transaction. Reached lazily (inside the
       // function): `groups.ts` imports this file too, and neither touches the other at import time.
-      groupDependencies: { countGroupsOfTeacherInSchool: (teacherId, schoolId, tx) => getGroupService().countGroupsOfTeacherInSchool(teacherId, schoolId, tx) },
+      groupDependencies: {
+        countGroupsOfTeacherInSchool: (teacherId, schoolId, tx) => getGroupService().countGroupsOfTeacherInSchool(teacherId, schoolId, tx),
+        countGroupsOfTeachersInSchool: (teacherIds, schoolId, tx) => getGroupService().countGroupsOfTeachersInSchool(teacherIds, schoolId, tx),
+      },
       unitOfWork: getUnitOfWork(),
       outbox: getOutboxService(),
       clock: new SystemClock(),
@@ -46,5 +49,5 @@ registerTeacherAuthorization({
   policies: getAuthorizationPolicyRegistry(),
   resolvers: getAuthorizationResolvers(),
   teachers: { listActiveSchoolIds: (teacherId) => getTeacherService().listActiveSchoolIds(teacherId) },
-  schools: { isSchoolManager: (userId, schoolId) => getSchoolService().isSchoolManager(userId, schoolId) },
+  access: { canManage: (query, tx) => getSchoolManagementAccess().canManage(query, tx) },
 });

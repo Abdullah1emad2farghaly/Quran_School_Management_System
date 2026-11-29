@@ -4,6 +4,26 @@ import { authenticatedOnly, publicEndpoint, ref, schema as s, type ModuleApiDoc 
 const ACCESS_TOKEN_EXAMPLE =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIzZjZiMWQ1Mi04YTRlLTRjMWItOWQ3Ny0yYjZmMGM5YTFlMTAifQ.c2lnbmF0dXJlLWV4YW1wbGU';
 
+const availableEntity = s.object(
+  {
+    id: s.uuid({ description: 'The entity id: an organization id (Organization Manager), a school id (School Manager, Teacher) or a Region Manager assignment id.' }),
+    kind: s.string({ enum: ['ORGANIZATION', 'SCHOOL', 'REGION_ASSIGNMENT'], description: 'What the id refers to; it follows from the active role.' }),
+    organizationId: s.uuid({ nullable: true, description: 'The organization the entity belongs to.' }),
+    administrativeUnitId: s.uuid({ nullable: true, description: 'Region assignments only: the Module 41 administrative unit the manager manages (the unit and its descendants, within the organization).' }),
+  },
+  ['id', 'kind', 'organizationId', 'administrativeUnitId'],
+);
+/** The entity context shared by every authentication answer (login, refresh, switch-role, switch-entity). */
+const entityFields = {
+  // In OpenAPI 3.0 a nullable enum must list `null` itself, which the `s.string` helper cannot express, so this property is written out (as in Module 24).
+  entityKind: { type: 'string' as const, nullable: true, enum: ['ORGANIZATION', 'SCHOOL', 'REGION_ASSIGNMENT', null], description: 'The kind of entity the ACTIVE ROLE acts in; null for roles without an entity concept (Main Admin, Parent...).' },
+  activeEntity: s.nullableRef('AvailableEntity'),
+  availableEntities: s.array(ref('AvailableEntity'), { description: 'Every entity the account may act in right now under the active role (revoked, inactive or expired memberships are absent). Empty = no valid entity: nothing is selected or invented.' }),
+  autoSelected: s.boolean({ description: 'True when the active entity was selected for the client because it is the only valid one.' }),
+  selectionRequired: s.boolean({ description: 'True when several valid entities exist and none is selected: call `POST /auth/switch-entity` before entity-bound operations.' }),
+};
+const entityRequired = ['entityKind', 'activeEntity', 'availableEntities', 'autoSelected', 'selectionRequired'];
+
 const authTokens = s.object(
   {
     tokenType: s.string({ enum: ['Bearer'], description: 'Always "Bearer": send the access token as `Authorization: Bearer <accessToken>`.' }),
@@ -15,9 +35,10 @@ const authTokens = s.object(
     mustChangePassword: s.boolean({ description: 'True while the account still has an initial password that must be changed. The backend then answers every protected request except `POST /auth/change-password`, `POST /auth/logout` and `POST /auth/logout-all` with 403 `PASSWORD_CHANGE_REQUIRED`.', example: false }),
     roles: s.array(s.string({ enum: ROLE_CODES }), { description: 'Informational, for the client UI. Authorization is always decided by the backend.' }),
     activeRole: s.string({ nullable: true, maxLength: 32, description: 'The role THIS session acts as. Set automatically when the account has exactly one role; NULL for an account with several roles until it chooses with `POST /auth/switch-role` (business endpoints answer 403 until then). Belongs to the session: the same account can act as different roles on different devices. Survives token refresh.', example: 'MAIN_ADMIN' }),
-    schoolId: s.uuid({ nullable: true, description: 'The school the user works in as School Manager (their active manager link). Null for every other account. Informational, for the client UI; authorization is always decided by the backend.' }),
+    schoolId: s.uuid({ nullable: true, description: 'The selected SCHOOL entity (School Manager or Teacher), otherwise null. Kept for existing clients; use `activeEntity`. Authorization is always decided by the backend.' }),
+    ...entityFields,
   },
-  ['tokenType', 'accessToken', 'accessTokenExpiresAt', 'refreshToken', 'refreshTokenExpiresAt', 'user', 'mustChangePassword', 'roles', 'activeRole', 'schoolId'],
+  ['tokenType', 'accessToken', 'accessTokenExpiresAt', 'refreshToken', 'refreshTokenExpiresAt', 'user', 'mustChangePassword', 'roles', 'activeRole', 'schoolId', ...entityRequired],
 );
 
 const deviceSession = s.object(
@@ -58,16 +79,33 @@ const tokensExample = {
   roles: ['MAIN_ADMIN'],
   activeRole: 'MAIN_ADMIN',
   schoolId: null,
+  entityKind: null,
+  activeEntity: null,
+  availableEntities: [],
+  autoSelected: false,
+  selectionRequired: false,
 };
 const activeRoleResult = s.object(
   {
     roles: s.array(s.string({ maxLength: 32 }), { description: 'Every role the account currently holds (from the real role assignments).' }),
     activeRole: s.string({ maxLength: 32, description: 'The role this session now acts as.', example: 'TEACHER' }),
-    schoolId: s.uuid({ nullable: true, description: 'The school the user works in as School Manager, or null.' }),
+    schoolId: s.uuid({ nullable: true, description: 'The selected SCHOOL entity, or null.' }),
+    ...entityFields,
   },
-  ['roles', 'activeRole', 'schoolId'],
+  ['roles', 'activeRole', 'schoolId', ...entityRequired],
 );
-const switchRoleExample = { roles: ['TEACHER', 'PARENT'], activeRole: 'PARENT', schoolId: null };
+const switchRoleExample = { roles: ['TEACHER', 'PARENT'], activeRole: 'PARENT', schoolId: null, entityKind: null, activeEntity: null, availableEntities: [], autoSelected: false, selectionRequired: false };
+const ENTITY_ID_EXAMPLE = '8f1c2d34-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+const switchEntityExample = {
+  roles: ['REGION_MANAGER'],
+  activeRole: 'REGION_MANAGER',
+  schoolId: null,
+  entityKind: 'REGION_ASSIGNMENT',
+  activeEntity: { id: ENTITY_ID_EXAMPLE, kind: 'REGION_ASSIGNMENT', organizationId: '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10', administrativeUnitId: '5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' },
+  availableEntities: [{ id: ENTITY_ID_EXAMPLE, kind: 'REGION_ASSIGNMENT', organizationId: '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10', administrativeUnitId: '5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' }],
+  autoSelected: false,
+  selectionRequired: false,
+};
 
 /** OpenAPI contract of `/auth` (`auth.routes.ts`). Module 10: sessions and JWT. */
 export const authApiDoc: ModuleApiDoc = {
@@ -144,6 +182,26 @@ export const authApiDoc: ModuleApiDoc = {
     },
     {
       method: 'post',
+      path: '/switch-entity',
+      operationId: 'switchEntity',
+      summary: 'Choose the entity this session acts in',
+      description:
+        'Role and entity are separate levels. Under the ACTIVE ROLE the session acts in ONE entity: the organization (Organization Manager), the school (School Manager, Teacher) or the Region Manager assignment (organization + administrative area). With exactly one valid entity it is selected automatically (`autoSelected`); with several, none is selected until this call (`selectionRequired`). The id is validated against the account\'s CURRENT valid entities for the active role: unknown, revoked, inactive or expired ones, another user\'s, and ids of another role\'s kind are refused with ENTITY_NOT_AVAILABLE. Only this session changes. Switching grants no permission: every operation is still authorized with the active role AND this entity, and an entity-bound role without a valid entity is denied.',
+      authorization: authenticatedOnly('The caller\'s own current session.', 'Authentication only: the account and session come from the verified access token; the entity is validated against the account\'s real, current memberships for the active role.'),
+      request: {
+        description: 'The entity to act in.',
+        schema: s.object({ entityId: s.string({ maxLength: 64, description: 'One of `availableEntities[].id`.', example: ENTITY_ID_EXAMPLE }) }, ['entityId']),
+        examples: { switch: { summary: 'Act in one assignment', value: { entityId: ENTITY_ID_EXAMPLE } } },
+      },
+      success: { status: 200, description: 'The session now acts in this entity.', data: ref('ActiveRoleResult'), example: switchEntityExample, noStore: true },
+      errors: [
+        { status: 400, codes: ['VALIDATION_FAILED'], description: 'The entity id is missing or malformed.' },
+        { status: 401, codes: ['SESSION_REVOKED'], description: 'The session was revoked or its refresh token expired.' },
+        { status: 403, codes: ['ENTITY_NOT_AVAILABLE', 'ROLE_NOT_ASSIGNED', 'PASSWORD_CHANGE_REQUIRED'], description: 'The entity is not available to this account under its active role, no role is selected, or the initial password must first be changed.' },
+      ],
+    },
+    {
+      method: 'post',
       path: '/logout',
       operationId: 'logout',
       summary: 'Log out the current session',
@@ -212,5 +270,5 @@ export const authApiDoc: ModuleApiDoc = {
       ],
     },
   ],
-  schemas: { AuthTokens: authTokens, ActiveRoleResult: activeRoleResult, DeviceSession: deviceSession, DeviceSessionList: deviceSessionList },
+  schemas: { AuthTokens: authTokens, ActiveRoleResult: activeRoleResult, AvailableEntity: availableEntity, DeviceSession: deviceSession, DeviceSessionList: deviceSessionList },
 };

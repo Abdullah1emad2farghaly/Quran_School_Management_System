@@ -10,9 +10,9 @@ export interface SchoolDto {
   readonly organizationId: string;
   /** The organization's country (derived, never client-chosen). */
   readonly countryId: string;
-  readonly governorateId: string;
+  /** The referenced Module 41 administrative unit, or null (optional classification). */
+  readonly administrativeUnitId: string | null;
   /** Free text. */
-  readonly centerName: string | null;
   readonly villageName: string | null;
   /** Official school centre (immutable after approval). */
   readonly latitude: number;
@@ -40,8 +40,7 @@ export function toSchoolDto(school: School): SchoolDto {
     status: s.status,
     organizationId: s.organizationId,
     countryId: s.countryId,
-    governorateId: s.governorateId,
-    centerName: s.centerName,
+    administrativeUnitId: s.administrativeUnitId ?? null,
     villageName: s.villageName,
     latitude: s.gps.latitude,
     longitude: s.gps.longitude,

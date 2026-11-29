@@ -1,6 +1,7 @@
 import { AppError, type TransactionContext } from '../../../00-shared-kernel/public';
 import { defaultMessageCatalog } from '../../../03-error-localization/public';
 import { personNameKey, normalizePhone } from '../../../08-identity-core/public';
+import { normalizeAddressText } from '../../../15-unified-address/public';
 import { isSameParentName, normalizeParentName } from '../../../17-parents/public';
 import { isSameTeacherName, normalizeTeacherName } from '../../../18-teachers/public';
 import { normalizeNationalId, normalizeStudentName, studentNameMatchesParent } from '../../../19-students/public';
@@ -129,22 +130,6 @@ export async function analyzeImport(input: AnalyzeInput): Promise<AnalyzeResult>
       return undefined;
     }
   };
-  const addressChecks = new Map<string, Promise<string | undefined>>();
-  const checkAddress = (text: string): Promise<string | undefined> => {
-    let pending = addressChecks.get(text);
-    if (!pending) {
-      pending = directory.validateParentAddress(text, school.organizationId, tx).then(
-        () => undefined,
-        (error: unknown) => {
-          if (error instanceof AppError) return JSON.stringify({ code: error.code, params: error.params ?? {} });
-          throw error;
-        },
-      );
-      addressChecks.set(text, pending);
-    }
-    return pending;
-  };
-
   for (const d of drafts) {
     d.studentName = check(d, 'studentName', (t) => normalizeStudentName(t));
     d.nationalId = check(d, 'studentNationalId', (t) => normalizeNationalId(t));
@@ -176,15 +161,9 @@ export async function analyzeImport(input: AnalyzeInput): Promise<AnalyzeResult>
       d.scheduleValid = problems.length === 0;
     }
     if (d.studentName && d.parentName && !studentNameMatchesParent(d.studentName, d.parentName)) addIssue(d, 'ERROR', 'STUDENT_NAME_PARENT_MISMATCH', 'studentName');
-    // The address text must be accepted by Module 15 for the school's organization (the governorate must exist, a village needs a center...).
-    const address = check(d, 'parentAddress', (t) => t);
-    if (address !== undefined) {
-      const failure = await checkAddress(address);
-      if (failure) {
-        const { code, params } = JSON.parse(failure) as { code: string; params: Params };
-        addIssue(d, 'ERROR', code, 'parentAddress', params);
-      } else d.parentAddress = address;
-    }
+    // The Parent's address follows the school; the cell holds only the free-text last section (village / locality), normalized like the API's `villageName`.
+    const locality = check(d, 'parentAddress', (t) => normalizeAddressText(t, 'village') ?? t);
+    if (locality !== undefined) d.parentAddress = locality;
   }
 
   // ------------------------------------------------------------------------------------------------ 2. conflicts between rows

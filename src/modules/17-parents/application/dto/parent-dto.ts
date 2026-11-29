@@ -3,10 +3,9 @@ import type { ParentSchoolLink } from '../../domain/entities/parent-school-link'
 import type { ParentAddressEntry } from '../ports/parent-repository';
 
 export interface ParentAddressDto {
-  readonly governorateId: string;
-  /** The Governorate name as stored with this address (a snapshot; stays readable if the Governorate is renamed or deactivated). */
-  readonly governorateName: string;
-  readonly centerName: string | null;
+  /** The Module 41 administrative unit of the school the Parent is registered through (null only for addresses stored before that rule). */
+  readonly administrativeUnitId: string | null;
+  /** The free-text last section (village / locality). */
   readonly villageName: string | null;
   readonly since: Date;
 }
@@ -39,9 +38,7 @@ export interface ParentSchoolLinkDto {
 }
 
 export const toParentAddressDto = (e: ParentAddressEntry): ParentAddressDto => ({
-  governorateId: e.governorateId,
-  governorateName: e.governorateName,
-  centerName: e.centerName,
+  administrativeUnitId: e.administrativeUnitId,
   villageName: e.villageName,
   since: e.createdAt,
 });

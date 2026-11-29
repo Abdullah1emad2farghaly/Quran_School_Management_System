@@ -1,7 +1,7 @@
 import { AppError, SystemClock, type Clock, type TransactionContext, type UnitOfWork } from '../../../00-shared-kernel/public';
 import type { OutboxService } from '../../../06-domain-events-outbox/public';
 import { assertPasswordPolicy, tryNormalizePhone, type IdentityService, type PasswordHasher } from '../../../08-identity-core/public';
-import { isAssignableRole, type RoleService } from '../../../09-roles-permissions/public';
+import { isAssignableRole, type RoleCode, type RoleService } from '../../../09-roles-permissions/public';
 import { AuthSession } from '../../domain/entities/auth-session';
 import { RefreshTokenRecord } from '../../domain/entities/refresh-token-record';
 import { sessionError } from '../../domain/errors/session-errors';
@@ -10,6 +10,8 @@ import type { SessionRevokeReason } from '../../domain/value-objects/session-rev
 import type { ActiveRoleResult, AuthPrincipal, AuthResult } from '../dto/auth-result';
 import type { DeviceSessionListDto } from '../dto/device-session-dto';
 import { effectiveActiveRole } from '../../domain/services/active-role';
+import { NO_ENTITY_CONTEXT, effectiveActiveEntity, type EntityContext } from '../../domain/services/active-entity';
+import type { ActiveEntityResolver } from '../ports/active-entity-resolver';
 import type { ManagedSchoolResolver } from '../ports/managed-school-resolver';
 import type { SessionRepository } from '../ports/session-repository';
 import type { AccessTokenService, RefreshTokenGenerator, RefreshTokenHasher } from '../ports/token-ports';
@@ -18,8 +20,13 @@ export interface SessionServiceDeps {
   readonly repository: SessionRepository;
   readonly identity: Pick<IdentityService, 'findByPhone' | 'findById' | 'verifyPassword' | 'changePassword'>;
   readonly roles: Pick<RoleService, 'listActiveRoles'>;
-  /** Optional: supplies `schoolId` in the login/refresh answer. Without it `schoolId` is always null. */
+  /**
+   * Legacy and optional: supplies `schoolId` ONLY when no `entities` resolver is configured (older wiring/tests). It returns one school and therefore must
+   * not be used for multi-school accounts: production wires `entities`, which makes `schoolId` the explicitly selected school entity.
+   */
   readonly managedSchools?: ManagedSchoolResolver;
+  /** The entities an account may act in under its active role (Module 13/16/18 through the composition root). Without it no role has an entity concept. */
+  readonly entities?: ActiveEntityResolver;
   readonly accessTokens: AccessTokenService;
   readonly refreshTokenHasher: RefreshTokenHasher;
   readonly refreshTokenGenerator: RefreshTokenGenerator;
@@ -60,6 +67,7 @@ export class SessionService {
   private readonly identity: SessionServiceDeps['identity'];
   private readonly roles: SessionServiceDeps['roles'];
   private readonly managedSchools: ManagedSchoolResolver | undefined;
+  private readonly entities: ActiveEntityResolver | undefined;
   private readonly accessTokens: AccessTokenService;
   private readonly hasher: RefreshTokenHasher;
   private readonly generator: RefreshTokenGenerator;
@@ -74,6 +82,7 @@ export class SessionService {
     this.identity = deps.identity;
     this.roles = deps.roles;
     this.managedSchools = deps.managedSchools;
+    this.entities = deps.entities;
     this.accessTokens = deps.accessTokens;
     this.hasher = deps.refreshTokenHasher;
     this.generator = deps.refreshTokenGenerator;
@@ -183,7 +192,11 @@ export class SessionService {
     // The active role is read from the PERSISTED session on every request (the access token carries no role), so a role switch takes effect at once
     // and an old token can never keep acting as the previous role. It is checked against the account's CURRENT roles: a revoked role is never active.
     const activeRole = effectiveActiveRole(session.activeRole, await this.roles.listActiveRoles(userId));
-    return { userId, sessionId, mustChangePassword: user.mustChangePassword, activeRole };
+    // The active ENTITY is derived the same way, on every request, from the persisted choice and the account's CURRENT memberships: a revoked, inactive or
+    // expired membership is absent from the available entities, so a stale stored selection never survives. Several valid entities and no valid choice
+    // yield no active entity (entity-bound operations are then denied until the client calls switch-entity).
+    const entity = await this.entityContextOf(userId, activeRole, session.activeEntityId);
+    return { userId, sessionId, mustChangePassword: user.mustChangePassword, activeRole, ...(this.entities ? { activeEntityId: entity.activeEntity?.id ?? null } : {}) };
   }
 
   /**
@@ -205,11 +218,47 @@ export class SessionService {
       if (!assigned.includes(role)) throw sessionError('ROLE_NOT_ASSIGNED');
       if (session.activeRole !== role) {
         session.selectRole(role);
+        // The entity belongs to the role it was chosen under: a different role never inherits it (ids are role-specific and would fail validation anyway).
+        session.selectEntity(null);
         await this.repository.updateSession(session, tx);
       }
-      return assigned;
+      return { assigned, storedEntityId: session.activeEntityId };
     });
-    return { roles, activeRole: role, schoolId: (await this.managedSchools?.findManagedSchoolId(userId)) ?? null };
+    const entity = await this.entityContextOf(userId, role, roles.storedEntityId);
+    return { roles: roles.assigned, activeRole: role, schoolId: await this.schoolIdOf(userId, entity), entity };
+  }
+
+  /**
+   * The authenticated session chooses the ENTITY it acts in under its CURRENT active role (separate from, and never replacing, `switch-role`). Only this
+   * session changes. One transaction: lock the session, check it is active and unexpired, derive the active role from the CURRENT assignments, read the
+   * account's CURRENT valid entities for that role and require the requested id to be one of them. An id that is unknown, revoked, inactive, expired,
+   * belongs to another user or to another role's kind is ENTITY_NOT_AVAILABLE (nothing disclosed). Choosing the entity already active is a no-op.
+   * Switching grants nothing by itself: every operation is still authorized independently, now WITH this entity.
+   */
+  async switchEntity(userId: string, sessionId: string, requestedEntityId: unknown): Promise<ActiveRoleResult> {
+    if (typeof requestedEntityId !== 'string' || requestedEntityId === '') throw sessionError('ENTITY_NOT_AVAILABLE');
+    const entityId = requestedEntityId;
+    const outcome = await this.unitOfWork.run(async (tx) => {
+      const session = await this.repository.lockSession(sessionId, tx);
+      if (!session || session.userId !== userId || !session.isActive) throw sessionError('SESSION_REVOKED');
+      const token = await this.repository.lockActiveRefreshTokenBySession(session.id, tx);
+      if (!token || token.isExpired(this.clock.now())) throw sessionError('SESSION_REVOKED');
+
+      const assigned = await this.roles.listActiveRoles(userId, tx);
+      const role = effectiveActiveRole(session.activeRole, assigned);
+      if (role === null) throw sessionError('ROLE_NOT_ASSIGNED');
+      const kind = this.entities?.entityKindOf(role) ?? null;
+      if (!this.entities || kind === null) throw sessionError('ENTITY_NOT_AVAILABLE');
+      const available = await this.entities.listAvailable(userId, role);
+      if (!available.some((candidate) => candidate.id === entityId)) throw sessionError('ENTITY_NOT_AVAILABLE');
+      if (session.activeEntityId !== entityId) {
+        session.selectEntity(entityId);
+        await this.repository.updateSession(session, tx);
+      }
+      return { assigned, role };
+    });
+    const entity = await this.entityContextOf(userId, outcome.role, entityId);
+    return { roles: outcome.assigned, activeRole: outcome.role, schoolId: await this.schoolIdOf(userId, entity), entity };
   }
 
   /**
@@ -398,6 +447,8 @@ export class SessionService {
   ): Promise<AuthResult> {
     const access = this.accessTokens.sign({ userId: user.userId, sessionId: session.id }, this.clock.now());
     const roles = await this.roles.listActiveRoles(user.userId);
+    const activeRole = effectiveActiveRole(session.activeRole, roles);
+    const entity = await this.entityContextOf(user.userId, activeRole, session.activeEntityId);
     return {
       tokenType: 'Bearer',
       accessToken: access.token,
@@ -407,9 +458,24 @@ export class SessionService {
       user: { id: user.userId, phone: user.phone },
       mustChangePassword: user.mustChangePassword,
       roles,
-      activeRole: effectiveActiveRole(session.activeRole, roles),
-      schoolId: (await this.managedSchools?.findManagedSchoolId(user.userId)) ?? null,
+      activeRole,
+      schoolId: await this.schoolIdOf(user.userId, entity),
+      entity,
     };
+  }
+
+  /** The entity context of a session acting as `role`: derived from the stored choice and the CURRENT valid entities (never an arbitrary first one). */
+  private async entityContextOf(userId: string, role: RoleCode | null, stored: string | null): Promise<EntityContext> {
+    if (role === null || !this.entities) return NO_ENTITY_CONTEXT;
+    const kind = this.entities.entityKindOf(role);
+    if (kind === null) return NO_ENTITY_CONTEXT;
+    return effectiveActiveEntity(stored, kind, await this.entities.listAvailable(userId, role));
+  }
+
+  /** `schoolId` (kept for existing clients) is the selected school entity; without an entity resolver the legacy single-school lookup is used. */
+  private async schoolIdOf(userId: string, entity: EntityContext): Promise<string | null> {
+    if (this.entities) return entity.activeEntity?.kind === 'SCHOOL' ? entity.activeEntity.id : null;
+    return (await this.managedSchools?.findManagedSchoolId(userId)) ?? null;
   }
 
   private async spendHashingTime(password: string): Promise<void> {

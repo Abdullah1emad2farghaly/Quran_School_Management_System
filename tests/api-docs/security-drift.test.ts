@@ -49,7 +49,7 @@ describe('documented authentication matches the real application', () => {
   it('never demands a token from a public or optional-login operation', async () => {
     // Like /health/ready, the two parameterless public lookups read the database as soon as they run, so this suite (no database) skips them here;
     // their anonymous access is proven against the real routers in tests/unit/geography/geography-lookup-api.test.ts and tests/unit/organization/organization-lookup.test.ts.
-    const needsDatabase = new Set(['/health/ready', '/geography/countries', '/organizations/lookup']);
+    const needsDatabase = new Set(['/health/ready', '/geography/countries', '/organizations/lookup', '/countries', '/countries/:countryId/administrative-structure', '/countries/:countryId/administrative-units', '/administrative-units/:unitId', '/administrative-units/:unitId/children']);
     const openOps = operations.filter((o) => o.operation['x-authorization']?.authentication !== 'required' && !needsDatabase.has(o.path));
     expect(openOps.length).toBeGreaterThan(0);
     for (const o of openOps) {

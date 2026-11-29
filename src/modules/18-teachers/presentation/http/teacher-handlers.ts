@@ -1,6 +1,6 @@
 import type { PageRequest, PageResult } from '../../../00-shared-kernel/public';
 import type { TeacherService } from '../../application/services/teacher-service';
-import { serializeTeacher, serializeTeacherSchoolLink } from './teacher-serializer';
+import { serializeTeacher, serializeTeacherListItem, serializeTeacherSchoolLink } from './teacher-serializer';
 
 export type TeacherHandlerService = Pick<TeacherService, 'registerTeacher' | 'getTeacher' | 'getOwnProfile' | 'listTeachersOfSchool' | 'removeSchoolLink'>;
 
@@ -26,7 +26,7 @@ export function createTeacherHandlers(getService: () => TeacherHandlerService) {
 
     listTeachersOfSchool: async (input: { schoolId: string; sort: { key: string; direction: 'asc' | 'desc' }; page: PageRequest }): Promise<PageResult<ReturnType<typeof serializeTeacher>>> => {
       const page = await getService().listTeachersOfSchool({ schoolId: input.schoolId, direction: input.sort.direction, page: input.page });
-      return { ...page, items: page.items.map(serializeTeacher) };
+      return { ...page, items: page.items.map(serializeTeacherListItem) };
     },
 
     removeSchoolLink: async (teacherId: string, schoolId: string, actorId: string) =>

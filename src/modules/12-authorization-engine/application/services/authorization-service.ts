@@ -30,6 +30,13 @@ export type GlobalScopeRoles = Readonly<Record<ScopeKind, readonly RoleCode[]>>;
 
 export const NO_GLOBAL_SCOPE: GlobalScopeRoles = Object.freeze({ MANAGEMENT: [], REPORTING: [] });
 
+/**
+ * Roles that act IN AN ENTITY (organization, school, region assignment): for a session (the request carries `activeEntityId`) such a role is authorized
+ * ONLY when the session has a valid active entity (`null` = several valid entities and none chosen, or none at all: denied). Roles outside the list
+ * (Main Admin, Parent...) have no entity concept. Which roles are entity-bound is configuration of the composition root.
+ */
+export type EntityBoundRoles = readonly RoleCode[];
+
 export interface AuthorizationServiceDeps {
   readonly identity: Pick<IdentityService, 'findById'>;
   readonly roles: Pick<RoleService, 'listActiveRoles'>;
@@ -37,6 +44,7 @@ export interface AuthorizationServiceDeps {
   readonly policies: AuthorizationPolicyRegistry;
   readonly resolvers: AuthorizationResolvers;
   readonly globalScopeRoles?: GlobalScopeRoles;
+  readonly entityBoundRoles?: EntityBoundRoles;
   readonly logger?: Logger;
 }
 
@@ -63,6 +71,7 @@ export class AuthorizationService implements Authorizer {
   private readonly policies: AuthorizationPolicyRegistry;
   private readonly resolvers: AuthorizationResolvers;
   private readonly globalScopeRoles: GlobalScopeRoles;
+  private readonly entityBoundRoles: EntityBoundRoles;
   private readonly logger: Logger | undefined;
 
   constructor(deps: AuthorizationServiceDeps) {
@@ -72,6 +81,7 @@ export class AuthorizationService implements Authorizer {
     this.policies = deps.policies;
     this.resolvers = deps.resolvers;
     this.globalScopeRoles = deps.globalScopeRoles ?? NO_GLOBAL_SCOPE;
+    this.entityBoundRoles = deps.entityBoundRoles ?? [];
     this.logger = deps.logger?.child({ module: 'authorization' });
   }
 
@@ -144,6 +154,9 @@ export class AuthorizationService implements Authorizer {
 
   /** `null` = this role passes scope and ownership; otherwise the reason it does not. */
   private async checkRole(role: RoleCode, policy: AuthorizationPolicy, request: AuthorizationRequest): Promise<DenyReason | null> {
+    // The ENTITY is part of the decision: an entity-bound role without a valid active entity never authorizes anything on a session
+    // (`undefined` = no session, e.g. a system job; the owning module's own rules then apply as before).
+    if (request.activeEntityId === null && this.entityBoundRoles.includes(role)) return 'ENTITY_NOT_SELECTED';
     if (policy.scope !== 'UNSCOPED') {
       const kind = policy.scope;
       const target = request.target;
@@ -153,7 +166,7 @@ export class AuthorizationService implements Authorizer {
         if (!resolver) return 'SCOPE_RESOLVER_MISSING';
         try {
           // Strictly `true`: a truthy non-boolean from a faulty resolver is not proof.
-          if ((await resolver.covers({ userId: request.userId, role, kind, target })) !== true) return 'SCOPE_NOT_COVERED';
+          if ((await resolver.covers({ userId: request.userId, role, kind, target, ...(request.activeEntityId !== undefined ? { activeEntityId: request.activeEntityId } : {}) })) !== true) return 'SCOPE_NOT_COVERED';
         } catch (error) {
           this.logResolverFailure('scope', error, policy.code);
           return 'SCOPE_RESOLUTION_FAILED';

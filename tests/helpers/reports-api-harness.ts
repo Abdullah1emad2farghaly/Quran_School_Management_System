@@ -37,7 +37,8 @@ export async function createReportsApi() {
     schoolIdsOfCollector: (userId) => t.collectors.listActiveSchoolIds(userId),
     groupIdsOfTeacher: (userId) => t.groups.listCurrentGroupIdsOfTeacherUser(userId),
     studentIdsOfParent: async (userId) => (await t.students.listChildrenOfParentUser(userId, { page: { page: 1, pageSize: 100 } })).items.map((child) => child.id),
-    geographicAreasOfManager: async () => undefined,
+    groupIdsOfTeacherInSchool: async () => [],
+    schoolIdsOfRegionAssignment: async () => [],
   };
   const reports = new ReportService({
     scopes: new ReportScopeResolver(sources),

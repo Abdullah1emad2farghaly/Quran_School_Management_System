@@ -10,7 +10,7 @@ const LEARNING_REPORTS: readonly ReportType[] = ['STUDENT', 'GROUP', 'ATTENDANCE
 /**
  * REPORT AVAILABILITY MATRIX (owner-approved 2026-11-17: the recommended matrix of `docs/REPORTS-CORE.md`, always subject to the mandatory organizational scope).
  * It decides which report TYPES a role may run; the scope (ReportScope) decides over WHICH DATA. Deny by default: a role not listed here has no report.
- *   - ORGANIZATION_MANAGER, GOVERNORATE/CENTER/VILLAGE managers: every report type, including GEOGRAPHIC, inside their scope.
+ *   - ORGANIZATION_MANAGER and REGION_MANAGER: every report type, including GEOGRAPHIC, inside their scope (a Region Manager: the schools of their ACTIVE assignment's organization inside its area).
  *   - SCHOOL_MANAGER: every report type except GEOGRAPHIC (a school is not a geographic unit), inside their school.
  *   - TEACHER: the learning reports of their current groups and those groups' students.
  *   - PARENT: PARENT plus the learning reports of their own linked children (each child with its own context, §68).
@@ -19,9 +19,7 @@ const LEARNING_REPORTS: readonly ReportType[] = ['STUDENT', 'GROUP', 'ATTENDANCE
  */
 export const REPORT_AVAILABILITY: Readonly<Partial<Record<RoleCode, readonly ReportType[]>>> = {
   ORGANIZATION_MANAGER: REPORT_TYPES,
-  GOVERNORATE_MANAGER: REPORT_TYPES,
-  CENTER_MANAGER: REPORT_TYPES,
-  VILLAGE_MANAGER: REPORT_TYPES,
+  REGION_MANAGER: REPORT_TYPES,
   SCHOOL_MANAGER: REPORT_TYPES.filter((t) => t !== 'GEOGRAPHIC'),
   TEACHER: LEARNING_REPORTS,
   PARENT: ['PARENT', ...LEARNING_REPORTS.filter((t) => t !== 'GROUP')],

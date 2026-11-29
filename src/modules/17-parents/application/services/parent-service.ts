@@ -11,7 +11,7 @@ import type { OutboxService } from '../../../06-domain-events-outbox/public';
 import { initialPasswordFromPhone, normalizePhone, type IdentityService } from '../../../08-identity-core/public';
 import type { RoleService } from '../../../09-roles-permissions/public';
 import type { SchoolLookup } from '../../../16-schools/public';
-import type { ParentAddress, UnifiedAddressService } from '../../../15-unified-address/public';
+import { normalizeAddressText } from '../../../15-unified-address/public';
 import { newUuid } from '../../../00-shared-kernel/public';
 import { Parent } from '../../domain/entities/parent';
 import { ParentSchoolLink } from '../../domain/entities/parent-school-link';
@@ -23,21 +23,18 @@ import type { ParentSchoolLinkRepository } from '../ports/parent-school-link-rep
 import type { ParentStudentDependencies } from '../ports/parent-student-dependencies';
 
 /**
- * The address of a registration/update: EITHER the raw `Governorate / Center or City / Village` text (the approved input format, also what an
- * Excel cell holds) OR structured fields (registered governorate id + free-text center/village). Never both, never neither.
- * The country is never an input: it is the country of the Parent's organization.
+ * A Parent's address FOLLOWS THE SCHOOL: its administrative unit is the unit of the school the Parent is registered through (so the country and
+ * every level down to the unit come from the school), and the only thing typed per Parent is the last section as free text (`villageName`:
+ * the village / locality, whatever the country's last division is called). Neither the unit nor the country is ever an input.
  */
-export type ParentAddressSubmission =
-  | { readonly kind: 'raw'; readonly text: unknown }
-  | { readonly kind: 'structured'; readonly governorateId: unknown; readonly centerName?: unknown; readonly villageName?: unknown };
-
 export interface RegisterParentInput {
   readonly schoolId: string;
   /** The Parent's personal name: exactly three parts. */
   readonly name: unknown;
   /** Any accepted phone format; normalized to E.164. */
   readonly phone: unknown;
-  readonly address: ParentAddressSubmission | undefined;
+  /** Optional free-text last section of the address (village / locality); blank means none. The rest of the address comes from the school. */
+  readonly villageName?: unknown;
 }
 
 export interface ParentRegistrationResult {
@@ -47,9 +44,10 @@ export interface ParentRegistrationResult {
   readonly accountCreated: boolean;
 }
 
-/** V1: only the address can be corrected here. The personal name is the account's canonical name (Module 08) shared by every role of the account. */
+/** V1: only the free-text locality can be corrected here (the administrative unit follows the school). The personal name is the account's canonical name (Module 08) shared by every role of the account. */
 export interface UpdateParentInput {
-  readonly address?: ParentAddressSubmission | undefined;
+  /** `undefined` = no change; a text or `null` = the new locality (null / blank clears it). */
+  readonly villageName?: unknown;
 }
 
 export interface ListParentsInput {
@@ -63,7 +61,6 @@ export interface ParentServiceDeps {
   readonly parents: ParentRepository;
   readonly links: ParentSchoolLinkRepository;
   readonly schools: Pick<SchoolLookup, 'findById'>;
-  readonly address: Pick<UnifiedAddressService, 'validateParentAddress' | 'validateRawParentAddress'>;
   readonly identity: Pick<IdentityService, 'findById' | 'findByPhone' | 'createUser'>;
   readonly roles: Pick<RoleService, 'assignRole' | 'hasRole'>;
   /** Students that depend on a Parent-to-School relationship (Module 19 supplies the real one; see `parent-student-dependencies.ts`). */
@@ -97,7 +94,6 @@ export class ParentService {
   private readonly parents: ParentRepository;
   private readonly links: ParentSchoolLinkRepository;
   private readonly schools: ParentServiceDeps['schools'];
-  private readonly address: ParentServiceDeps['address'];
   private readonly identity: ParentServiceDeps['identity'];
   private readonly roles: ParentServiceDeps['roles'];
   private readonly studentDependencies: ParentStudentDependencies;
@@ -109,7 +105,6 @@ export class ParentService {
     this.parents = deps.parents;
     this.links = deps.links;
     this.schools = deps.schools;
-    this.address = deps.address;
     this.identity = deps.identity;
     this.roles = deps.roles;
     this.studentDependencies = deps.studentDependencies;
@@ -125,13 +120,14 @@ export class ParentService {
     // Input that needs no database is validated first (fail fast, no transaction opened for a malformed request).
     const name = normalizeParentName(input.name);
     const phone = normalizePhone(input.phone);
-    if (input.address === undefined) throw parentError('PARENT_ADDRESS_REQUIRED');
 
     return this.inTransaction(tx, async (t) => {
       const school = await this.schools.findById(input.schoolId, t);
       if (!school || school.status !== 'ACTIVE') throw parentError('PARENT_SCHOOL_NOT_ACTIVE');
       const organizationId = school.organizationId;
-      const address = await this.validateAddress(input.address as ParentAddressSubmission, organizationId, t);
+      // The address follows the school: its unit, plus the free-text last section typed for this Parent.
+      if (!school.administrativeUnitId) throw parentError('PARENT_SCHOOL_ADDRESS_MISSING');
+      const address: ParentAddressValue = { administrativeUnitId: school.administrativeUnitId, villageName: normalizeAddressText(input.villageName, 'village') };
 
       const existingUser = await this.identity.findByPhone(phone, t);
       if (!existingUser) {
@@ -198,12 +194,13 @@ export class ParentService {
   // ---------------------------------------------------------------------------------------------- update
 
   /**
-   * Corrects the Parent's address. A new address becomes the current one and the previous one stays in the history (with the Governorate
-   * name as it was); an unchanged address changes nothing. The phone, the name, the organization and the account never change here.
+   * Corrects the Parent's free-text locality. The administrative unit stays the one the Parent's current address already has (it follows the school
+   * the Parent was registered through). A changed address becomes the current one and the previous one stays in the history; an unchanged address
+   * changes nothing. The phone, the name, the organization and the account never change here.
    */
   async updateParent(parentId: string, input: UpdateParentInput, actorId: string, tx?: TransactionContext): Promise<ParentDto> {
-    const submitted = input.address;
-    if (submitted === undefined) throw parentError('PARENT_UPDATE_EMPTY');
+    if (input.villageName === undefined) throw parentError('PARENT_UPDATE_EMPTY');
+    const villageName = normalizeAddressText(input.villageName, 'village');
 
     return this.inTransaction(tx, async (t) => {
       const parent = await this.parents.lockById(parentId, t);
@@ -211,8 +208,8 @@ export class ParentService {
 
       let changed = false;
       {
-        const next = await this.validateAddress(submitted, parent.organizationId, t);
         const current = await this.parents.findCurrentAddress(parent.id, t);
+        const next: ParentAddressValue = { administrativeUnitId: current?.administrativeUnitId ?? null, villageName };
         if (!current || !sameAddress(current, next)) {
           await this.parents.replaceCurrentAddress(this.addressEntry(parent.id, next, actorId), t);
           parent.addressChanged(actorId, this.clock);
@@ -267,6 +264,11 @@ export class ParentService {
     return parent ? this.toDto(parent, tx) : undefined;
   }
 
+  /** The account ids of the Parents of an organization. A read-only lookup for the organization's user list (Module 16); it authorizes nothing. */
+  listUserIdsOfOrganization(organizationId: string, tx?: TransactionContext): Promise<string[]> {
+    return this.parents.listUserIdsByOrganization(organizationId, tx);
+  }
+
   async findByUserId(userId: string, tx?: TransactionContext): Promise<ParentDto | undefined> {
     const parent = await this.parents.findByUserId(userId, tx);
     return parent ? this.toDto(parent, tx) : undefined;
@@ -297,18 +299,11 @@ export class ParentService {
 
   // ---------------------------------------------------------------------------------------------- internals
 
-  private async validateAddress(submission: ParentAddressSubmission, organizationId: string, t: TransactionContext): Promise<ParentAddress> {
-    if (submission.kind === 'raw') return this.address.validateRawParentAddress(submission.text, organizationId, t);
-    return this.address.validateParentAddress({ organizationId, governorateId: submission.governorateId, centerName: submission.centerName, villageName: submission.villageName }, t);
-  }
-
-  private addressEntry(parentId: string, address: ParentAddress, actorId: string): ParentAddressEntry {
+  private addressEntry(parentId: string, address: ParentAddressValue, actorId: string): ParentAddressEntry {
     return {
       id: newUuid(),
       parentId,
-      governorateId: address.governorateId,
-      governorateName: address.governorateName,
-      centerName: address.centerName,
+      administrativeUnitId: address.administrativeUnitId,
       villageName: address.villageName,
       createdBy: actorId,
       createdAt: this.clock.now(),
@@ -316,7 +311,7 @@ export class ParentService {
     };
   }
 
-  private async createParent(userId: string, organizationId: string, address: ParentAddress, actorId: string, t: TransactionContext): Promise<Parent> {
+  private async createParent(userId: string, organizationId: string, address: ParentAddressValue, actorId: string, t: TransactionContext): Promise<Parent> {
     const parent = Parent.register({ userId, organizationId, createdBy: actorId, clock: this.clock });
     await this.parents.insert(parent, t);
     await this.parents.insertAddress(this.addressEntry(parent.id, address, actorId), t);
@@ -358,8 +353,14 @@ export class ParentService {
   }
 }
 
-function sameAddress(current: ParentAddressEntry, next: ParentAddress): boolean {
-  return current.governorateId === next.governorateId && current.centerName === next.centerName && current.villageName === next.villageName;
+/** The stored shape of a Parent's address (the unit is null only when an address stored before the unit rule is being corrected). */
+interface ParentAddressValue {
+  readonly administrativeUnitId: string | null;
+  readonly villageName: string | null;
+}
+
+function sameAddress(current: ParentAddressEntry, next: ParentAddressValue): boolean {
+  return current.administrativeUnitId === next.administrativeUnitId && current.villageName === next.villageName;
 }
 
 /** The locking check Students (19) runs inside their own registration transaction (see `ParentService.lockActiveSchoolLink`). It changes nothing. */
@@ -368,5 +369,5 @@ export type ParentSchoolLinkLocker = Pick<ParentService, 'lockActiveSchoolLink'>
 /** What downstream modules (Students 19, Reports...) should depend on (read-only). */
 export type ParentLookup = Pick<
   ParentService,
-  'findById' | 'findByUserId' | 'listActiveSchoolIds' | 'isLinkedToSchool' | 'getCurrentAddress' | 'listAddressHistory' | 'listSchoolLinkHistory'
+  'findById' | 'findByUserId' | 'listUserIdsOfOrganization' | 'listActiveSchoolIds' | 'isLinkedToSchool' | 'getCurrentAddress' | 'listAddressHistory' | 'listSchoolLinkHistory'
 >;

@@ -5,7 +5,7 @@ import { ApiConformance } from '../support/conformance';
 
 const PHONE = '01001234567';
 const UNKNOWN = '00000000-0000-4000-8000-000000000000';
-const body = (schoolId: string, over: Record<string, unknown> = {}) => ({ schoolId, name: 'أحمد محمد علي', phone: PHONE, address: 'المنيا / سمالوط / برمشا', ...over });
+const body = (schoolId: string, over: Record<string, unknown> = {}) => ({ schoolId, name: 'أحمد محمد علي', phone: PHONE, villageName: 'برمشا', ...over });
 
 describe('Module 17 endpoints conform to their OpenAPI documentation (real responses)', () => {
   let api: ApiConformance;
@@ -28,7 +28,7 @@ describe('Module 17 endpoints conform to their OpenAPI documentation (real respo
     const id = created.body.data.parent.id as string;
     api.conforms(await request(app).post(PARENTS).set(authA).send({})); // 400 validation
     api.conforms(await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { phone: '01002222222', name: 'أحمد' }))); // 400 name
-    api.conforms(await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { phone: '01002222222', address: undefined }))); // 400 address required
+    api.conforms(await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { phone: '01002222222', villageName: 123 }))); // 400 locality must be text
     api.conforms(await request(app).post(PARENTS).send(body(schoolA.id))); // 401
     api.conforms(await request(app).post(PARENTS).set(authB).send(body(schoolA.id))); // 403 other school
     api.conforms(await request(app).post(PARENTS).set(authA).send(body(schoolA.id))); // 409 already linked
@@ -58,7 +58,7 @@ describe('Module 17 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(await request(app).get(`${PARENTS}/not-a-uuid`).set(authA)); // 400
 
     // update
-    expect(api.conforms(await request(app).patch(`${PARENTS}/${id}`).set(authA).send({ address: 'المنيا / مطاي' })).status).toBe(200);
+    expect(api.conforms(await request(app).patch(`${PARENTS}/${id}`).set(authA).send({ villageName: 'مطاي' })).status).toBe(200);
     api.conforms(await request(app).patch(`${PARENTS}/${id}`).set(authA).send({ name: 'محمود خالد سعيد' })); // 400 nothing to update (the name is not updatable)
     api.conforms(await request(app).patch(`${PARENTS}/${id}`).set(authA).send({})); // 400 empty
     api.conforms(await request(app).patch(`${PARENTS}/${id}`).set(parentAuth).send({ name: 'أحمد محمد حسن' })); // 403 a Parent cannot edit

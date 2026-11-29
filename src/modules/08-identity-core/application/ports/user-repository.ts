@@ -10,6 +10,8 @@ export interface UserRepository {
   /** Optimistic lock on `user.version`. Throws USER_CONCURRENT_MODIFICATION when it is stale. */
   update(user: User, tx: TransactionContext): Promise<void>;
   findById(id: string, tx?: TransactionContext): Promise<User | undefined>;
+  /** Several users in few queries (a read for lists; unknown ids are absent). */
+  findByIds(ids: readonly string[], tx?: TransactionContext): Promise<User[]>;
   /** Expects an already-normalized E.164 phone. */
   findByPhone(phone: string, tx?: TransactionContext): Promise<User | undefined>;
 }

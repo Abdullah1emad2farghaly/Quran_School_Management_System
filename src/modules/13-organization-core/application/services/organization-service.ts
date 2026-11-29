@@ -30,9 +30,9 @@ export interface OrganizationLookupItemDto {
 export interface CreateOrganizationInput {
   readonly name: unknown;
   readonly countryId: unknown;
-  readonly governorateId: unknown;
-  /** Free text (normalized by the caller with the Module 15 rules). */
-  readonly centerName?: unknown;
+  /** The Module 41 administrative unit, already resolved by the caller (its country is `countryId`). */
+  readonly administrativeUnitId: unknown;
+  /** Free text (normalized by the caller with the shared address text rules). */
   readonly villageName?: unknown;
 }
 
@@ -112,7 +112,7 @@ export class OrganizationService {
    * Creates an organization (ACTIVE) with its required country and its own address. Independent of schools (no main school is
    * needed or created). The name must be unique across the whole system: checked here and guaranteed by the database unique
    * index (a concurrent duplicate loses with ORGANIZATION_NAME_ALREADY_EXISTS). The CALLER must already have validated that the
-   * governorate, center and village exist and belong to this country (Geography); the database foreign keys are the final guard.
+   * administrative unit exists and belongs to this country (Module 41); the database foreign keys are the final guard.
    * Runs in the caller's transaction (or its own); the code comes from the locked sequence, so there are no duplicates or gaps.
    */
   createOrganization(input: CreateOrganizationInput, tx?: TransactionContext): Promise<OrganizationDto> {
@@ -122,8 +122,7 @@ export class OrganizationService {
         name: normalizeOrganizationName(input.name as string),
         code,
         countryId: input.countryId,
-        governorateId: input.governorateId,
-        centerName: input.centerName,
+        administrativeUnitId: input.administrativeUnitId,
         villageName: input.villageName,
         clock: this.clock,
       });

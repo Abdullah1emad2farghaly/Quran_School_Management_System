@@ -14,6 +14,7 @@ export const serializeGroup = (g: GroupDto) => ({
   progression: g.progression,
   startingSurah: g.startingSurah,
   status: g.status,
+  studentsCount: g.studentsCount,
   createdAt: iso(g.createdAt),
   updatedAt: iso(g.updatedAt),
 });

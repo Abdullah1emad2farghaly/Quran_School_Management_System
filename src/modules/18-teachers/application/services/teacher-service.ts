@@ -16,7 +16,7 @@ import { Teacher } from '../../domain/entities/teacher';
 import { TeacherSchoolLink } from '../../domain/entities/teacher-school-link';
 import { teacherError } from '../../domain/errors/teacher-errors';
 import { isSameTeacherName, normalizeTeacherName } from '../../domain/value-objects/teacher-name';
-import { toTeacherDto, toTeacherSchoolLinkDto, type TeacherDto, type TeacherSchoolLinkDto } from '../dto/teacher-dto';
+import { toTeacherDto, toTeacherSchoolLinkDto, type TeacherDto, type TeacherListItemDto, type TeacherSchoolLinkDto } from '../dto/teacher-dto';
 import type { TeacherGroupDependencies } from '../ports/teacher-group-dependencies';
 import type { TeacherRepository, TeacherSortKey } from '../ports/teacher-repository';
 import type { TeacherSchoolLinkRepository } from '../ports/teacher-school-link-repository';
@@ -162,13 +162,15 @@ export class TeacherService {
   }
 
   /** The Teachers with an ACTIVE link to `schoolId` (the route has already proven the caller manages that school). */
-  async listTeachersOfSchool(input: ListTeachersInput, tx?: TransactionContext): Promise<PageResult<TeacherDto>> {
+  async listTeachersOfSchool(input: ListTeachersInput, tx?: TransactionContext): Promise<PageResult<TeacherListItemDto>> {
     const { items, total } = await this.teachers.listBySchool(
       { schoolId: input.schoolId, sort: input.sort ?? 'createdAt', direction: input.direction ?? 'desc', page: input.page },
       tx,
     );
     const links = await this.links.listActiveByTeachers(items.map((t) => t.id), tx);
-    const dtos = await Promise.all(items.map(async (teacher) => toTeacherDto({ teacher, ...(await this.accountOf(teacher.userId, tx)), links: links.get(teacher.id) ?? [] })));
+    // `groupsCount`: the ACTIVE groups each Teacher has in THIS school, for the whole page in ONE grouped query (the school scope is the one the route already authorized).
+    const groupCounts = items.length > 0 ? await this.groupDependencies.countGroupsOfTeachersInSchool(items.map((t) => t.id), input.schoolId, tx) : new Map<string, number>();
+    const dtos = await Promise.all(items.map(async (teacher) => ({ ...toTeacherDto({ teacher, ...(await this.accountOf(teacher.userId, tx)), links: links.get(teacher.id) ?? [] }), groupsCount: groupCounts.get(teacher.id) ?? 0 })));
     return buildPageResult(dtos, total, input.page);
   }
 
@@ -196,6 +198,11 @@ export class TeacherService {
   async findById(teacherId: string, tx?: TransactionContext): Promise<TeacherDto | undefined> {
     const teacher = await this.teachers.findById(teacherId, tx);
     return teacher ? this.toDto(teacher, tx) : undefined;
+  }
+
+  /** The account ids of the Teachers of an organization. A read-only lookup for the organization's user list (Module 16); it authorizes nothing. */
+  listUserIdsOfOrganization(organizationId: string, tx?: TransactionContext): Promise<string[]> {
+    return this.teachers.listUserIdsByOrganization(organizationId, tx);
   }
 
   async findByUserId(userId: string, tx?: TransactionContext): Promise<TeacherDto | undefined> {
@@ -268,4 +275,4 @@ export class TeacherService {
 export type TeacherSchoolLinkLocker = Pick<TeacherService, 'lockActiveSchoolLink'>;
 
 /** What downstream modules (Groups 20, Reports...) should depend on (read-only). */
-export type TeacherLookup = Pick<TeacherService, 'findById' | 'findByUserId' | 'listActiveSchoolIds' | 'isLinkedToSchool' | 'listSchoolLinkHistory'>;
+export type TeacherLookup = Pick<TeacherService, 'findById' | 'findByUserId' | 'listUserIdsOfOrganization' | 'listActiveSchoolIds' | 'isLinkedToSchool' | 'listSchoolLinkHistory'>;

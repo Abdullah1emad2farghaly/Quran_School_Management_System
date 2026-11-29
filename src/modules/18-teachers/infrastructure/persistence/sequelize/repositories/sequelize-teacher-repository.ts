@@ -46,6 +46,10 @@ export class SequelizeTeacherRepository implements TeacherRepository {
   async findById(id: string, tx?: TransactionContext): Promise<Teacher | undefined> {
     return (await this.find(`${SELECT} WHERE p.id = :value`, id, tx))[0];
   }
+  async listUserIdsByOrganization(organizationId: string, tx?: TransactionContext): Promise<string[]> {
+    const rows = await this.db.query<{ userId: string }>('SELECT user_id AS userId FROM teachers WHERE organization_id = :organizationId', { replacements: { organizationId }, type: QueryTypes.SELECT, transaction: sequelizeTransactionOf(tx) ?? null });
+    return rows.map((r) => r.userId);
+  }
   async findByUserId(userId: string, tx?: TransactionContext): Promise<Teacher | undefined> {
     return (await this.find(`${SELECT} WHERE p.user_id = :value`, userId, tx))[0];
   }

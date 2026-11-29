@@ -72,4 +72,8 @@ export const SESSION_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
     code: SessionErrorCodes.ROLE_NOT_ASSIGNED,
     message: { ar: 'هذا الدور غير مسند إلى حسابك.', en: 'This role is not assigned to your account.' },
   },
+  {
+    code: SessionErrorCodes.ENTITY_NOT_AVAILABLE,
+    message: { ar: 'لا يمكنك العمل ضمن هذا الكيان بالدور الحالي.', en: 'You cannot act in this entity under your current role.' },
+  },
 ];

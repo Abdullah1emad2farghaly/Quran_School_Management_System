@@ -4,18 +4,18 @@ import { codeOf, createSchoolsHarness, gps } from '../../helpers/schools-harness
 type Harness = Awaited<ReturnType<typeof createSchoolsHarness>>;
 const form = (t: Harness, over: { phone?: string; name?: string; applicantName?: string; organization?: object } = {}) => ({
   applicant: { name: over.applicantName ?? 'أحمد محمد علي', phone: over.phone ?? '01012345678', password: 'Pass1234' },
-  organization: { name: over.name ?? 'دار القرآن', countryId: t.country.id, governorateId: t.gov.id, ...over.organization },
+  organization: { name: over.name ?? 'دار القرآن', administrativeUnitId: t.defaultUnitId, ...over.organization },
 });
 
 describe('organization registration (own workflow, independent of schools)', () => {
   it('creates the account, the organization and the organization-scoped ORGANIZATION_MANAGER in one step (never MAIN_ADMIN)', async () => {
     const t = await createSchoolsHarness();
     const usersBefore = t.users.rows.size;
-    const result = await t.registration.registerOrganization(form(t, { organization: { centerName: '  مركز   حر ', villageName: 'قرية حرة' } }));
+    const result = await t.registration.registerOrganization(form(t, { organization: { villageName: '  قرية   حرة ' } }));
 
     expect(result.applicant.accountCreated).toBe(true);
     expect(t.users.rows.size).toBe(usersBefore + 1);
-    expect(result.organization).toMatchObject({ name: 'دار القرآن', status: 'ACTIVE', countryId: t.country.id, governorateId: t.gov.id, centerName: 'مركز حر', villageName: 'قرية حرة' });
+    expect(result.organization).toMatchObject({ name: 'دار القرآن', status: 'ACTIVE', countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId, villageName: 'قرية حرة' });
     const user = (await t.identity.findByPhone('+201012345678'))!;
     expect(user.id).toBe(result.applicant.userId);
     expect(await t.activeRoles(user.id)).toEqual(['ORGANIZATION_MANAGER']);
@@ -60,22 +60,24 @@ describe('organization registration (own workflow, independent of schools)', () 
     await bad({ applicant: { name: 'أحمد محمد علي', phone: 'abc' } }, 'INVALID_PHONE_NUMBER');
     await bad({ organization: { ...form(t).organization, name: '' } }, 'INVALID_ORGANIZATION_NAME');
     await bad({ organization: { ...form(t).organization, name: undefined } }, 'INVALID_ORGANIZATION_NAME');
-    await bad({ organization: { ...form(t).organization, countryId: undefined } }, 'INVALID_PARENT_ADDRESS');
-    await bad({ organization: { ...form(t).organization, governorateId: undefined } }, 'INVALID_PARENT_ADDRESS');
+    await bad({ organization: { ...form(t).organization, administrativeUnitId: undefined } }, 'INVALID_ORGANIZATION_ADDRESS');
+    await bad({ organization: { ...form(t).organization, administrativeUnitId: null } }, 'INVALID_ORGANIZATION_ADDRESS');
     await bad({ organization: undefined }, 'INVALID_ORGANIZATION_NAME');
   });
 
-  it('validates the geographic relationships on the server; center and village are free text and never looked up', async () => {
+  it('validates the administrative unit on the server; the country follows the unit and the locality is free text', async () => {
     const t = await createSchoolsHarness();
     const bad = async (organization: object, code: string) => expect(await codeOf(t.registration.registerOrganization(form(t, { organization })))).toBe(code);
-    await bad({ countryId: t.france.id }, 'ORGANIZATION_ADDRESS_COUNTRY_MISMATCH'); // governorate of Egypt, country France
-    await bad({ governorateId: t.paris.id }, 'ORGANIZATION_ADDRESS_COUNTRY_MISMATCH'); // governorate of France, country Egypt
-    await bad({ villageName: 'قرية' }, 'INVALID_PARENT_ADDRESS'); // a village needs a center
-    await bad({ centerName: 'x'.repeat(201) }, 'INVALID_PARENT_ADDRESS');
-    await bad({ governorateId: 'missing' }, 'GEOGRAPHY_NODE_NOT_FOUND');
-    t.geoRepo.setStatus(t.gov.id, 'INACTIVE');
-    await bad({}, 'GEOGRAPHY_NODE_INACTIVE');
-    expect(t.users.rows.size).toBe(1); // only the harness administrator: every failed attempt rolled its account back
+    await bad({ administrativeUnitId: 'missing' }, 'ADMINISTRATIVE_UNIT_NOT_FOUND');
+    await bad({ administrativeUnitId: '00000000-0000-4000-8000-000000000000' }, 'ADMINISTRATIVE_UNIT_NOT_FOUND');
+    await bad({ villageName: 'x'.repeat(201) }, 'INVALID_PARENT_ADDRESS');
+    // the country is the unit's country: a unit of France makes a French organization (no separate country field exists)
+    const french = await t.registration.registerOrganization(form(t, { phone: '01099999991', name: 'Org FR-unit', organization: { administrativeUnitId: t.unitIdOf('P1', 'FR') } }));
+    expect(french.organization).toMatchObject({ countryId: t.adminFrance, administrativeUnitId: t.unitIdOf('P1', 'FR') });
+    const id = t.defaultUnitId;
+    t.unitRepo.units.set(id, { ...t.unitRepo.units.get(id)!, status: 'INACTIVE' });
+    await bad({}, 'ADMINISTRATIVE_UNIT_INACTIVE');
+    expect(t.users.rows.size).toBe(2); // the harness administrator and the French organization manager: every failed attempt rolled its account back
   });
 
   it('the organization name is unique system-wide; a duplicate rolls the new account back', async () => {
@@ -85,7 +87,7 @@ describe('organization registration (own workflow, independent of schools)', () 
     expect(await codeOf(t.registration.registerOrganization(form(t, { phone: '01022222222', name: 'dar   al-quran' })))).toBe('ORGANIZATION_NAME_ALREADY_EXISTS');
     expect(await t.identity.findByPhone('+201022222222')).toBeUndefined();
     expect(t.users.rows.size).toBe(usersBefore);
-    expect(await codeOf(t.registration.registerOrganization(form(t, { phone: '01033333333', name: 'DAR AL-QURAN', organization: { countryId: t.france.id, governorateId: t.paris.id } })))).toBe('ORGANIZATION_NAME_ALREADY_EXISTS');
+    expect(await codeOf(t.registration.registerOrganization(form(t, { phone: '01033333333', name: 'DAR AL-QURAN', organization: { administrativeUnitId: t.unitIdOf('P1', 'FR') } })))).toBe('ORGANIZATION_NAME_ALREADY_EXISTS');
   });
 
   it('two concurrent registrations with the same name: exactly one wins and the loser leaves no account', async () => {
@@ -159,46 +161,46 @@ describe('school country invariant and the school keeps its own address', () => 
     expect(await codeOf(t.create('no country'))).toBe('ORGANIZATION_COUNTRY_NOT_SET');
   });
 
-  it('the school country is derived from the organization: a governorate of another country is refused', async () => {
+  it('the school country is derived from the organization: a unit of another country is refused', async () => {
     const t = await createSchoolsHarness();
-    expect(await codeOf(t.service.createSchool({ organizationId: t.org.id, name: 'x', governorateId: t.paris.id, gps, actorId: t.admin.id }))).toBe('PARENT_ADDRESS_COUNTRY_MISMATCH');
-    expect(await codeOf(t.service.submitSchool({ ...t.form(), governorateId: t.paris.id }))).toBe('PARENT_ADDRESS_COUNTRY_MISMATCH');
+    expect(await codeOf(t.service.createSchool({ organizationId: t.org.id, name: 'x', administrativeUnitId: t.unitIdOf('P1', 'FR'), gps, actorId: t.admin.id }))).toBe('ADMINISTRATIVE_UNIT_COUNTRY_MISMATCH');
+    expect(await codeOf(t.service.submitSchool({ ...t.form(), administrativeUnitId: t.unitIdOf('P1', 'FR') }))).toBe('ADMINISTRATIVE_UNIT_COUNTRY_MISMATCH');
     expect(t.schools.rows.size).toBe(0);
   });
 
   it('a client-supplied country can never override the organization country', async () => {
     const t = await createSchoolsHarness();
-    expect(await codeOf(t.service.createSchool({ organizationId: t.org.id, name: 'x', ...t.address, countryId: t.france.id, gps, actorId: t.admin.id }))).toBe('SCHOOL_COUNTRY_MISMATCH');
-    const ok = await t.service.createSchool({ organizationId: t.org.id, name: 'y', ...t.address, countryId: t.country.id, gps, actorId: t.admin.id });
-    expect(ok.countryId).toBe(t.country.id);
-    expect(await codeOf(t.service.submitSchool({ ...t.form(), countryId: t.france.id }))).toBe('SCHOOL_COUNTRY_MISMATCH');
+    expect(await codeOf(t.service.createSchool({ organizationId: t.org.id, name: 'x', ...t.address, countryId: t.adminFrance, gps, actorId: t.admin.id }))).toBe('SCHOOL_COUNTRY_MISMATCH');
+    const ok = await t.service.createSchool({ organizationId: t.org.id, name: 'y', ...t.address, countryId: t.adminCountry, gps, actorId: t.admin.id });
+    expect(ok.countryId).toBe(t.adminCountry);
+    expect(await codeOf(t.service.submitSchool({ ...t.form(), countryId: t.adminFrance }))).toBe('SCHOOL_COUNTRY_MISMATCH');
   });
 
   it('a French organization can have French schools but not Egyptian ones; each organization chooses its own country', async () => {
     const t = await createSchoolsHarness();
     const fr = await t.registration.registerOrganization({
       applicant: { name: 'Jean Pierre Martin', phone: '01088888881', password: 'Pass1234' },
-      organization: { name: 'Org FR', countryId: t.france.id, governorateId: t.paris.id },
+      organization: { name: 'Org FR', administrativeUnitId: t.unitIdOf('P1', 'FR') },
     });
     const managerFr = fr.applicant.userId;
-    const school = await t.service.createSchool({ organizationId: fr.organization.id, name: 'École', governorateId: t.paris.id, gps, actorId: managerFr });
-    expect(school.countryId).toBe(t.france.id);
-    expect(await codeOf(t.service.createSchool({ organizationId: fr.organization.id, name: 'Autre', governorateId: t.gov.id, gps, actorId: managerFr }))).toBe('PARENT_ADDRESS_COUNTRY_MISMATCH');
+    const school = await t.service.createSchool({ organizationId: fr.organization.id, name: 'École', administrativeUnitId: t.unitIdOf('P1', 'FR'), gps, actorId: managerFr });
+    expect(school.countryId).toBe(t.adminFrance);
+    expect(await codeOf(t.service.createSchool({ organizationId: fr.organization.id, name: 'Autre', administrativeUnitId: t.defaultUnitId, gps, actorId: managerFr }))).toBe('ADMINISTRATIVE_UNIT_COUNTRY_MISMATCH');
   });
 
-  it('schools of one organization keep their OWN addresses (different governorates and free-text centers/villages in the same country)', async () => {
+  it('schools of one organization keep their OWN addresses (different units and free-text localities in the same country)', async () => {
     const t = await createSchoolsHarness();
-    const a = await t.service.createSchool({ organizationId: t.org.id, name: 'أ', governorateId: t.gov.id, centerName: 'مركز أ', villageName: 'قرية أ', gps, actorId: t.admin.id });
-    const b = await t.service.createSchool({ organizationId: t.org.id, name: 'ب', governorateId: t.gov2.id, gps, actorId: t.admin.id });
-    expect([a.governorateId, a.centerName, a.villageName]).toEqual([t.gov.id, 'مركز أ', 'قرية أ']);
-    expect([b.governorateId, b.centerName, b.villageName]).toEqual([t.gov2.id, null, null]);
+    const a = await t.service.createSchool({ organizationId: t.org.id, name: 'أ', administrativeUnitId: t.unitIdOf('D1'), villageName: 'قرية أ', gps, actorId: t.admin.id });
+    const b = await t.service.createSchool({ organizationId: t.org.id, name: 'ب', administrativeUnitId: t.unitIdOf('D3'), gps, actorId: t.admin.id });
+    expect([a.administrativeUnitId, a.villageName]).toEqual([t.unitIdOf('D1'), 'قرية أ']);
+    expect([b.administrativeUnitId, b.villageName]).toEqual([t.unitIdOf('D3'), null]);
     expect(a.countryId).toBe(b.countryId);
   });
 
   it('the organization country cannot be changed once schools exist (immutable; no update path)', async () => {
     const t = await createSchoolsHarness();
     await t.create();
-    expect(await codeOf(t.organizations.assignMainOrganizationCountry(t.france.id))).toBe('ORGANIZATION_COUNTRY_ALREADY_SET');
-    expect((await t.service.getById((await t.schools.list({ organizationIds: [t.org.id], page: { page: 1, pageSize: 1 }, sort: 'createdAt', direction: 'asc' })).items[0]!.id)).countryId).toBe(t.country.id);
+    expect(await codeOf(t.organizations.assignMainOrganizationCountry(t.adminFrance))).toBe('ORGANIZATION_COUNTRY_ALREADY_SET');
+    expect((await t.service.getById((await t.schools.list({ organizationIds: [t.org.id], page: { page: 1, pageSize: 1 }, sort: 'createdAt', direction: 'asc' })).items[0]!.id)).countryId).toBe(t.adminCountry);
   });
 });

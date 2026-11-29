@@ -33,6 +33,10 @@ export class InMemoryRevisionRepository implements RevisionRepository {
     const row = this.assignments.get(id);
     return row ? RevisionAssignment.rehydrate({ ...row }) : undefined;
   }
+  async findAssignmentsByIds(ids: readonly string[], _tx?: TransactionContext) {
+    const wanted = new Set(ids);
+    return [...this.assignments.values()].filter((a) => wanted.has(a.id)).map((a) => RevisionAssignment.rehydrate({ ...a }));
+  }
   async listAssignmentsDefinedInSession(sessionId: string, _tx?: TransactionContext) {
     return [...this.assignments.values()].filter((a) => a.definedInSessionId === sessionId).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)).map((a) => RevisionAssignment.rehydrate({ ...a }));
   }

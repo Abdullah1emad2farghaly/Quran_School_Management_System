@@ -32,12 +32,14 @@ export async function createTeachersHarness(options: { extraStores?: readonly Ro
     parents: t.parents,
     groupDependencies: {
       countGroupsOfTeacherInSchool: async (teacherId, schoolId, tx) => (groupGuard ? groupGuard.countGroupsOfTeacherInSchool(teacherId, schoolId, tx) : (groupCounts.get(`${teacherId}:${schoolId}`) ?? 0)),
+      countGroupsOfTeachersInSchool: async (teacherIds, schoolId, tx) =>
+        groupGuard ? groupGuard.countGroupsOfTeachersInSchool(teacherIds, schoolId, tx) : new Map(teacherIds.map((id) => [id, groupCounts.get(`${id}:${schoolId}`) ?? 0])),
     },
     unitOfWork: t.unitOfWork,
     outbox: t.h.outbox,
     clock: t.h.clock,
   });
-  registerTeacherAuthorization({ policies: t.policies, resolvers: t.resolvers, teachers, schools: t.service });
+  registerTeacherAuthorization({ policies: t.policies, resolvers: t.resolvers, teachers, access: t.access });
   const useGroupGuard = (guard: TeacherGroupDependencies): void => {
     groupGuard = guard;
   };

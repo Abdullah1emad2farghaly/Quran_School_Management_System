@@ -16,9 +16,12 @@ export interface SchoolSnapshot {
   readonly organizationId: string;
   /** The school's country: ALWAYS its organization's country (derived by the application, enforced by composite foreign keys). */
   readonly countryId: string;
-  readonly governorateId: string;
-  /** Free text (never a registered node). */
-  readonly centerName: string | null;
+  /**
+   * The school's address is the Module 41 administrative unit (the LAST FORMAL level chosen from the database) plus a free-text locality (`villageName`).
+   * Required for every new school; validated by the application (a usable unit of the school's country). `null` only for a row stored before this rule.
+   */
+  readonly administrativeUnitId: string | null;
+  /** Free text (never a registered node): whatever is typed after the last formal level (village, ezba, neighborhood...). */
   readonly villageName: string | null;
   readonly gps: GpsFix;
   /** The user who created the school (an organization manager, or the applicant of a public submission). NOT the manager relationship. */
@@ -40,8 +43,7 @@ export interface NewSchoolInput {
   readonly code: string;
   readonly organizationId: string;
   readonly countryId: string;
-  readonly governorateId: string;
-  readonly centerName?: string | null;
+  readonly administrativeUnitId: string;
   readonly villageName?: string | null;
   readonly gps: GpsFix;
   readonly createdBy: string;
@@ -76,8 +78,7 @@ export class School extends AggregateRoot<string> {
       status: 'PENDING',
       organizationId: input.organizationId,
       countryId: input.countryId,
-      governorateId: input.governorateId,
-      centerName: input.centerName ?? null,
+      administrativeUnitId: input.administrativeUnitId,
       villageName: input.villageName ?? null,
       gps: input.gps,
       createdBy: input.createdBy,
@@ -98,6 +99,15 @@ export class School extends AggregateRoot<string> {
   static rehydrate(snapshot: SchoolSnapshot): School {
     if (!isSchoolCode(snapshot.code) || !isSchoolStatus(snapshot.status)) throw new Error('Corrupt school record');
     return new School(snapshot);
+  }
+
+  /**
+   * Changes the administrative unit (the address: no status change, no event). The unit was already validated by the
+   * application. Allowed in every status except REJECTED (terminal).
+   */
+  setAdministrativeUnit(administrativeUnitId: string, clock: Clock): void {
+    if (this.state.status === 'REJECTED') throw schoolError('SCHOOL_INVALID_STATUS_TRANSITION');
+    this.state = { ...this.state, administrativeUnitId, updatedAt: clock.now() };
   }
 
   /** PENDING -> ACTIVE. Authorization (the owning organization's manager) is enforced by the Authorization Engine before this is called. */

@@ -16,13 +16,11 @@ export interface OrganizationSnapshot {
   readonly code: string;
   readonly name: string;
   readonly status: OrganizationStatus;
-  /** `countries.id` (primary key), `null` until assigned. */
+  /** `administrative_countries.id` (Module 41, primary key), `null` until assigned. */
   readonly countryId: string | null;
-  /** The organization's OWN address (governorate required for every new organization; null only for organizations created before addresses existed). */
-  readonly governorateId: string | null;
-  /** Free text (never a registered node): the center or city name. */
-  readonly centerName: string | null;
-  /** Free text; a village never exists without a center. */
+  /** The organization's OWN address: the Module 41 administrative unit (the last formal level); null only for an organization created before addresses existed. */
+  readonly administrativeUnitId: string | null;
+  /** Free text (never a registered node): whatever is typed after the last formal level (village, ezba, neighborhood...). */
   readonly villageName: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -47,8 +45,7 @@ export class Organization extends AggregateRoot<string> {
       name: normalizeOrganizationName(input.name),
       status: 'ACTIVE',
       countryId: null,
-      governorateId: null,
-      centerName: null,
+      administrativeUnitId: null,
       villageName: null,
       createdAt: now,
       updatedAt: now,
@@ -68,17 +65,16 @@ export class Organization extends AggregateRoot<string> {
   }
 
   /**
-   * A new organization with its required country and its own address (the geographic relationships are validated by the
-   * caller against Geography: the governorate/center/village must belong to this country). Starts ACTIVE (the existing
+   * A new organization with its required country and its own address (the unit and its country are resolved and validated by the
+   * caller through Module 41: the unit must belong to this country). Starts ACTIVE (the existing
    * lifecycle: ACTIVE/INACTIVE only, no approval step is specified). The country is immutable once set.
    */
   static register(input: {
     name: string;
     code: string;
     countryId: unknown;
-    governorateId: unknown;
-    /** Free text, already normalized by the caller (Module 15 address rules); null/omitted when missing. */
-    centerName?: unknown;
+    administrativeUnitId: unknown;
+    /** Free text, already normalized by the caller (the shared address text rules); null/omitted when missing. */
     villageName?: unknown;
     clock: Clock;
     id?: string;
@@ -86,10 +82,9 @@ export class Organization extends AggregateRoot<string> {
     if (!isOrganizationCode(input.code)) throw new RangeError('Invalid organization code');
     const name = normalizeOrganizationName(input.name);
     if (!isUuid(input.countryId)) throw organizationError('ORGANIZATION_COUNTRY_INVALID');
-    const centerName = input.centerName ?? null;
     const villageName = input.villageName ?? null;
     const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
-    if (!isUuid(input.governorateId) || (centerName !== null && !isText(centerName)) || (villageName !== null && !isText(villageName)) || (villageName !== null && centerName === null)) {
+    if (!isUuid(input.administrativeUnitId) || (villageName !== null && !isText(villageName))) {
       throw organizationError('INVALID_ORGANIZATION_ADDRESS');
     }
     const now = input.clock.now();
@@ -99,8 +94,7 @@ export class Organization extends AggregateRoot<string> {
       name,
       status: 'ACTIVE',
       countryId: input.countryId,
-      governorateId: input.governorateId,
-      centerName: centerName as string | null,
+      administrativeUnitId: input.administrativeUnitId,
       villageName: villageName as string | null,
       createdAt: now,
       updatedAt: now,
@@ -165,11 +159,8 @@ export class Organization extends AggregateRoot<string> {
   get countryId(): string | null {
     return this.state.countryId;
   }
-  get governorateId(): string | null {
-    return this.state.governorateId;
-  }
-  get centerName(): string | null {
-    return this.state.centerName;
+  get administrativeUnitId(): string | null {
+    return this.state.administrativeUnitId;
   }
   get villageName(): string | null {
     return this.state.villageName;

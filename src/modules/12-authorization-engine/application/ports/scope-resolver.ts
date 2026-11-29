@@ -8,6 +8,12 @@ export interface ScopeQuery {
   readonly role: RoleCode;
   readonly kind: ScopeKind;
   readonly target: ScopeTarget;
+  /**
+   * The ENTITY the session currently acts in (`req.auth.activeEntityId`: an organization id, a school id or a region assignment id, depending on the
+   * role). `undefined` when the caller has no session (system jobs), `null` when the session has none selected. A resolver of an entity-bound role
+   * (for example REGION_MANAGER) must answer `false` without a valid entity: the entity is a mandatory part of the decision, never session metadata.
+   */
+  readonly activeEntityId?: string | null;
 }
 
 /**

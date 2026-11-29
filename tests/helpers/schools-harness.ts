@@ -11,10 +11,19 @@ import {
   registerOrganizationAuthorization,
 } from '../../src/modules/13-organization-core/public';
 import { GeographyNode, GeographyService, InMemoryGeographyRepository } from '../../src/modules/14-geography/public';
-import { UnifiedAddressService } from '../../src/modules/15-unified-address/public';
+import {
+  AdministrativeGeographyService,
+  InMemoryAdministrativeGeographyRepository,
+  SeedCountryGeography,
+  EGYPT_SEED,
+  type CountrySeedModule,
+} from '../../src/modules/41-administrative-geography/public';
 import {
   InMemorySchoolCodeSequence,
+  InMemoryRegionManagerRepository,
   InMemorySchoolManagerRepository,
+  RegionManagerService,
+  SchoolManagementAccess,
   InMemorySchoolRepository,
   OrganizationRegistrationService,
   SchoolService,
@@ -22,6 +31,23 @@ import {
 } from '../../src/modules/16-schools/public';
 
 const tx = {} as TransactionContext;
+/** Two synthetic countries for administrative units: `ZZ` is linked to the harness's Egypt country, `FR` to its France country. */
+const unitSeed = (iso2: string, iso3: string, legacyCountryName: string): CountrySeedModule => ({
+  iso2,
+  country: { iso3, phoneCode: null, defaultLocale: 'ar', currencyCode: null, translations: [{ locale: 'ar', name: legacyCountryName }, { locale: 'en', name: iso2 }], legacyCountryName },
+  scheme: { code: 'default', name: 'default', version: 'v1' },
+  divisionTypes: [
+    { code: 'province', level: 1, isTerminal: false, translations: [{ locale: 'ar', name: 'محافظة', pluralName: 'محافظات' }, { locale: 'en', name: 'Province' }] },
+    { code: 'district', level: 2, isTerminal: false, translations: [{ locale: 'ar', name: 'مركز' }, { locale: 'en', name: 'District' }] },
+    { code: 'village', level: 3, isTerminal: true, translations: [{ locale: 'ar', name: 'قرية' }, { locale: 'en', name: 'Village' }] },
+  ],
+  rules: [{ parent: 'province', child: 'district' }, { parent: 'district', child: 'village' }],
+  units: [
+    { name: 'P1', type: 'province', children: [{ name: 'D1', type: 'district', children: [{ name: 'V1', type: 'village' }] }, { name: 'D2', type: 'district' }] },
+    { name: 'P2', type: 'province', children: [{ name: 'D3', type: 'district' }] },
+  ],
+});
+
 export const gps = { latitude: 30.0444, longitude: 31.2357, accuracyMeters: 12 };
 export const codeOf = (p: Promise<unknown>) => p.then(() => 'NO_ERROR', (e: unknown) => (e instanceof AppError ? e.code : `NOT_APP_ERROR:${String(e)}`));
 
@@ -32,13 +58,14 @@ export const codeOf = (p: Promise<unknown>) => p.then(() => 'NO_ERROR', (e: unkn
  * REAL Authorization Engine (`engine`) with the Module 13 and Module 16 permissions and scope resolvers registered, so authorization
  * (cross-organization isolation, deny by default) is tested through the shared engine, not through service-level checks.
  */
-export async function createSchoolsHarness(options: { failRoleAssignment?: boolean; rollback?: boolean } = {}) {
+export async function createSchoolsHarness(options: { failRoleAssignment?: boolean; rollback?: boolean; egyptSeed?: boolean } = {}) {
   let now = new Date('2026-10-14T10:00:00Z');
   const clock = { now: () => new Date((now = new Date(now.getTime() + 1000))) };
   const store = new InMemoryOutboxStore();
   const outbox = new OutboxService(store, clock);
   const users = new InMemoryUserRepository();
   const schools = new InMemorySchoolRepository();
+  const unitRepo = new InMemoryAdministrativeGeographyRepository();
   const managers = new InMemorySchoolManagerRepository();
   const codes = new InMemorySchoolCodeSequence();
   const roleRepo = new InMemoryRoleAssignmentRepository();
@@ -95,6 +122,7 @@ export async function createSchoolsHarness(options: { failRoleAssignment?: boole
   const center = await add('CENTER', 'سمالوط', gov.id);
   const village = await add('VILLAGE', 'قرية النور', center.id);
 
+  const defaultIso2 = options.egyptSeed ? 'EG' : 'ZZ';
   let passwords = 0;
   const generated: string[] = [];
   const generateApplicantPassword = () => {
@@ -105,18 +133,43 @@ export async function createSchoolsHarness(options: { failRoleAssignment?: boole
   const roles = options.failRoleAssignment
     ? { hasRole: roleService.hasRole.bind(roleService), assignRole: async () => Promise.reject(new Error('injected role failure')) }
     : roleService;
-  const address = new UnifiedAddressService({ geography, organizations });
+  const legacyByName = new Map([['مصر', country.id], ['France', france.id]]);
+  const unitSeeder = new SeedCountryGeography({ repository: unitRepo, unitOfWork, clock, legacyCountries: { findCountryIdByName: async (n) => legacyByName.get(n) } });
+  // `egyptSeed`: the REAL Egypt seed module (governorates, Minya markaz, New Minya) replaces the synthetic country linked to the harness's Egypt.
+  await unitSeeder.run(options.egyptSeed ? EGYPT_SEED : unitSeed('ZZ', 'ZZZ', 'مصر'));
+  await unitSeeder.run(unitSeed('FR', 'FRA', 'France'));
+  const administrativeUnits = new AdministrativeGeographyService({ repository: unitRepo, clock });
+  const unitIdOf = (name: string, iso2 = defaultIso2): string => {
+    const countryId = [...unitRepo.countries.values()].find((c) => c.iso2 === iso2)!.id;
+    return [...unitRepo.units.values()].find((u) => u.name === name && u.countryId === countryId)!.id;
+  };
+  /** The administrative country (Module 41) of the default organization, and the unit used as the default address. */
+  const adminCountryOf = (iso2: string): string => [...unitRepo.countries.values()].find((c) => c.iso2 === iso2)!.id;
+  const adminCountry = adminCountryOf(defaultIso2);
+  const adminFrance = adminCountryOf('FR');
+  const defaultUnitId = unitIdOf(options.egyptSeed ? 'مغاغة' : 'D1');
+  schools.unitAncestors = (unitId) => {
+    const out: string[] = [];
+    for (let cur = unitRepo.units.get(unitId)?.parentId ?? null; cur; cur = unitRepo.units.get(cur)?.parentId ?? null) out.push(cur);
+    return out;
+  };
+  const regionRepo = new InMemoryRegionManagerRepository();
+  const regions = new RegionManagerService({ repository: regionRepo, schools, unitOfWork, outbox, organizations, identity, roles: roleService, hierarchy: administrativeUnits, clock });
   const service = new SchoolService({
-    repository: schools, managers, codes, unitOfWork, outbox, organizations, address, identity, roles, generateApplicantPassword, clock,
+    repository: schools, managers, codes, unitOfWork, outbox, organizations, identity, roles, generateApplicantPassword, clock, administrativeUnits, regions,
   });
+  const access = new SchoolManagementAccess({ schools: service, regions });
 
   const silent: Logger = { error: () => undefined, warn: () => undefined, info: () => undefined, debug: () => undefined, child: () => silent };
   const policies = new AuthorizationPolicyRegistry(permissions);
   const resolvers = new AuthorizationResolvers();
-  registerOrganizationAuthorization({ policies, resolvers, organizations });
-  registerSchoolAuthorization({ policies, resolvers, schools: service, organizations });
-  const engine = new AuthorizationService({ identity, roles: roleService, permissions, policies, resolvers, logger: silent });
-  const registration = new OrganizationRegistrationService({ organizations, address, identity, roles, unitOfWork, generateApplicantPassword, clock });
+  registerOrganizationAuthorization({
+    policies, resolvers, organizations,
+    delegatedCovers: async ({ userId, role, target, activeEntityId }) => role === 'REGION_MANAGER' && typeof activeEntityId === 'string' && (await regions.coversOrganization(userId, activeEntityId, target.id)),
+  });
+  registerSchoolAuthorization({ policies, resolvers, schools: service, organizations, access });
+  const engine = new AuthorizationService({ identity, roles: roleService, permissions, policies, resolvers, logger: silent, entityBoundRoles: ['ORGANIZATION_MANAGER', 'REGION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER'] });
+  const registration = new OrganizationRegistrationService({ organizations, administrativeUnits, identity, roles, unitOfWork, generateApplicantPassword, clock });
 
   let phone = 0;
   const newUser = async (role?: string) => {
@@ -125,7 +178,7 @@ export async function createSchoolsHarness(options: { failRoleAssignment?: boole
     return user;
   };
   /** An organization (ACTIVE) in `countryId` with its own address, created directly (not through the public workflow). */
-  const newOrganization = (name: string, countryId = country.id, governorateId = gov.id) => organizations.createOrganization({ name, countryId, governorateId });
+  const newOrganization = (name: string, countryId = adminCountry, administrativeUnitId = defaultUnitId) => organizations.createOrganization({ name, countryId, administrativeUnitId });
   /** A user holding ORGANIZATION_MANAGER AND linked as manager of `organizationId`. */
   const newOrgAdmin = async (organizationId: string) => {
     const user = await newUser('ORGANIZATION_MANAGER');
@@ -135,7 +188,7 @@ export async function createSchoolsHarness(options: { failRoleAssignment?: boole
   const org = await newOrganization('Al-Noor');
   const admin = await newOrgAdmin(org.id);
 
-  const addressInput = { governorateId: gov.id };
+  const addressInput = { administrativeUnitId: defaultUnitId };
   /** A public submission form (applicant + school) for `organizationId`. */
   const form = (over: { phone?: string; name?: string; schoolName?: string; organizationId?: string } = {}) => ({
     applicant: { name: over.name ?? 'أحمد محمد علي', phone: over.phone ?? '01012345678', password: 'Pass1234' },
@@ -161,8 +214,17 @@ export async function createSchoolsHarness(options: { failRoleAssignment?: boole
   const events = () => store.messages.map((m) => m.eventType);
   const activeRoles = async (userId: string) => roleService.listActiveRoles(userId);
   return {
+    regions, regionRepo, access,
     service, registration, schools, managers, codes, users, roleRepo, orgRepo, adminRepo, store, identity, roleService, organizations, geoRepo, geography,
     admin, org, newUser, newOrganization, newOrgAdmin, create, active, request, form, events, activeRoles, generated, engine,
+    legacyOrganizations: {
+      findSubmissionEligibleById: async (id: string) => {
+        const o = await organizations.findSubmissionEligibleById(id);
+        const legacy = o ? await administrativeUnits.legacyCountryIdOf(o.countryId) : undefined;
+        return o && legacy ? { ...o, countryId: legacy } : undefined;
+      },
+    },
+    administrativeUnits, unitRepo, unitIdOf, adminCountry, adminFrance, defaultUnitId,
     country, france, gov, gov2, paris, center, village, address: addressInput,
   };
 }

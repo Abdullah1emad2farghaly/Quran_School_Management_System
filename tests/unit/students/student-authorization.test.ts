@@ -127,7 +127,7 @@ describe('other roles', () => {
     const schoolC = await t.newSchool('مدرسة ج');
     const dual = await t.newNamedUser('SCHOOL_MANAGER', 'منى كمال فهمي');
     await t.service.assignSchoolManager({ schoolId: schoolC.id, userId: dual.id, actorId: t.orgAdmin.id });
-    const asParent = (await t.parents.registerParent({ schoolId: schoolA.id, name: 'منى كمال فهمي', phone: dual.phone, address: { kind: 'raw', text: 'المنيا' } }, managerA.id)).parent;
+    const asParent = (await t.parents.registerParent({ schoolId: schoolA.id, name: 'منى كمال فهمي', phone: dual.phone, villageName: 'برمشا' }, managerA.id)).parent;
     expect(asParent.userId).toBe(dual.id); // the same account now also holds the PARENT role
     const child = await t.registerStudent(schoolA.id, asParent.id, managerA.id, { fullName: 'ياسر منى كمال' });
     expect(await allowed(dual.id, StudentPermissions.READ, onStudent(child))).toBe(true); // as the Parent

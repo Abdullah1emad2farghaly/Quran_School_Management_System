@@ -1,12 +1,13 @@
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { body, param, type ValidationChain } from 'express-validator';
-import { parseListQuery, sendCreated, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
+import { ValidationError, parseListQuery, sendCreated, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
 import type { RequirePermission } from '../../../12-authorization-engine/public';
 import { ORGANIZATION_TARGET_TYPE } from '../../../13-organization-core/public';
+import type { AdministrativeUnitDescriber } from '../../application/ports/administrative-unit-port';
 import { SCHOOL_TARGET_TYPE, SchoolPermissions } from '../../application/services/school-authorization';
 import { SCHOOL_STATUSES } from '../../domain/value-objects/school-status';
 import { createSchoolHandlers, type SchoolHandlerService } from './school-handlers';
-import { sessionAuthRequired } from './session-required';
+import { actingContextOf, sessionAuthRequired } from './session-required';
 
 export interface SchoolRouterDeps {
   readonly getService: () => SchoolHandlerService;
@@ -14,6 +15,8 @@ export interface SchoolRouterDeps {
   readonly requireAuthentication: RequestHandler;
   /** Authorization Engine route guard (Module 12): roles -> permissions -> scope. */
   readonly requirePermission: RequirePermission;
+  /** Describes referenced Module 41 units in school responses (wired by the composition root; optional). */
+  readonly getUnitDescriber?: () => AdministrativeUnitDescriber;
   /** Abuse limit applied to the PUBLIC submission endpoint (see `createPublicSubmissionRateLimiter`). */
   readonly publicSubmissionLimit: RequestHandler;
 }
@@ -39,12 +42,11 @@ const number = (field: string): ValidationChain =>
 const gps = (prefix: string): ValidationChain[] => [number(`${prefix}.latitude`), number(`${prefix}.longitude`), number(`${prefix}.accuracyMeters`)];
 const schoolId = param('id').isUUID().withMessage('INVALID_VALUE');
 
-/** The school part of a form: name, registered governorate, free-text center/village, GPS. */
+/** The school part of a form: name, the administrative unit (Module 41, required), the free-text locality, GPS. */
 const schoolChains = (): ValidationChain[] => [
   text('school.name', 200),
-  requiredUuid('school.governorateId'),
   optionalId('school.countryId'),
-  optionalText('school.centerName'),
+  requiredUuid('school.administrativeUnitId'),
   optionalText('school.villageName'),
   ...gps('school.gps'),
 ];
@@ -54,6 +56,9 @@ export const SCHOOL_LIST_SPEC: ListQuerySpec = {
   defaultSort: [{ key: 'createdAt', direction: 'desc' }],
   filters: {
     status: { type: 'enum', values: SCHOOL_STATUSES, multiple: true },
+    countryId: { type: 'uuid' },
+    administrativeUnitId: { type: 'uuid' },
+    includeDescendants: { type: 'boolean' },
   },
 };
 
@@ -63,6 +68,7 @@ export const SCHOOL_LIST_SPEC: ListQuerySpec = {
  *   POST   /schools/submissions      PUBLIC (login optional, rate limited)  school form + applicant + organizationId -> 201 (PENDING)
  *   GET    /schools                  schools.school.list           ORGANIZATION_MANAGER / SCHOOL_MANAGER      the caller's own schools only (paginated)
  *   GET    /schools/:id              schools.school.read           manager of the school's organization, or the school's manager
+ *   PUT    /schools/:id/administrative-unit  schools.school.set-administrative-unit  same  { administrativeUnitId }  change the school (Module 41 unit of its country)
  *   POST   /schools/:id/approve      schools.school.approve        ORGANIZATION_MANAGER of the school's organization   PENDING -> ACTIVE
  *   POST   /schools/:id/reject       schools.school.reject          same     { reason }   PENDING -> REJECTED
  *   POST   /schools/:id/deactivate   schools.school.deactivate      same     ACTIVE -> INACTIVE
@@ -70,13 +76,13 @@ export const SCHOOL_LIST_SPEC: ListQuerySpec = {
  *   PATCH  /schools/:id/gps          schools.school.correct-gps     same     correct the GPS while PENDING
  *   PUT    /schools/:id/manager      schools.manager.assign         same     { userId } assign the School Manager of an ACTIVE school
  *   DELETE /schools/:id/manager      schools.manager.revoke         same     end the active manager link
- * The address is a registered governorate plus FREE-TEXT `centerName` / `villageName`; the country is the organization's.
+ * The address is the administrative unit (Module 41, required) plus the FREE-TEXT locality `villageName`; the country is the organization's.
  * The actor always comes from the verified token. For a school operation the scope target is the school (loaded server-side by the
  * scope resolver); for creation it is the organization, proven against the caller's own organization link.
  */
 export function createSchoolRouter(deps: SchoolRouterDeps): Router {
   const router = Router();
-  const h = createSchoolHandlers(deps.getService);
+  const h = createSchoolHandlers(deps.getService, deps.getUnitDescriber);
   const auth = deps.requireAuthentication;
   const guard = deps.requirePermission;
   const onSchool = { target: (req: Request) => ({ type: SCHOOL_TARGET_TYPE, id: req.params.id as string }) };
@@ -91,7 +97,7 @@ export function createSchoolRouter(deps: SchoolRouterDeps): Router {
     auth,
     validate(requiredUuid('organizationId'), ...schoolChains()),
     guard(SchoolPermissions.CREATE, { target: (req) => ({ type: ORGANIZATION_TARGET_TYPE, id: req.body.organizationId as string }) }),
-    handle(async (req, res) => sendCreated(res, await h.createSchool(sessionAuthRequired(req), req.body))),
+    handle(async (req, res) => sendCreated(res, await h.createSchool(sessionAuthRequired(req), req.body, req.locale, actingContextOf(req)))),
   );
 
   router.post(
@@ -109,18 +115,38 @@ export function createSchoolRouter(deps: SchoolRouterDeps): Router {
     handle(async (req, res) => {
       const query = parseListQuery(req.query as Record<string, unknown>, SCHOOL_LIST_SPEC);
       const status = query.filters.status;
+      const unitId = query.filters.administrativeUnitId;
+      // includeDescendants only makes sense together with a unit; alone it is a client error, never silently ignored.
+      if (query.filters.includeDescendants !== undefined && typeof unitId !== 'string') {
+        throw new ValidationError([{ field: 'filter[includeDescendants]', code: 'INVALID_VALUE' }]);
+      }
       sendPaginated(
         res,
-        await h.listSchools(sessionAuthRequired(req), {
-          ...(Array.isArray(status) ? { statuses: status as string[] } : {}),
-          sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' },
-          page: query.page,
-        }),
+        await h.listSchools(
+          sessionAuthRequired(req),
+          {
+            ...(Array.isArray(status) ? { statuses: status as string[] } : {}),
+            ...(typeof query.filters.countryId === 'string' ? { countryId: query.filters.countryId } : {}),
+            ...(typeof unitId === 'string' ? { administrativeUnit: { id: unitId, includeDescendants: query.filters.includeDescendants === true } } : {}),
+            sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' },
+            page: query.page,
+          },
+          req.locale,
+          actingContextOf(req),
+        ),
       );
     }),
   );
 
-  router.get('/:id', auth, validate(schoolId), guard(SchoolPermissions.READ, onSchool), handle(async (req, res) => sendSuccess(res, await h.getSchool(req.params.id as string))));
+  router.get('/:id', auth, validate(schoolId), guard(SchoolPermissions.READ, onSchool), handle(async (req, res) => sendSuccess(res, await h.getSchool(req.params.id as string, req.locale))));
+
+  router.put(
+    '/:id/administrative-unit',
+    auth,
+    validate(schoolId, body('administrativeUnitId').exists().withMessage('REQUIRED_FIELD'), body('administrativeUnitId').isString().withMessage('INVALID_VALUE').bail().isUUID().withMessage('INVALID_VALUE')), // the unit is required (a school always has one)
+    guard(SchoolPermissions.SET_ADMINISTRATIVE_UNIT, onSchool),
+    handle(async (req, res) => sendSuccess(res, await h.setAdministrativeUnit(sessionAuthRequired(req), req.params.id as string, req.body, req.locale, actingContextOf(req)))),
+  );
 
   router.post('/:id/approve', auth, validate(schoolId), guard(SchoolPermissions.APPROVE, onSchool), handle(async (req, res) => sendSuccess(res, await h.approve(sessionAuthRequired(req), req.params.id as string))));
 

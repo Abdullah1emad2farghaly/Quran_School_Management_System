@@ -21,9 +21,19 @@ export const SchoolErrorCodes = {
   SCHOOL_CONCURRENT_MODIFICATION: 'SCHOOL_CONCURRENT_MODIFICATION',
   /** The school's country must be its organization's country (derived server-side; a conflicting country is refused). */
   SCHOOL_COUNTRY_MISMATCH: 'SCHOOL_COUNTRY_MISMATCH',
+  /** Every school has an administrative unit (Module 41) as its address. */
+  SCHOOL_ADMINISTRATIVE_UNIT_REQUIRED: 'SCHOOL_ADMINISTRATIVE_UNIT_REQUIRED',
   INVALID_APPLICANT_NAME: 'INVALID_APPLICANT_NAME',
   /** A logged-in applicant submitted a phone number that is not the phone of their own account. */
   SCHOOL_APPLICANT_IDENTITY_MISMATCH: 'SCHOOL_APPLICANT_IDENTITY_MISMATCH',
+  /** The user is missing, not ACTIVE, or cannot be given the REGION_MANAGER role. */
+  REGION_MANAGER_NOT_ELIGIBLE: 'REGION_MANAGER_NOT_ELIGIBLE',
+  /** An ACTIVE assignment of the same user in the same organization is the same unit, an ancestor of it, or a descendant of it. */
+  REGION_ASSIGNMENT_OVERLAP: 'REGION_ASSIGNMENT_OVERLAP',
+  /** No ACTIVE assignment with this id in this organization (also used when it belongs to another organization: nothing is disclosed). */
+  REGION_ASSIGNMENT_NOT_FOUND: 'REGION_ASSIGNMENT_NOT_FOUND',
+  /** A Region Manager tried to create a school, or move one, outside the organization or administrative area of their active assignment. */
+  SCHOOL_OUTSIDE_REGION_SCOPE: 'SCHOOL_OUTSIDE_REGION_SCOPE',
 } as const;
 export type SchoolErrorCode = (typeof SchoolErrorCodes)[keyof typeof SchoolErrorCodes];
 
@@ -43,8 +53,13 @@ const KIND: Record<SchoolErrorCode, ErrorKind> = {
   SCHOOL_MANAGER_ASSIGNMENT_NOT_FOUND: 'NOT_FOUND',
   SCHOOL_CONCURRENT_MODIFICATION: 'CONFLICT',
   SCHOOL_COUNTRY_MISMATCH: 'VALIDATION',
+  SCHOOL_ADMINISTRATIVE_UNIT_REQUIRED: 'VALIDATION',
   INVALID_APPLICANT_NAME: 'VALIDATION',
   SCHOOL_APPLICANT_IDENTITY_MISMATCH: 'CONFLICT',
+  REGION_MANAGER_NOT_ELIGIBLE: 'BUSINESS_RULE',
+  REGION_ASSIGNMENT_OVERLAP: 'CONFLICT',
+  REGION_ASSIGNMENT_NOT_FOUND: 'NOT_FOUND',
+  SCHOOL_OUTSIDE_REGION_SCOPE: 'FORBIDDEN',
 };
 
 export function schoolError(code: SchoolErrorCode): AppError {

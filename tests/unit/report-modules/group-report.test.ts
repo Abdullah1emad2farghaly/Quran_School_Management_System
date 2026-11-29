@@ -104,7 +104,8 @@ function fixture() {
     schoolIdsOfCollector: async () => [S1],
     groupIdsOfTeacher: async () => [G1],
     studentIdsOfParent: async () => [A],
-    geographicAreasOfManager: async () => undefined,
+    groupIdsOfTeacherInSchool: async () => [],
+    schoolIdsOfRegionAssignment: async () => [],
   };
   const deps = { scopes: new ReportScopeResolver(scopeSources), periods: new ReportPeriodService({ clock }), sources, clock };
   const run = (role: string, request: { period: { kind: string; startDate?: string; endDate?: string }; groupId: string }, page?: { page: number; pageSize: number }) =>

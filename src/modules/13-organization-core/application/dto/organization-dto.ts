@@ -6,12 +6,11 @@ export interface OrganizationDto {
   readonly code: string;
   readonly name: string;
   readonly status: OrganizationStatus;
-  /** Primary key of the organization's country (`countries.id`); `null` until assigned. Immutable once set. */
+  /** Primary key of the organization's country (`administrative_countries.id`, Module 41); `null` until assigned. Immutable once set. */
   readonly countryId: string | null;
-  /** The organization's own address (null only for an organization created before addresses existed). */
-  readonly governorateId: string | null;
-  /** Free text. */
-  readonly centerName: string | null;
+  /** The organization's own address: the Module 41 administrative unit (null only for an organization created before addresses existed). */
+  readonly administrativeUnitId: string | null;
+  /** Free text: the locality typed after the last formal level. */
   readonly villageName: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -23,8 +22,7 @@ export const toOrganizationDto = (o: Organization): OrganizationDto => ({
   name: o.name,
   status: o.status,
   countryId: o.countryId,
-  governorateId: o.governorateId,
-  centerName: o.centerName,
+  administrativeUnitId: o.administrativeUnitId,
   villageName: o.villageName,
   createdAt: o.createdAt,
   updatedAt: o.updatedAt,

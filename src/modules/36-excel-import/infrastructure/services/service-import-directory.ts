@@ -1,5 +1,3 @@
-import type { TransactionContext } from '../../../00-shared-kernel/public';
-import type { UnifiedAddressLookup } from '../../../15-unified-address/public';
 import type { IdentityService } from '../../../08-identity-core/public';
 import type { SchoolLookup } from '../../../16-schools/public';
 import type { ParentLookup } from '../../../17-parents/public';
@@ -17,7 +15,6 @@ export interface ServiceImportDirectoryDeps {
   readonly students: StudentNationalIdLookup;
   readonly groups: GroupNameLookup;
   readonly schedules: Pick<GroupScheduleService, 'listSlots' | 'listOwnSchedule'>;
-  readonly address: Pick<UnifiedAddressLookup, 'validateRawParentAddress'>;
 }
 
 /** The importer's read-only directory, built ONLY from the public contracts of the modules that own the data. */
@@ -56,8 +53,5 @@ export function createServiceImportDirectory(deps: ServiceImportDirectoryDeps): 
     listSlotsOfGroup: async (groupId, tx) => (await deps.schedules.listSlots(groupId, tx)).filter((s) => s.status === 'ACTIVE').map((s) => ({ day: s.dayOfWeek, startTime: s.startTime, endTime: s.endTime })),
     listSlotsOfTeacher: async (teacherUserId, tx) =>
       (await deps.schedules.listOwnSchedule(teacherUserId, tx)).map((s) => ({ day: s.dayOfWeek, startTime: s.startTime, endTime: s.endTime, groupId: s.groupId, groupName: s.groupName })),
-    validateParentAddress: async (rawAddress: string, organizationId: string, tx?: TransactionContext) => {
-      await deps.address.validateRawParentAddress(rawAddress, organizationId, tx);
-    },
   };
 }

@@ -38,8 +38,8 @@ export const ORGANIZATION_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
   {
     code: OrganizationErrorCodes.INVALID_ORGANIZATION_ADDRESS,
     message: {
-      ar: 'عنوان المؤسسة غير صالح: المحافظة مطلوبة ولا يمكن اختيار القرية دون المركز/المدينة.',
-      en: 'The organization address is not valid: the governorate is required and a village needs a center/city.',
+      ar: 'عنوان المؤسسة غير صالح: الوحدة الإدارية (آخر مستوى رسمي) مطلوبة.',
+      en: 'The organization address is not valid: the administrative unit is required.',
     },
   },
   {

@@ -5,7 +5,7 @@ import { getSequelize, getUnitOfWork } from './database';
 import { getEventHandlerRegistry, getOutboxService } from './outbox';
 import { getParentService } from './parents';
 import { getGroupScheduleService } from './schedules';
-import { getSchoolService } from './schools';
+import { getSchoolManagementAccess, getSchoolService } from './schools';
 import { getStudentService } from './students';
 import { getTeacherService } from './teachers';
 
@@ -26,6 +26,7 @@ export function getGroupService(): GroupService {
       unitOfWork: getUnitOfWork(),
       outbox: getOutboxService(),
       clock: new SystemClock(),
+      access: { canManage: (query, tx) => getSchoolManagementAccess().canManage(query, tx) },
       // Module 23, reached lazily (it reads this service back): a Teacher change is validated against the group's slots, an archive retires them.
       schedule: {
         assertTeacherCanTeach: (group, teacherId, tx) => getGroupScheduleService().assertTeacherCanTeach(group, teacherId, tx),
@@ -49,7 +50,7 @@ registerGroupAuthorization({
     findScopeById: (groupId) => getGroupService().findScopeById(groupId),
     isParentOfAnAssignedStudent: (groupId, parentId) => getGroupService().isParentOfAnAssignedStudent(groupId, parentId),
   },
-  schools: { isSchoolManager: (userId, schoolId) => getSchoolService().isSchoolManager(userId, schoolId) },
+  access: { canManage: (query, tx) => getSchoolManagementAccess().canManage(query, tx) },
   parents: { findByUserId: (userId) => getParentService().findByUserId(userId) },
   teachers: { findByUserId: (userId) => getTeacherService().findByUserId(userId) },
 });

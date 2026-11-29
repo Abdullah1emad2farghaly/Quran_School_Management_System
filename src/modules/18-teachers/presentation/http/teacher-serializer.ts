@@ -1,4 +1,4 @@
-import type { TeacherDto, TeacherSchoolLinkDto } from '../../application/dto/teacher-dto';
+import type { TeacherDto, TeacherListItemDto, TeacherSchoolLinkDto } from '../../application/dto/teacher-dto';
 
 const iso = (d: Date): string => d.toISOString();
 
@@ -13,6 +13,9 @@ export const serializeTeacher = (t: TeacherDto) => ({
   createdAt: iso(t.createdAt),
   updatedAt: iso(t.updatedAt),
 });
+
+/** A Teacher of the school list: the Teacher JSON plus `groupsCount`. */
+export const serializeTeacherListItem = (t: TeacherListItemDto) => ({ ...serializeTeacher(t), groupsCount: t.groupsCount });
 
 export const serializeTeacherSchoolLink = (l: TeacherSchoolLinkDto) => ({
   id: l.id,

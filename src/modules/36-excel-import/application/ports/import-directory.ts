@@ -50,6 +50,4 @@ export interface ImportDirectory {
   listSlotsOfGroup(groupId: string, tx?: TransactionContext): Promise<DirectorySlot[]>;
   /** The Teacher's ACTIVE slots in every school (Master Specification §35). */
   listSlotsOfTeacher(teacherUserId: string, tx?: TransactionContext): Promise<DirectoryTeacherSlot[]>;
-  /** Validates the raw `Governorate / Center / Village` text for the school's organization. Throws the Module 15 AppError when it is not accepted. */
-  validateParentAddress(rawAddress: string, organizationId: string, tx?: TransactionContext): Promise<void>;
 }

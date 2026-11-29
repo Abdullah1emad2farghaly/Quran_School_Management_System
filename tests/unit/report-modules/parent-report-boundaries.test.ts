@@ -91,6 +91,6 @@ describe('Module 19 additive read contract for the Parent report', () => {
   it('no migration was added', () => {
     const migrations = readdirSync(path.resolve(__dirname, '../../../database/migrations'));
     expect(migrations.filter((m) => /parent-report/i.test(m))).toEqual([]);
-    expect(migrations).toHaveLength(50);
+    expect(migrations).toHaveLength(55); // 0.65.0 adds region-manager-model (the new migration is not part of this module's change); earlier:  50 + parents-follow-school-location + the Module 41 migrations (administrative geography, schools.administrative_unit_id, organizations-schools-use-administrative-geography)
   });
 });

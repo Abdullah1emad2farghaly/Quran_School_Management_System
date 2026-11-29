@@ -23,7 +23,7 @@ export function validRow(language: ImportLanguage = 'ar', over: Cells = {}): Cel
     studentNationalId: String(30001010000000 + counter),
     parentName: 'أحمد محمد علي',
     parentPhone: `0101111${String(counter).padStart(4, '0')}`,
-    parentAddress: 'المنيا / سمالوط / برمشا',
+    parentAddress: 'برمشا',
     groupName: GROUP,
     teacherName: 'خالد أحمد حسن',
     teacherPhone: '01022220001',
@@ -73,7 +73,6 @@ export async function createExcelImportHarness(options: { maxRows?: number; prev
     students: t.students,
     groups: t.groups,
     schedules: t.schedules,
-    address: t.address,
   });
   const base: ExcelImportServiceDeps = {
     previews,

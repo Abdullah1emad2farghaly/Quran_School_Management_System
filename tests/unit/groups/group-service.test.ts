@@ -358,3 +358,118 @@ describe('reads', () => {
     expect(await codeOf(t.groups.listStudentsOfGroup(UNKNOWN, page))).toBe('GROUP_NOT_FOUND');
   });
 });
+
+describe('studentsCount: the students CURRENTLY in the group, counted once, 0 when none', () => {
+  it('is 0 for a new group and follows assign / move / unassign / archive in every read shape', async () => {
+    const { t, school, manager, parent } = await setup();
+    const g1 = await t.newGroup(school.id, manager.id);
+    const g2 = await t.newGroup(school.id, manager.id);
+    expect(g1.studentsCount).toBe(0); // create
+    const s1 = await t.registerStudent(school.id, parent.id, manager.id);
+    const s2 = await t.registerStudent(school.id, parent.id, manager.id);
+    await t.groups.assignStudent(g1.id, s1.id, manager.id);
+    await t.groups.assignStudent(g1.id, s2.id, manager.id);
+    const counts = async () => Object.fromEntries((await t.groups.listGroupsOfSchool(school.id, { page })).items.map((g) => [g.id, g.studentsCount]));
+    expect(await counts()).toEqual({ [g1.id]: 2, [g2.id]: 0 });
+    expect((await t.groups.getGroup(g1.id)).studentsCount).toBe(2);
+
+    await t.groups.moveStudent(g1.id, s1.id, g2.id, manager.id); // the old period ended: counted only in the new group, never twice
+    expect(await counts()).toEqual({ [g1.id]: 1, [g2.id]: 1 });
+    await t.groups.unassignStudent(g1.id, s2.id, manager.id);
+    expect(await counts()).toEqual({ [g1.id]: 0, [g2.id]: 1 });
+    expect((await t.groups.updateGroup(g2.id, { name: 'حلقة معدلة' }, manager.id)).studentsCount).toBe(1); // a mutation response carries it too
+
+    await t.groups.archiveGroup(g2.id, null, manager.id); // archive unassigns everyone
+    expect((await t.groups.getGroup(g2.id)).studentsCount).toBe(0);
+  });
+
+  it('keeps pagination, filtering and sorting working with the count attached', async () => {
+    const { t, school, manager, parent } = await setup();
+    const a = await t.newGroup(school.id, manager.id, { name: 'أ' });
+    const b = await t.newGroup(school.id, manager.id, { name: 'ب' });
+    const c = await t.newGroup(school.id, manager.id, { name: 'ج' });
+    await t.groups.assignStudent(b.id, (await t.registerStudent(school.id, parent.id, manager.id)).id, manager.id);
+    await t.groups.archiveGroup(c.id, null, manager.id);
+    const first = await t.groups.listGroupsOfSchool(school.id, { sort: 'name', direction: 'asc', page: { page: 1, pageSize: 2 } });
+    expect(first.total).toBe(3);
+    expect(first.items.map((g) => [g.id, g.studentsCount])).toEqual([[a.id, 0], [b.id, 1]]);
+    const active = await t.groups.listGroupsOfSchool(school.id, { sort: 'name', direction: 'desc', status: ['ACTIVE'], page });
+    expect(active.items.map((g) => g.id)).toEqual([b.id, a.id]);
+  });
+});
+
+describe('listing the groups of a Teacher (GET /groups/teacher/:id)', () => {
+  const asManager = (userId: string) => ({ userId, role: 'SCHOOL_MANAGER' as const });
+
+  it('returns the Teacher\'s ACTIVE groups by default with studentsCount, filters by status, and is empty for a Teacher without groups', async () => {
+    const { t, school, manager, teacher, parent } = await setup();
+    const idle = await t.newTeacher(school.id, manager.id, 'سعيد حسن محمود');
+    const g1 = await t.newGroup(school.id, manager.id, { name: 'ب', teacherId: teacher.id });
+    await t.newGroup(school.id, manager.id, { name: 'أ', teacherId: teacher.id });
+    const archived = await t.newGroup(school.id, manager.id, { name: 'ج', teacherId: teacher.id });
+    await t.newGroup(school.id, manager.id, { name: 'د', teacherId: idle.id }); // another Teacher's group is never listed
+    await t.groups.assignStudent(g1.id, (await t.registerStudent(school.id, parent.id, manager.id)).id, manager.id);
+    await t.groups.archiveGroup(archived.id, null, manager.id);
+
+    const def = await t.groups.listGroupsOfTeacher(teacher.id, { page }, asManager(manager.id));
+    expect(def.total).toBe(2);
+    expect(def.items.map((g) => [g.name, g.studentsCount, g.status])).toEqual([['أ', 0, 'ACTIVE'], ['ب', 1, 'ACTIVE']]); // by name, ACTIVE only
+    const both = await t.groups.listGroupsOfTeacher(teacher.id, { status: ['ACTIVE', 'ARCHIVED'], sort: 'name', direction: 'desc', page: { page: 1, pageSize: 2 } }, asManager(manager.id));
+    expect(both.total).toBe(3);
+    expect(both.items.map((g) => g.id)).toEqual([archived.id, g1.id]);
+    expect((await t.groups.listGroupsOfTeacher(teacher.id, { status: ['ARCHIVED'], page }, asManager(manager.id))).items.map((g) => g.id)).toEqual([archived.id]);
+
+    const none = await t.groups.listGroupsOfTeacher((await t.newTeacher(school.id, manager.id, 'علي محمد حسن')).id, { page }, asManager(manager.id));
+    expect(none).toMatchObject({ items: [], total: 0 }); // a Teacher with no groups
+    expect((await t.groups.listGroupsOfTeacher(UNKNOWN, { page }, asManager(manager.id))).total).toBe(0); // the route answers 403 before this for an unknown Teacher
+  });
+
+  it('shows a manager ONLY the Teacher\'s groups in the schools they manage (a Teacher linked to two schools)', async () => {
+    const { t, school, manager, teacher } = await setup();
+    const school2 = await t.newSchool('مدرسة ثانية');
+    const manager2 = await t.newSchoolManager(school2.id);
+    const phone = (await t.h.identity.findById(teacher.userId))!.phone;
+    await t.teachers.registerTeacher({ schoolId: school2.id, name: teacher.name, phone }, manager2.id); // identity-matched reuse: the SAME Teacher, a second school
+    const inOne = await t.newGroup(school.id, manager.id, { teacherId: teacher.id });
+    const inTwo = await t.newGroup(school2.id, manager2.id, { teacherId: teacher.id });
+
+    expect((await t.groups.listGroupsOfTeacher(teacher.id, { page }, asManager(manager.id))).items.map((g) => g.id)).toEqual([inOne.id]);
+    expect((await t.groups.listGroupsOfTeacher(teacher.id, { page }, asManager(manager2.id))).items.map((g) => g.id)).toEqual([inTwo.id]);
+    // A session whose active entity is school 2 sees nothing of school 1 even if the account manages both.
+    expect((await t.groups.listGroupsOfTeacher(teacher.id, { page }, { ...asManager(manager.id), activeEntityId: school2.id })).total).toBe(0);
+  });
+});
+
+describe('groupsCount in the Teachers list (Module 18 through the real Groups count)', () => {
+  it('counts the ACTIVE groups of each Teacher IN THAT SCHOOL with one grouped read, 0 when none, ignoring archived and other Teachers\' groups', async () => {
+    const { t, school, manager, teacher, parent } = await setup();
+    const idle = await t.newTeacher(school.id, manager.id, 'سعيد حسن محمود');
+    const busy = await t.newTeacher(school.id, manager.id, 'علي محمد حسن');
+    await t.newGroup(school.id, manager.id, { teacherId: busy.id });
+    const g2 = await t.newGroup(school.id, manager.id, { teacherId: busy.id });
+    const archived = await t.newGroup(school.id, manager.id, { teacherId: busy.id });
+    await t.newGroup(school.id, manager.id, { teacherId: teacher.id });
+    await t.groups.archiveGroup(archived.id, null, manager.id);
+    // students in a group never inflate the Teacher's count (no JOIN duplication)
+    for (let i = 0; i < 3; i += 1) await t.groups.assignStudent(g2.id, (await t.registerStudent(school.id, parent.id, manager.id)).id, manager.id);
+
+    const list = await t.teachers.listTeachersOfSchool({ schoolId: school.id, sort: 'createdAt', direction: 'asc', page: { page: 1, pageSize: 10 } });
+    const byId = Object.fromEntries(list.items.map((x) => [x.id, x.groupsCount]));
+    expect(byId).toEqual({ [teacher.id]: 1, [idle.id]: 0, [busy.id]: 2 });
+    expect(list.total).toBe(3);
+  });
+
+  it('counts only the groups of the listed school for a Teacher linked to two schools', async () => {
+    const { t, school, manager, teacher } = await setup();
+    const school2 = await t.newSchool('مدرسة ثانية');
+    const manager2 = await t.newSchoolManager(school2.id);
+    const phone = (await t.h.identity.findById(teacher.userId))!.phone;
+    await t.teachers.registerTeacher({ schoolId: school2.id, name: teacher.name, phone }, manager2.id);
+    await t.newGroup(school.id, manager.id, { teacherId: teacher.id });
+    await t.newGroup(school2.id, manager2.id, { teacherId: teacher.id });
+    await t.newGroup(school2.id, manager2.id, { teacherId: teacher.id });
+    const of = async (schoolId: string) => (await t.teachers.listTeachersOfSchool({ schoolId, sort: 'createdAt', direction: 'asc', page })).items.map((x) => x.groupsCount);
+    expect(await of(school.id)).toEqual([1]);
+    expect(await of(school2.id)).toEqual([2]);
+  });
+});

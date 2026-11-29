@@ -9,6 +9,11 @@ const unique = (ids: readonly string[]): string[] => [...new Set(ids)];
 export interface ReportRequester {
   readonly userId: string;
   readonly activeRole: string;
+  /**
+   * The ENTITY the session acts in (`req.auth.activeEntityId`: organization, school or region assignment, by role). When the key is present the scope is NARROWED to it (a role
+   * that acts in an entity but has none selected has NO scope); when absent (system callers) the original assignment-based scope applies.
+   */
+  readonly activeEntityId?: string | null;
 }
 
 /**
@@ -22,21 +27,24 @@ export class ReportScopeResolver {
 
   async resolve(requester: ReportRequester): Promise<ReportScope> {
     const { userId } = requester;
+    const entityId = requester.activeEntityId;
+    // Roles that act IN an entity need one: no selected entity, no scope (never "everything the user has").
+    const needsEntity = ['ORGANIZATION_MANAGER', 'REGION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER'].includes(requester.activeRole);
+    if (needsEntity && entityId === null) return { kind: 'NONE', reason: 'NO_ACTIVE_ENTITY' };
+    const only = (ids: readonly string[]): string[] => (entityId === undefined || entityId === null ? [...ids] : ids.filter((id) => id === entityId));
     switch (requester.activeRole) {
       case 'ORGANIZATION_MANAGER':
-        return this.of(await this.sources.organizationIdsOfAdmin(userId), (organizationIds) => ({ kind: 'ORGANIZATIONS', organizationIds }));
-      case 'GOVERNORATE_MANAGER':
-        return this.geographic(userId, 'GOVERNORATE');
-      case 'CENTER_MANAGER':
-        return this.geographic(userId, 'CENTER');
-      case 'VILLAGE_MANAGER':
-        return this.geographic(userId, 'VILLAGE');
+        return this.of(only(await this.sources.organizationIdsOfAdmin(userId)), (organizationIds) => ({ kind: 'ORGANIZATIONS', organizationIds }));
+      case 'REGION_MANAGER':
+        // The ACTIVE assignment only: organization INTERSECT administrative area. Assignments are never merged; without an entity there is no scope.
+        if (typeof entityId !== 'string') return { kind: 'NONE', reason: 'NO_ACTIVE_ENTITY' };
+        return this.of(await this.sources.schoolIdsOfRegionAssignment(userId, entityId), (schoolIds) => ({ kind: 'SCHOOLS', schoolIds }));
       case 'SCHOOL_MANAGER':
-        return this.of(await this.sources.schoolIdsOfManager(userId), (schoolIds) => ({ kind: 'SCHOOLS', schoolIds }));
+        return this.of(only(await this.sources.schoolIdsOfManager(userId)), (schoolIds) => ({ kind: 'SCHOOLS', schoolIds }));
       case 'SUBSCRIPTION_COLLECTOR':
         return this.of(await this.sources.schoolIdsOfCollector(userId), (schoolIds) => ({ kind: 'SCHOOLS', schoolIds }));
       case 'TEACHER':
-        return this.of(await this.sources.groupIdsOfTeacher(userId), (groupIds) => ({ kind: 'GROUPS', groupIds }));
+        return this.of(typeof entityId === 'string' ? await this.sources.groupIdsOfTeacherInSchool(userId, entityId) : await this.sources.groupIdsOfTeacher(userId), (groupIds) => ({ kind: 'GROUPS', groupIds }));
       case 'PARENT':
         return this.of(await this.sources.studentIdsOfParent(userId), (studentIds) => ({ kind: 'STUDENTS', studentIds }));
       default:
@@ -55,12 +63,6 @@ export class ReportScopeResolver {
   private of(ids: readonly string[], build: (ids: string[]) => ReportScope): ReportScope {
     const list = unique(ids);
     return list.length === 0 ? { kind: 'NONE', reason: 'NO_CURRENT_ASSIGNMENT' } : build(list);
-  }
-
-  private async geographic(userId: string, level: 'GOVERNORATE' | 'CENTER' | 'VILLAGE'): Promise<ReportScope> {
-    const areas = await this.sources.geographicAreasOfManager(userId, level);
-    if (areas === undefined) return { kind: 'NONE', reason: 'GEOGRAPHIC_ASSIGNMENT_UNAVAILABLE' };
-    return this.of(areas, (areaIds) => ({ kind: 'GEOGRAPHIC', level, areaIds }));
   }
 }
 

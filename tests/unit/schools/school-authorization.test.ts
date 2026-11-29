@@ -18,6 +18,7 @@ const ORG_MANAGER_SCHOOL_OPERATIONS = [
   SchoolPermissions.CORRECT_GPS,
   SchoolPermissions.ASSIGN_MANAGER,
   SchoolPermissions.REVOKE_MANAGER,
+  SchoolPermissions.SET_ADMINISTRATIVE_UNIT,
 ];
 
 describe('Authorization Engine: the ORGANIZATION_MANAGER of the owning organization', () => {

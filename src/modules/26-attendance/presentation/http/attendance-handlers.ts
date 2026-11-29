@@ -1,3 +1,4 @@
+import type { ActingContext } from '../../../16-schools/public';
 import type { PageRequest, PageResult } from '../../../00-shared-kernel/public';
 import type { AttendanceService } from '../../application/services/attendance-service';
 import { serializeBatch, serializeRecord, serializeSessionAttendance } from './attendance-serializer';
@@ -26,7 +27,7 @@ export function createAttendanceHandlers(getService: () => AttendanceHandlerServ
     setTeacherByManager: async (sessionId: string, userId: string, body: unknown) => serializeBatch(await getService().setTeacherAttendanceByManager(sessionId, userId, { status: obj(body).status, reason: obj(body).reason })),
     setStudentByManager: async (sessionId: string, studentId: string, userId: string, body: unknown) =>
       serializeBatch(await getService().setStudentAttendanceByManager(sessionId, studentId, userId, { status: obj(body).status, reason: obj(body).reason })),
-    getSession: async (sessionId: string, userId: string) => serializeSessionAttendance(await getService().getSessionAttendance(sessionId, userId)),
+    getSession: async (sessionId: string, userId: string, actor?: ActingContext) => serializeSessionAttendance(await getService().getSessionAttendance(sessionId, userId, undefined, actor)),
     listStudent: async (studentId: string, input: AttendanceListRequest): Promise<PageResult<ReturnType<typeof serializeRecord>>> => {
       const page = await getService().listStudentAttendance(studentId, input);
       return { ...page, items: page.items.map(serializeRecord) };

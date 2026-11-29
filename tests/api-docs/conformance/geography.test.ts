@@ -23,7 +23,7 @@ describe('Module 14 endpoints conform to their OpenAPI documentation (real respo
     const app = express();
     app.use(requestContextMiddleware);
     app.use(express.json());
-    app.use(GEO, createGeographyRouter({ getGeography: () => t.geography, getOrganizations: () => t.organizations }));
+    app.use(GEO, createGeographyRouter({ getGeography: () => t.geography, getOrganizations: () => t.legacyOrganizations }));
     app.use(notFoundHandler);
     app.use(errorHandler);
 

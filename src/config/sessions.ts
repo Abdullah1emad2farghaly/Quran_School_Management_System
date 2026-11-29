@@ -17,7 +17,7 @@ import { getIdentityService } from './identity';
 import { logger } from './logger';
 import { getEventHandlerRegistry, getOutboxService } from './outbox';
 import { getRoleService } from './roles';
-import { getSchoolService } from './schools';
+import { createActiveEntityResolver } from './active-entities';
 
 let service: SessionService | undefined;
 
@@ -31,8 +31,8 @@ export function getSessionService(): SessionService {
       repository: new SequelizeSessionRepository(getSequelize()),
       identity: getIdentityService(),
       roles: getRoleService(),
-      // The school the user manages (Module 16 public contract); the first active link when a user manages several.
-      managedSchools: { findManagedSchoolId: async (userId) => (await getSchoolService().listManagedSchoolIds(userId))[0] ?? null },
+      // The ENTITY the session acts in is resolved from the CURRENT memberships (organization, school, teaching school, region assignment); nothing is ever picked as "the first".
+      entities: createActiveEntityResolver(),
       accessTokens: new JwtAccessTokenService(accessSecret),
       refreshTokenHasher: new HmacRefreshTokenHasher(refreshSecret),
       refreshTokenGenerator: new CryptoRefreshTokenGenerator(),

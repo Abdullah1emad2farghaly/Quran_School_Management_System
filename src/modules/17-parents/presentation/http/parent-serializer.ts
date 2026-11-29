@@ -3,9 +3,7 @@ import type { ParentAddressDto, ParentDto, ParentSchoolLinkDto } from '../../app
 const iso = (d: Date): string => d.toISOString();
 
 const serializeAddress = (a: ParentAddressDto) => ({
-  governorateId: a.governorateId,
-  governorateName: a.governorateName,
-  centerName: a.centerName,
+  administrativeUnitId: a.administrativeUnitId,
   villageName: a.villageName,
   since: iso(a.since),
 });

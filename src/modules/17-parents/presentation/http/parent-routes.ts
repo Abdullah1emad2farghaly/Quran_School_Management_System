@@ -28,14 +28,8 @@ const optionalText = (field: string, max: number): ValidationChain =>
   body(field).optional({ values: 'null' }).isString().withMessage('INVALID_VALUE').bail().isLength({ max }).withMessage('INVALID_VALUE');
 const requiredUuid = (field: string): ValidationChain => body(field).isString().withMessage('INVALID_VALUE').bail().isUUID().withMessage('INVALID_VALUE');
 
-/** `address` (raw text) and `addressFields` (structured) are both optional at the HTTP edge; the service/handler enforces "exactly one" on creation. */
-const addressChains = (): ValidationChain[] => [
-  optionalText('address', 600),
-  body('addressFields').optional({ values: 'null' }).isObject().withMessage('INVALID_VALUE'),
-  body('addressFields.governorateId').if(body('addressFields').exists({ values: 'null' })).isString().withMessage('INVALID_VALUE').bail().isUUID().withMessage('INVALID_VALUE'),
-  body('addressFields.centerName').if(body('addressFields').exists({ values: 'null' })).optional({ values: 'null' }).isString().withMessage('INVALID_VALUE').bail().isLength({ max: 1000 }).withMessage('INVALID_VALUE'),
-  body('addressFields.villageName').if(body('addressFields').exists({ values: 'null' })).optional({ values: 'null' }).isString().withMessage('INVALID_VALUE').bail().isLength({ max: 1000 }).withMessage('INVALID_VALUE'),
-];
+/** The only address input: the optional free-text last section (village / locality). The rest of the address comes from the school. */
+const addressChains = (): ValidationChain[] => [optionalText('villageName', 200)];
 
 export const PARENT_LIST_SPEC: ListQuerySpec = {
   sortable: { createdAt: 'createdAt' },
@@ -49,7 +43,7 @@ export const PARENT_LIST_SPEC: ListQuerySpec = {
  *   GET    /parents/me                       parents.parent.read-own       PARENT                              the caller's own profile (no id accepted)
  *   GET    /parents/schools/:schoolId        parents.parent.list           SCHOOL_MANAGER of the school        the Parents linked to the school (paginated)
  *   GET    /parents/:id                      parents.parent.read           SCHOOL_MANAGER of a linked school   one Parent
- *   PATCH  /parents/:id                      parents.parent.update         same                                correct the address (history kept)
+ *   PATCH  /parents/:id                      parents.parent.update         same                                correct the free-text locality (history kept)
  *   DELETE /parents/:id/schools/:schoolId    parents.school-link.remove    SCHOOL_MANAGER of that school       end the Parent-to-School link (account and other links untouched)
  * There is deliberately no deactivate/delete of a Parent (decision D-3 is open). ORGANIZATION_MANAGER and MAIN_ADMIN have no Parent permission.
  * The actor always comes from the verified token. The scope target is the school (creation, listing, link removal) or the Parent (read, update);

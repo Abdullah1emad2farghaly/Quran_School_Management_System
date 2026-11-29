@@ -1,7 +1,9 @@
 import type { PageResult } from '../../../00-shared-kernel/public';
 import type { SchoolService } from '../../application/services/school-service';
 import type { SchoolSortKey } from '../../application/ports/school-repository';
+import type { AdministrativeUnitDescriber, AdministrativeUnitReference } from '../../application/ports/administrative-unit-port';
 import type { SchoolStatus } from '../../domain/value-objects/school-status';
+import type { ActingContext } from '../../application/services/school-management-access';
 import { serializeApproval, serializeManager, serializeSchool, serializeSubmission } from './school-serializer';
 
 export type SchoolHandlerService = Pick<
@@ -15,6 +17,7 @@ export type SchoolHandlerService = Pick<
   | 'deactivateSchool'
   | 'reactivateSchool'
   | 'correctPendingGps'
+  | 'setAdministrativeUnit'
   | 'assignSchoolManager'
   | 'revokeSchoolManager'
 >;
@@ -27,22 +30,34 @@ const obj = (value: unknown): Json => (typeof value === 'object' && value !== nu
  * and the response data. They know nothing about Express; the router adds validation, authentication and the envelope.
  * `actorId` always comes from the verified access token (`req.auth.userId`), never from the body.
  */
-export function createSchoolHandlers(getService: () => SchoolHandlerService) {
+export function createSchoolHandlers(getService: () => SchoolHandlerService, getDescriber?: () => AdministrativeUnitDescriber) {
+  type SerializedSchool = ReturnType<typeof serializeSchool>;
+  /** Adds the localized administrative unit (name, real division type, country, path) to serialized schools: ONE set-based call for any number of schools. */
+  const withUnits = async (schools: readonly SerializedSchool[], locale: string): Promise<Array<SerializedSchool & { administrativeUnit: AdministrativeUnitReference | null }>> => {
+    const ids = schools.map((s) => s.administrativeUnitId).filter((id): id is string => id !== null);
+    const described = getDescriber && ids.length > 0 ? await getDescriber().describeUnits(ids, locale) : new Map<string, AdministrativeUnitReference>();
+    return schools.map((s) => ({ ...s, administrativeUnit: s.administrativeUnitId ? (described.get(s.administrativeUnitId) ?? null) : null }));
+  };
+  const withUnit = async (school: SerializedSchool, locale: string) => (await withUnits([school], locale))[0] as SerializedSchool & { administrativeUnit: AdministrativeUnitReference | null };
+
   return {
     /** The actor (from the token) was already authorized for the organization by the Authorization Engine. */
-    createSchool: async (actorId: string, body: unknown) => {
+    createSchool: async (actorId: string, body: unknown, locale = 'ar', actor?: ActingContext) => {
       const school = obj(obj(body).school);
-      return serializeSchool(
+      return withUnit(
+        serializeSchool(
         await getService().createSchool({
           actorId,
           organizationId: obj(body).organizationId,
+          ...(actor ? { actor } : {}),
           name: school.name,
           countryId: school.countryId,
-          governorateId: school.governorateId,
-          centerName: school.centerName ?? null,
+          administrativeUnitId: school.administrativeUnitId,
           villageName: school.villageName ?? null,
           gps: school.gps,
         }),
+        ),
+        locale,
       );
     },
 
@@ -54,8 +69,7 @@ export function createSchoolHandlers(getService: () => SchoolHandlerService) {
           organizationId: obj(body).organizationId,
           name: school.name,
           countryId: school.countryId,
-          governorateId: school.governorateId,
-          centerName: school.centerName ?? null,
+          administrativeUnitId: school.administrativeUnitId,
           villageName: school.villageName ?? null,
           gps: school.gps,
           ...(authenticatedUserId ? { authenticatedUserId } : {}),
@@ -65,19 +79,33 @@ export function createSchoolHandlers(getService: () => SchoolHandlerService) {
 
     listSchools: async (
       actorId: string,
-      query: { statuses?: readonly string[]; sort: { key: string; direction: 'asc' | 'desc' }; page: { page: number; pageSize: number } },
-    ): Promise<PageResult<ReturnType<typeof serializeSchool>>> => {
+      query: {
+        statuses?: readonly string[];
+        countryId?: string;
+        administrativeUnit?: { id: string; includeDescendants: boolean };
+        sort: { key: string; direction: 'asc' | 'desc' };
+        page: { page: number; pageSize: number };
+      },
+      locale = 'ar',
+      actor?: ActingContext,
+    ) => {
       const result = await getService().listSchools({
         actorId,
+        ...(actor ? { actor } : {}),
         ...(query.statuses ? { statuses: query.statuses as SchoolStatus[] } : {}),
+        ...(query.countryId ? { countryId: query.countryId } : {}),
+        ...(query.administrativeUnit ? { administrativeUnit: query.administrativeUnit } : {}),
         sort: query.sort.key as SchoolSortKey,
         direction: query.sort.direction,
         page: query.page,
       });
-      return { ...result, items: result.items.map(serializeSchool) };
+      return { ...result, items: await withUnits(result.items.map(serializeSchool), locale) } as PageResult<SerializedSchool & { administrativeUnit: AdministrativeUnitReference | null }>;
     },
 
-    getSchool: async (schoolId: string) => serializeSchool(await getService().getById(schoolId)),
+    getSchool: async (schoolId: string, locale = 'ar') => withUnit(serializeSchool(await getService().getById(schoolId)), locale),
+
+    setAdministrativeUnit: async (actorId: string, schoolId: string, body: unknown, locale = 'ar', actor?: ActingContext) =>
+      withUnit(serializeSchool(await getService().setAdministrativeUnit({ schoolId, administrativeUnitId: obj(body).administrativeUnitId, actorId, ...(actor ? { actor } : {}) })), locale),
 
     approve: async (actorId: string, schoolId: string) => serializeApproval(await getService().approveSchool(schoolId, actorId)),
 

@@ -121,7 +121,7 @@ describe('assigning an EXISTING account (no duplicate account)', () => {
     // a Parent of the first organization cannot become a Collector in the second one
     const school1 = await t.newSchool('مدرسة أ');
     const manager1 = await t.newSchoolManager(school1.id);
-    const parent = await t.parents.registerParent({ schoolId: school1.id, name: 'سارة محمد علي', phone: '01007778889', address: { kind: 'raw', text: 'المنيا' } }, manager1.id);
+    const parent = await t.parents.registerParent({ schoolId: school1.id, name: 'سارة محمد علي', phone: '01007778889', villageName: 'برمشا' }, manager1.id);
     expect(await codeOf(t.collectors.registerCollector({ schoolId: school2.id, name: 'سارة محمد علي', phone: '01007778889' }, manager2.id))).toBe('COLLECTOR_ORGANIZATION_CONFLICT');
     expect(await t.h.roles.listActiveRoles(parent.parent.userId)).toEqual(['PARENT']);
 

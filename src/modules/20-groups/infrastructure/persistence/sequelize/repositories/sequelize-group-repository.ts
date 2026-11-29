@@ -1,7 +1,7 @@
 import { QueryTypes, UniqueConstraintError, type Sequelize } from 'sequelize';
 import type { PageRequest, TransactionContext } from '../../../../../00-shared-kernel/public';
 import { sequelizeTransactionOf } from '../../../../../02-database/public';
-import type { GroupListQuery, GroupRepository, GroupRosterReportQuery, GroupRosterReportRow, GroupTeacherTimelineEvent, GroupTeacherTimelineQuery, GroupTeacherTimelineRow } from '../../../../application/ports/group-repository';
+import type { GroupListQuery, GroupRepository, GroupRosterReportQuery, GroupRosterReportRow, GroupTeacherTimelineEvent, TeacherGroupListQuery, GroupTeacherTimelineQuery, GroupTeacherTimelineRow } from '../../../../application/ports/group-repository';
 import { Group } from '../../../../domain/entities/group';
 import { GroupAssignment, type AssignmentEndReason } from '../../../../domain/entities/group-assignment';
 import type { GroupHistoryEntry } from '../../../../domain/entities/group-history-entry';
@@ -111,8 +111,8 @@ export class SequelizeGroupRepository implements GroupRepository {
     const direction = query.direction === 'asc' ? 'ASC' : 'DESC';
     return this.page(`g.school_id = :schoolId${statusClause}`, replacements, `ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, g.id ASC`, query.page, tx);
   }
-  listActiveByTeacher(teacherId: string, page: PageRequest, direction: 'asc' | 'desc', tx?: TransactionContext): Promise<{ items: Group[]; total: number }> {
-    return this.page('g.teacher_id = :teacherId AND g.active = 1', { teacherId }, `ORDER BY g.name ${direction === 'asc' ? 'ASC' : 'DESC'}, g.id ASC`, page, tx);
+  listActiveByTeacher(teacherId: string, page: PageRequest, direction: 'asc' | 'desc', tx?: TransactionContext, schoolId?: string): Promise<{ items: Group[]; total: number }> {
+    return this.page(`g.teacher_id = :teacherId AND g.active = 1${schoolId === undefined ? '' : ' AND g.school_id = :schoolId'}`, schoolId === undefined ? { teacherId } : { teacherId, schoolId }, `ORDER BY g.name ${direction === 'asc' ? 'ASC' : 'DESC'}, g.id ASC`, page, tx);
   }
 
   async countActiveByTeacherInSchool(teacherId: string, schoolId: string, tx: TransactionContext): Promise<number> {
@@ -123,6 +123,39 @@ export class SequelizeGroupRepository implements GroupRepository {
       transaction: this.t(tx),
     });
     return Number(rows[0]?.total ?? 0);
+  }
+
+  async listByTeacher(teacherId: string, query: TeacherGroupListQuery, tx?: TransactionContext): Promise<{ items: Group[]; total: number }> {
+    if (query.schoolIds.length === 0) return { items: [], total: 0 };
+    const statusClause = query.status && query.status.length > 0 ? ' AND g.status IN (:statuses)' : '';
+    const replacements = { teacherId, schoolIds: [...query.schoolIds], ...(statusClause ? { statuses: [...query.status!] } : {}) };
+    const direction = query.direction === 'asc' ? 'ASC' : 'DESC';
+    return this.page(`g.teacher_id = :teacherId AND g.school_id IN (:schoolIds)${statusClause}`, replacements, `ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, g.id ASC`, query.page, tx);
+  }
+
+  async listSchoolIdsOfTeacher(teacherId: string, tx?: TransactionContext): Promise<string[]> {
+    const rows = await this.db.query<{ schoolId: string }>('SELECT DISTINCT school_id AS schoolId FROM school_groups WHERE teacher_id = :teacherId', { replacements: { teacherId }, type: QueryTypes.SELECT, transaction: this.t(tx) });
+    return rows.map((r) => r.schoolId);
+  }
+
+  async countActiveByTeachersInSchool(teacherIds: readonly string[], schoolId: string, tx?: TransactionContext): Promise<Map<string, number>> {
+    if (teacherIds.length === 0) return new Map();
+    // One grouped query over the group table only (no JOIN, so nothing can be counted twice). `active = 1` is the ACTIVE status.
+    const rows = await this.db.query<{ teacherId: string; total: number | string }>(
+      'SELECT teacher_id AS teacherId, COUNT(*) AS total FROM school_groups WHERE school_id = :schoolId AND active = 1 AND teacher_id IN (:teacherIds) GROUP BY teacher_id',
+      { replacements: { schoolId, teacherIds: [...teacherIds] }, type: QueryTypes.SELECT, transaction: this.t(tx) },
+    );
+    return new Map(rows.map((r) => [r.teacherId, Number(r.total)]));
+  }
+
+  async countCurrentStudentsByGroupIds(groupIds: readonly string[], tx?: TransactionContext): Promise<Map<string, number>> {
+    if (groupIds.length === 0) return new Map();
+    // One grouped query over the assignment table only (no JOIN). `active = 1` marks the single open period of a student, so a student is counted once, in one group.
+    const rows = await this.db.query<{ groupId: string; total: number | string }>(
+      'SELECT group_id AS groupId, COUNT(*) AS total FROM group_students WHERE active = 1 AND group_id IN (:groupIds) GROUP BY group_id',
+      { replacements: { groupIds: [...groupIds] }, type: QueryTypes.SELECT, transaction: this.t(tx) },
+    );
+    return new Map(rows.map((r) => [r.groupId, Number(r.total)]));
   }
 
   async listHistory(groupId: string, tx?: TransactionContext): Promise<GroupHistoryEntry[]> {

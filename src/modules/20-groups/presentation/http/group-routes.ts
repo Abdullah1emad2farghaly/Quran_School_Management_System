@@ -3,6 +3,7 @@ import { body, param, type ValidationChain } from 'express-validator';
 import { parseListQuery, sendCreated, sendNoContent, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
 import type { RequirePermission } from '../../../12-authorization-engine/public';
 import { SCHOOL_TARGET_TYPE } from '../../../16-schools/public';
+import { TEACHER_TARGET_TYPE } from '../../../18-teachers/public';
 import { STUDENT_TARGET_TYPE } from '../../../19-students/public';
 import { GROUP_TARGET_TYPE, GroupPermissions } from '../../application/services/group-authorization';
 import { GROUP_STATUSES } from '../../domain/value-objects/group-settings';
@@ -39,13 +40,19 @@ export const GROUP_LIST_SPEC: ListQuerySpec = {
   defaultSort: [{ key: 'createdAt', direction: 'desc' }],
   filters: { status: { type: 'enum', values: GROUP_STATUSES, multiple: true } },
 };
+/** The groups of one Teacher: by name by default (ACTIVE groups unless `filter[status]` says otherwise). */
+export const TEACHER_GROUPS_SPEC: ListQuerySpec = {
+  sortable: { createdAt: 'createdAt', name: 'name' },
+  defaultSort: [{ key: 'name', direction: 'asc' }],
+  filters: { status: { type: 'enum', values: GROUP_STATUSES, multiple: true } },
+};
 /** The caller's own groups: by name. */
 export const OWN_GROUPS_SPEC: ListQuerySpec = { sortable: { name: 'name' }, defaultSort: [{ key: 'name', direction: 'asc' }] };
 /** The students of a group: by the time they joined it. */
 export const GROUP_STUDENTS_SPEC: ListQuerySpec = { sortable: { assignedAt: 'assignedAt' }, defaultSort: [{ key: 'assignedAt', direction: 'asc' }] };
 
-function groupListRequest(req: Request): GroupListRequest {
-  const query = parseListQuery(req.query as Record<string, unknown>, GROUP_LIST_SPEC);
+function groupListRequest(req: Request, spec: ListQuerySpec = GROUP_LIST_SPEC): GroupListRequest {
+  const query = parseListQuery(req.query as Record<string, unknown>, spec);
   const status = query.filters.status;
   return { sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' }, status: Array.isArray(status) ? (status as readonly string[]) : typeof status === 'string' ? [status] : undefined, page: query.page };
 }
@@ -61,6 +68,7 @@ function pagedRequest(req: Request, spec: ListQuerySpec): PagedRequest {
  *   GET    /groups/mine                               groups.group.list-own          TEACHER: their own ACTIVE groups (token-derived)
  *   GET    /groups/schools/:schoolId                  groups.group.list              the groups of the school (paginated, `filter[status]`)
  *   GET    /groups/students/:studentId/assignments    groups.student.read-assignments a student's group periods (assignment history)
+ *   GET    /groups/teacher/:id                        groups.group.list-by-teacher   the groups of one Teacher (SCHOOL_MANAGER of a school of the Teacher; only the schools they manage; paginated)
  *   GET    /groups/:id                                groups.group.read              SCHOOL_MANAGER | TEACHER of the group | PARENT of a student in it (minimal view)
  *   PATCH  /groups/:id                                groups.group.update            name, learning mode, progression, starting surah
  *   PUT    /groups/:id/teacher                        groups.group.assign-teacher    assign or change the Teacher
@@ -80,6 +88,7 @@ export function createGroupRouter(deps: GroupRouterDeps): Router {
   const guard = deps.requirePermission;
   const onGroup = { target: (req: Request) => ({ type: GROUP_TARGET_TYPE, id: req.params.id as string }) };
   const onSchoolParam = { target: (req: Request) => ({ type: SCHOOL_TARGET_TYPE, id: req.params.schoolId as string }) };
+  const onTeacherParam = { target: (req: Request) => ({ type: TEACHER_TARGET_TYPE, id: req.params.id as string }) };
   const onStudentParam = { target: (req: Request) => ({ type: STUDENT_TARGET_TYPE, id: req.params.studentId as string }) };
   const groupId = param('id').isUUID().withMessage('INVALID_VALUE');
   const studentIdParam = param('studentId').isUUID().withMessage('INVALID_VALUE');
@@ -94,9 +103,17 @@ export function createGroupRouter(deps: GroupRouterDeps): Router {
   );
 
   // Fixed paths are declared BEFORE `/:id` so they are never read as a group id.
-  router.get('/mine', auth, guard(GroupPermissions.LIST_OWN), handle(async (req, res) => sendPaginated(res, await h.listOwnGroups(sessionAuthRequired(req), pagedRequest(req, OWN_GROUPS_SPEC)))));
+  router.get('/mine', auth, guard(GroupPermissions.LIST_OWN), handle(async (req, res) => sendPaginated(res, await h.listOwnGroups(sessionAuthRequired(req), pagedRequest(req, OWN_GROUPS_SPEC), req.auth?.activeEntityId))));
 
   router.get('/schools/:schoolId', auth, validate(schoolIdParam), guard(GroupPermissions.LIST, onSchoolParam), handle(async (req, res) => sendPaginated(res, await h.listGroupsOfSchool(req.params.schoolId as string, groupListRequest(req)))));
+
+  router.get(
+    '/teacher/:id',
+    auth,
+    validate(groupId),
+    guard(GroupPermissions.LIST_BY_TEACHER, onTeacherParam),
+    handle(async (req, res) => sendPaginated(res, await h.listGroupsOfTeacher(req.params.id as string, { userId: sessionAuthRequired(req), role: req.authorization?.role, activeEntityId: req.auth?.activeEntityId }, groupListRequest(req, TEACHER_GROUPS_SPEC)))),
+  );
 
   router.get('/students/:studentId/assignments', auth, validate(studentIdParam), guard(GroupPermissions.READ_STUDENT_ASSIGNMENTS, onStudentParam), handle(async (req, res) => sendSuccess(res, await h.listStudentAssignments(req.params.studentId as string))));
 

@@ -1,6 +1,6 @@
 import type { AuthorizationPolicyRegistry, AuthorizationResolvers } from '../../../12-authorization-engine/public';
 import type { ParentLookup } from '../../../17-parents/public';
-import type { SchoolLookup } from '../../../16-schools/public';
+import { entityAllowsSchool, type SchoolManagementAccess } from '../../../16-schools/public';
 import type { TeacherLookup } from '../../../18-teachers/public';
 import type { StudentGroupAccess } from '../ports/student-group-access';
 import type { StudentService } from './student-service';
@@ -26,7 +26,8 @@ export interface StudentAuthorizationDeps {
   readonly policies: Pick<AuthorizationPolicyRegistry, 'register'>;
   readonly resolvers: Pick<AuthorizationResolvers, 'registerScopeResolver'>;
   readonly students: Pick<StudentService, 'findScopeById'>;
-  readonly schools: Pick<SchoolLookup, 'isSchoolManager'>;
+  /** Role + entity + scope for SCHOOL_MANAGER and REGION_MANAGER (Module 16). */
+  readonly access: Pick<SchoolManagementAccess, 'canManage'>;
   readonly parents: Pick<ParentLookup, 'findByUserId'>;
   readonly teachers: Pick<TeacherLookup, 'findByUserId'>;
   readonly groupAccess: StudentGroupAccess;
@@ -45,7 +46,7 @@ export interface StudentAuthorizationDeps {
  * Call once per process (a second registration is a configuration error by design).
  */
 export function registerStudentAuthorization(deps: StudentAuthorizationDeps): void {
-  const manager = ['SCHOOL_MANAGER'] as const;
+  const manager = ['SCHOOL_MANAGER', 'REGION_MANAGER'] as const;
   deps.policies.register({ code: StudentPermissions.CREATE, roles: manager, scope: 'MANAGEMENT' });
   deps.policies.register({ code: StudentPermissions.LIST, roles: manager, scope: 'MANAGEMENT' });
   // Scope target PARENT: Module 17's MANAGEMENT/PARENT resolver proves the Parent is linked to a school the caller manages (reused, not duplicated).
@@ -55,24 +56,26 @@ export function registerStudentAuthorization(deps: StudentAuthorizationDeps): vo
   deps.policies.register({ code: StudentPermissions.REACTIVATE, roles: manager, scope: 'MANAGEMENT' });
   deps.policies.register({ code: StudentPermissions.ARCHIVE, roles: manager, scope: 'MANAGEMENT' });
   deps.policies.register({ code: StudentPermissions.READ_HISTORY, roles: manager, scope: 'MANAGEMENT' });
-  deps.policies.register({ code: StudentPermissions.READ, roles: ['SCHOOL_MANAGER', 'PARENT', 'TEACHER'], scope: 'MANAGEMENT' });
+  deps.policies.register({ code: StudentPermissions.READ, roles: ['SCHOOL_MANAGER', 'REGION_MANAGER', 'PARENT', 'TEACHER'], scope: 'MANAGEMENT' });
   deps.policies.register({ code: StudentPermissions.LIST_OWN_CHILDREN, roles: ['PARENT'], scope: 'UNSCOPED' });
 
   deps.resolvers.registerScopeResolver('MANAGEMENT', STUDENT_TARGET_TYPE, {
-    covers: async ({ userId, role, kind, target }) => {
+    covers: async ({ userId, role, kind, target, activeEntityId }) => {
       if (kind !== 'MANAGEMENT' || target.type !== STUDENT_TARGET_TYPE) return false;
+      const entity = activeEntityId !== undefined ? { activeEntityId } : {};
       const student = await deps.students.findScopeById(target.id);
       if (!student) return false;
       switch (role) {
         case 'SCHOOL_MANAGER':
-          return deps.schools.isSchoolManager(userId, student.schoolId);
+        case 'REGION_MANAGER':
+          return deps.access.canManage({ userId, role, schoolId: student.schoolId, ...entity });
         case 'PARENT': {
           const parent = await deps.parents.findByUserId(userId);
           return parent !== undefined && parent.id === student.parentId;
         }
         case 'TEACHER': {
           const teacher = await deps.teachers.findByUserId(userId);
-          if (!teacher || !teacher.schoolIds.includes(student.schoolId)) return false;
+          if (!teacher || !teacher.schoolIds.includes(student.schoolId) || !entityAllowsSchool(activeEntityId, student.schoolId)) return false;
           return deps.groupAccess.isStudentInGroupOfTeacher(student.id, teacher.id);
         }
         default:

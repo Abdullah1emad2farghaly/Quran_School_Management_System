@@ -32,6 +32,7 @@ A group of **one** school with: a name, **at most one** Teacher (Module 18), a l
 | Method and path | Permission | Who |
 |---|---|---|
 | `POST /groups` | `groups.group.create` | SCHOOL_MANAGER of `schoolId` |
+| `GET /groups/teacher/:id` | `groups.group.list-by-teacher` (target TEACHER, resolved by Module 18) | SCHOOL_MANAGER, REGION_MANAGER (a school of the Teacher); the list is narrowed to the schools the caller manages; ACTIVE groups by default; paginated; `studentsCount` per group |
 | `GET /groups/mine` | `groups.group.list-own` (unscoped) | TEACHER |
 | `GET /groups/schools/{schoolId}` | `groups.group.list` | SCHOOL_MANAGER (paginated, `filter[status]`, `sort`) |
 | `GET /groups/students/{studentId}/assignments` | `groups.student.read-assignments` | SCHOOL_MANAGER of the student's school |

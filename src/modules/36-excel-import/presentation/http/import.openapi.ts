@@ -37,7 +37,7 @@ const rowSchema = s.object(
     rowNumber: s.integer({ example: 2 }),
     status: s.string({ enum: ['OK', 'WARNING', 'ERROR', 'CONFLICT'] }),
     student: s.object({ name: s.string(), nationalId: s.string(), decision: decision('The student.') }, ['name', 'nationalId', 'decision']),
-    parent: s.object({ name: s.string(), phone: s.string(), address: s.string(), decision: decision('The parent.') }, ['name', 'phone', 'address', 'decision']),
+    parent: s.object({ name: s.string(), phone: s.string(), address: s.string({ description: 'The free-text village / locality typed for the Parent; the rest of the address follows the school.' }), decision: decision('The parent.') }, ['name', 'phone', 'address', 'decision']),
     teacher: s.object({ name: s.string(), phone: s.string(), decision: decision('The teacher.') }, ['name', 'phone', 'decision']),
     group: s.object(
       {
@@ -120,7 +120,7 @@ const rowExample = {
   rowNumber: 2,
   status: 'OK',
   student: { name: 'عمر أحمد محمد', nationalId: '30001010123456', decision: 'NEW' },
-  parent: { name: 'أحمد محمد علي', phone: '+201012345678', address: 'المنيا / سمالوط / برمشا', decision: 'NEW' },
+  parent: { name: 'أحمد محمد علي', phone: '+201012345678', address: 'برمشا', decision: 'NEW' },
   teacher: { name: 'خالد أحمد حسن', phone: '+201098765432', decision: 'NEW' },
   group: {
     name: 'حلقة الفجر',

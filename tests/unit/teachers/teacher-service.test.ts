@@ -129,7 +129,7 @@ describe('reusing an existing account: identity by the stored three-part name, s
     // a Parent of the same organization: one account, Parent + Teacher
     const parentSchool = await t.newSchool('مدرسة أخرى');
     const parentManager = await t.newSchoolManager(parentSchool.id);
-    const parent = await t.parents.registerParent({ schoolId: parentSchool.id, name: 'سارة محمد علي', phone: '01002223334', address: { kind: 'raw', text: 'المنيا' } }, parentManager.id);
+    const parent = await t.parents.registerParent({ schoolId: parentSchool.id, name: 'سارة محمد علي', phone: '01002223334', villageName: 'برمشا' }, parentManager.id);
     const asTeacher = await t.teachers.registerTeacher({ schoolId: school.id, name: 'سارة محمد علي', phone: '01002223334' }, manager.id);
     expect(asTeacher.teacher.userId).toBe(parent.parent.userId);
     expect((await t.h.roles.listActiveRoles(parent.parent.userId)).sort()).toEqual(['PARENT', 'TEACHER']);
@@ -182,7 +182,7 @@ describe('reusing an existing account: identity by the stored three-part name, s
     // a Parent of the first organization cannot become a Teacher in the second one
     const school1 = await t.newSchool('مدرسة أ');
     const manager1 = await t.newSchoolManager(school1.id);
-    const parent = await t.parents.registerParent({ schoolId: school1.id, name: 'سارة محمد علي', phone: '01007778889', address: { kind: 'raw', text: 'المنيا' } }, manager1.id);
+    const parent = await t.parents.registerParent({ schoolId: school1.id, name: 'سارة محمد علي', phone: '01007778889', villageName: 'برمشا' }, manager1.id);
     expect(await codeOf(t.teachers.registerTeacher({ schoolId: school2.id, name: 'سارة محمد علي', phone: '01007778889' }, manager2.id))).toBe('TEACHER_ORGANIZATION_CONFLICT');
     expect(await t.h.roles.listActiveRoles(parent.parent.userId)).toEqual(['PARENT']);
 
@@ -230,7 +230,24 @@ describe('school links, lists and own profile', () => {
     const page = await t.teachers.listTeachersOfSchool({ schoolId: school.id, sort: 'createdAt', direction: 'asc', page: { page: 1, pageSize: 1 } });
     expect(page.total).toBe(2);
     expect(page.items).toHaveLength(1);
+    expect(page.items.every((x) => x.groupsCount === 0)).toBe(true); // no groups yet: every Teacher reports 0
     expect((await t.teachers.getOwnProfile(teacher.userId)).id).toBe(teacher.id);
     expect(await codeOf(t.teachers.getOwnProfile(t.orgAdmin.id))).toBe('TEACHER_NOT_FOUND');
+  });
+});
+
+describe('groupsCount in the school list', () => {
+  it('reports the Groups module\'s count per Teacher of THIS school (0 when none), keeps every existing field, and does not change the single-Teacher read', async () => {
+    const { t, school, register } = await setup();
+    const { teacher: a } = await register({ phone: '01001111111', name: 'ب ب ب' });
+    const { teacher: b } = await register({ phone: '01002222222', name: 'أ أ أ' });
+    t.groupCounts.set(`${a.id}:${school.id}`, 4);
+    t.groupCounts.set(`${b.id}:${(await t.newSchool('مدرسة أخرى')).id}`, 9); // another school's groups are not this school's
+
+    const list = await t.teachers.listTeachersOfSchool({ schoolId: school.id, sort: 'createdAt', direction: 'asc', page: { page: 1, pageSize: 10 } });
+    expect(Object.fromEntries(list.items.map((x) => [x.id, x.groupsCount]))).toEqual({ [a.id]: 4, [b.id]: 0 });
+    expect(list.items.find((x) => x.id === a.id)).toMatchObject({ id: a.id, name: 'ب ب ب', phone: '+201001111111', schoolIds: [school.id], organizationId: t.org.id });
+    expect(await t.teachers.getTeacher(a.id)).not.toHaveProperty('groupsCount');
+    expect((await t.teachers.listTeachersOfSchool({ schoolId: school.id, direction: 'asc', page: { page: 2, pageSize: 1 } })).items).toHaveLength(1); // paging still works with the count attached
   });
 });

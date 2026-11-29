@@ -91,6 +91,7 @@ describe('Module 20 boundaries', () => {
     const groups = read('src/config/groups.ts');
     expect(teachers).not.toMatch(/GROUPS_MODULE_NOT_IMPLEMENTED_YET/);
     expect(teachers).toMatch(/getGroupService\(\)\.countGroupsOfTeacherInSchool/);
+    expect(teachers).toMatch(/getGroupService\(\)\.countGroupsOfTeachersInSchool/); // the batched count of the Teachers list
     expect(students).not.toMatch(/GROUPS_MODULE_NOT_IMPLEMENTED_YET/);
     expect(students).toMatch(/getGroupService\(\)\.isStudentInGroupOfTeacher/);
     expect(groups).toMatch(/getEventHandlerRegistry\(\)\.register\(createStudentArchivedHandler/);

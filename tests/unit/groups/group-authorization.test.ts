@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SCHOOL_TARGET_TYPE } from '../../../src/modules/16-schools/public';
 import { GROUP_TARGET_TYPE, GroupPermissions } from '../../../src/modules/20-groups/public';
+import { TEACHER_TARGET_TYPE } from '../../../src/modules/18-teachers/public';
 import { STUDENT_TARGET_TYPE, StudentPermissions } from '../../../src/modules/19-students/public';
 import { createGroupsHarness } from '../../helpers/groups-harness';
 
@@ -27,9 +28,10 @@ async function setup() {
   const onGroup = (g: { id: string }) => ({ type: GROUP_TARGET_TYPE, id: g.id });
   const onSchool = (s: { id: string }) => ({ type: SCHOOL_TARGET_TYPE, id: s.id });
   const onStudent = (s: { id: string }) => ({ type: STUDENT_TARGET_TYPE, id: s.id });
+  const onTeacher = (tc: { id: string }) => ({ type: TEACHER_TARGET_TYPE, id: tc.id });
   const targetFor = (perm: string, g: { id: string }, school: { id: string }, st: { id: string }) =>
-    SCHOOL_TARGETED.has(perm) ? onSchool(school) : UNSCOPED.has(perm) ? undefined : perm === GroupPermissions.READ_STUDENT_ASSIGNMENTS ? onStudent(st) : onGroup(g);
-  return { t, schoolA, schoolB, managerA, managerB, teacher, otherTeacher, parent, otherParent, group, otherGroup, student, allowed, onGroup, onSchool, onStudent, targetFor };
+    perm === GroupPermissions.LIST_BY_TEACHER ? onTeacher(teacher) : SCHOOL_TARGETED.has(perm) ? onSchool(school) : UNSCOPED.has(perm) ? undefined : perm === GroupPermissions.READ_STUDENT_ASSIGNMENTS ? onStudent(st) : onGroup(g);
+  return { t, schoolA, schoolB, managerA, managerB, teacher, otherTeacher, parent, otherParent, group, otherGroup, student, allowed, onGroup, onSchool, onStudent, onTeacher, targetFor };
 }
 
 describe('SCHOOL_MANAGER: full group management inside THEIR school only', () => {
@@ -42,6 +44,17 @@ describe('SCHOOL_MANAGER: full group management inside THEIR school only', () =>
       expect(await allowed(managerA.id, perm, targetFor(perm, group, schoolB, student)), `${perm} A on B's school`).toBe(SCHOOL_TARGETED.has(perm) ? false : true);
     }
     expect(await allowed(managerA.id, GroupPermissions.LIST_OWN)).toBe(false); // a manager has no "own groups"
+  });
+
+  it('listing the groups of a Teacher needs the manager of a school the Teacher is linked to: another school\'s manager, the Teacher themselves, a Parent and an unknown Teacher are denied', async () => {
+    const { managerA, managerB, teacher, otherTeacher, parent, allowed, onTeacher } = await setup();
+    const perm = GroupPermissions.LIST_BY_TEACHER;
+    expect(await allowed(managerA.id, perm, onTeacher(teacher))).toBe(true);
+    expect(await allowed(managerB.id, perm, onTeacher(teacher))).toBe(false);
+    expect(await allowed(teacher.userId, perm, onTeacher(teacher))).toBe(false); // a Teacher has the own-groups endpoint instead
+    expect(await allowed(otherTeacher.userId, perm, onTeacher(teacher))).toBe(false);
+    expect(await allowed(parent.userId, perm, onTeacher(teacher))).toBe(false);
+    expect(await allowed(managerA.id, perm, onTeacher({ id: UNKNOWN }))).toBe(false);
   });
 
   it('an unknown group is denied; a manager of another ORGANIZATION reaches nothing; a revoked manager loses access at once', async () => {

@@ -17,6 +17,6 @@ export { groupNameKey, normalizeGroupName, GROUP_NAME_MAX_LENGTH } from '../doma
 export { GROUP_STATUSES, LEARNING_MODES, PROGRESSIONS, SURAH_COUNT, isGroupStatus, type GroupStatus, type LearningMode, type Progression } from '../domain/value-objects/group-settings';
 export { InMemoryGroupRepository } from '../infrastructure/services/in-memory-group-repository';
 export { SequelizeGroupRepository } from '../infrastructure/persistence/sequelize/repositories/sequelize-group-repository';
-export { createGroupRouter, GROUP_LIST_SPEC, OWN_GROUPS_SPEC, GROUP_STUDENTS_SPEC, type GroupRouterDeps } from '../presentation/http/group-routes';
+export { createGroupRouter, GROUP_LIST_SPEC, TEACHER_GROUPS_SPEC, OWN_GROUPS_SPEC, GROUP_STUDENTS_SPEC, type GroupRouterDeps } from '../presentation/http/group-routes';
 export { groupApiDoc } from '../presentation/http/group.openapi';
 export { teachingStints, clipStint, type TeachingEvent, type TeachingStint } from '../domain/services/teaching-stints';

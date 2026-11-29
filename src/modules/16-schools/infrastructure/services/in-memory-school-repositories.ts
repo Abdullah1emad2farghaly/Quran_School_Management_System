@@ -51,6 +51,19 @@ export class InMemorySchoolRepository implements SchoolRepository {
     const rows = [...this.rows.values()]
       .filter((r) => managed.includes(r.id) || organizationIds.includes(r.organizationId))
       .filter((r) => !query.statuses || query.statuses.length === 0 || query.statuses.includes(r.status))
+      .filter((r) => query.countryId === undefined || r.countryId === query.countryId)
+      .filter((r) => query.schoolIds === undefined || query.schoolIds.includes(r.id))
+      .filter((r) => {
+        if (query.scopeUnitId === undefined) return true;
+        const id = r.administrativeUnitId ?? null;
+        return id !== null && (id === query.scopeUnitId || this.isUnitDescendant(id, query.scopeUnitId));
+      })
+      .filter((r) => {
+        if (!query.administrativeUnit) return true;
+        const unit = query.administrativeUnit;
+        const id = r.administrativeUnitId ?? null;
+        return id !== null && (id === unit.id || (unit.includeDescendants && this.isUnitDescendant(id, unit.id)));
+      })
       .sort((a, b) => {
         const av = key === 'createdAt' ? a.createdAt.getTime() : a[key];
         const bv = key === 'createdAt' ? b.createdAt.getTime() : b[key];
@@ -59,6 +72,13 @@ export class InMemorySchoolRepository implements SchoolRepository {
       });
     const start = (query.page.page - 1) * query.page.pageSize;
     return { items: rows.slice(start, start + query.page.pageSize).map((r) => School.rehydrate(r)), total: rows.length };
+  }
+
+  /** Tests may plug the unit hierarchy in here (the real repository does it with a recursive SQL query). */
+  unitAncestors: (unitId: string) => readonly string[] = () => [];
+
+  private isUnitDescendant(unitId: string, rootId: string): boolean {
+    return this.unitAncestors(unitId).includes(rootId);
   }
 
   async appendStatusHistory(entry: SchoolStatusHistoryEntry, _tx: TransactionContext): Promise<void> {
@@ -130,6 +150,11 @@ export class InMemorySchoolManagerRepository implements SchoolManagerRepository 
 
   async isActiveManager(userId: string, schoolId: string, _tx?: TransactionContext): Promise<boolean> {
     return [...this.rows.values()].some((r) => r.userId === userId && r.schoolId === schoolId && r.revokedAt === null);
+  }
+
+  async listActiveUserIdsBySchoolIds(schoolIds: readonly string[], _tx?: TransactionContext): Promise<string[]> {
+    const wanted = new Set(schoolIds);
+    return [...new Set([...this.rows.values()].filter((r) => r.revokedAt === null && wanted.has(r.schoolId)).map((r) => r.userId))];
   }
 
   async listActiveSchoolIdsByUser(userId: string, _tx?: TransactionContext): Promise<string[]> {

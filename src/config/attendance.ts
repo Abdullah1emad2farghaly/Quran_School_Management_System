@@ -6,7 +6,7 @@ import { getEvaluationService } from './evaluations';
 import { getSequelize, getUnitOfWork } from './database';
 import { getGroupService } from './groups';
 import { getEventHandlerRegistry, getOutboxService } from './outbox';
-import { getSchoolService } from './schools';
+import { getSchoolManagementAccess, getSchoolService } from './schools';
 import { getSmartGuard } from './smart-guard';
 import { getTeacherService } from './teachers';
 
@@ -22,6 +22,7 @@ export function getAttendanceService(): AttendanceService {
       teachers: getTeacherService(),
       groups: getGroupService(),
       schools: getSchoolService(),
+      access: getSchoolManagementAccess(),
       unitOfWork: getUnitOfWork(),
       outbox: getOutboxService(),
       // Approved Module 29 rule: a student who already has an evaluation for the session cannot be marked ABSENT. The veto is resolved LAZILY (at call time), because Module 29 itself

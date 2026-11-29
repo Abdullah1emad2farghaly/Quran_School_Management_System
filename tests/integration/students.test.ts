@@ -22,7 +22,7 @@ describe('POST /students', () => {
     const { app, authA, schoolA, parent, body } = await setup();
     const res = await request(app).post(STUDENTS).set(authA).send(body());
     expect(res.status).toBe(201);
-    expect(res.body.data).toMatchObject({ schoolId: schoolA.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, status: 'ACTIVE', address: { centerName: 'سمالوط' } });
+    expect(res.body.data).toMatchObject({ schoolId: schoolA.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, status: 'ACTIVE', address: { villageName: 'برمشا' } });
     expect(JSON.stringify(res.body)).not.toMatch(/password|hash|token/i);
   });
 
@@ -106,12 +106,12 @@ describe('reads', () => {
 });
 
 describe('GET /students/parents/:parentId', () => {
-  const ADDRESS = { kind: 'raw', text: 'المنيا / سمالوط / برمشا' } as const;
+  const ADDRESS = { villageName: 'برمشا' } as const;
 
   it('a School Manager lists a Parent\'s Students ONLY in the schools they manage, even when the Parent is linked to several schools', async () => {
     const { app, t, authA, authB, schoolB, managerA, managerB, schoolA, parent } = await setup();
     // The same Parent account (same phone and name) is also linked to school B, which has its own Student.
-    await t.parents.registerParent({ schoolId: schoolB.id, name: parent.name, phone: parent.phone, address: ADDRESS }, managerB.id);
+    await t.parents.registerParent({ schoolId: schoolB.id, name: parent.name, phone: parent.phone, ...ADDRESS }, managerB.id);
     const inA1 = await t.registerStudent(schoolA.id, parent.id, managerA.id);
     const inA2 = await t.registerStudent(schoolA.id, parent.id, managerA.id);
     const inB = await t.registerStudent(schoolB.id, parent.id, managerB.id);

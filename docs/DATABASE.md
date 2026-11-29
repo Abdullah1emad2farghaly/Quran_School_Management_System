@@ -105,3 +105,9 @@ Migration `20261117100000-create-payments` (Module 34): table `payments` (cash p
 Migration `20261108110000-notification-reminders-subscription-kinds` (Module 33 x 32): additive widening of the `notification_reminders` kind CHECK with `SUBSCRIPTION_UNPAID_3D` and `SUBSCRIPTION_UNPAID_MONTH_END` (reversible; the down step deletes only those two kinds).
 
 Release 0.43.1 (Module 33 enhancements) changes NO schema: group statistics read existing tables through public contracts, and the status transitions (now exclusively Module 34's payment workflow through Module 33's controlled contract; `mark-unpaid` was removed in 0.51.0) write only the existing `subscriptions` columns (an UNPAID row carries no paid audit, as the existing CHECK requires).
+
+## 0.65.0: Role + Entity model (migration `20261127100000-region-manager-model`, forward-only)
+- `region_manager_assignments` (user, organization, `administrative_unit_id` FK to `administrative_units` RESTRICT, assigned/revoked by and at, `active` 1/NULL, version): unique `(user_id, organization_id, administrative_unit_id, active)`, state CHECK, indexes by organization and user. Rows are never deleted.
+- `region_manager_locks` `(user_id, organization_id)`: anchor rows locked `FOR UPDATE` by every assignment attempt (serializes overlap checks).
+- `auth_sessions.active_entity_id CHAR(36) NULL` (no FK: validated against live memberships on every request).
+- `legacy_role_migration_exceptions`: every active legacy administrative role row, revoked by the migration because no organization or area was ever stored (`NO_ORGANIZATION_OR_AREA_RECORDED`). `user_roles` CHECK now lists the live roles including `REGION_MANAGER` and accepts the three retired codes only on revoked rows.

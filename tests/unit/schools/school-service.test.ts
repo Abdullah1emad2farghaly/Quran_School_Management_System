@@ -9,7 +9,7 @@ describe('createSchool', () => {
   it('starts PENDING with a gap-free code, no applicant, no manager, and grants the creator nothing', async () => {
     const t = await setup();
     const school = await t.create();
-    expect(school).toMatchObject({ code: 'SC-000001', status: 'PENDING', createdBy: t.admin.id, applicantUserId: null, decidedBy: null, organizationId: t.org.id, countryId: t.country.id });
+    expect(school).toMatchObject({ code: 'SC-000001', status: 'PENDING', createdBy: t.admin.id, applicantUserId: null, decidedBy: null, organizationId: t.org.id, countryId: t.adminCountry });
     expect(school).not.toHaveProperty('type');
     expect(school).not.toHaveProperty('parentSchoolId');
     expect(await t.roleService.listActiveRoles(t.admin.id)).toEqual(['ORGANIZATION_MANAGER']); // no automatic promotion or manager role
@@ -39,33 +39,32 @@ describe('createSchool', () => {
     expect(t.schools.rows.size).toBe(0);
   });
 
-  it('address: registered governorate, FREE-TEXT center and village (no registered node needed), country from the organization', async () => {
+  it('address: the administrative unit (required, Module 41) plus a FREE-TEXT locality; the country is the organization country', async () => {
     const t = await setup();
     const create = (over: object, name = 'ok') => t.service.createSchool({ organizationId: t.org.id, name, ...t.address, gps, actorId: t.admin.id, ...over });
     // free text that exists nowhere in the geography tables
-    const free = await create({ centerName: '  مركز   جديد  ', villageName: 'قرية لا وجود لها' }, 'free');
-    expect(free).toMatchObject({ governorateId: t.gov.id, centerName: 'مركز جديد', villageName: 'قرية لا وجود لها', countryId: t.country.id });
-    // the registered nodes are ordinary text too: no id is ever required or stored
-    expect(await create({ centerName: 'سمالوط' }, 'center only')).toMatchObject({ centerName: 'سمالوط', villageName: null });
-    expect(await create({}, 'none')).toMatchObject({ centerName: null, villageName: null });
-    expect(await create({ centerName: '   ', villageName: null }, 'blank')).toMatchObject({ centerName: null, villageName: null });
-    // rules that remain
-    expect(await codeOf(create({ villageName: 'قرية' }, 'v'))).toBe('INVALID_PARENT_ADDRESS'); // a village needs a center
-    expect(await codeOf(create({ centerName: 'x'.repeat(201) }, 'long'))).toBe('INVALID_PARENT_ADDRESS');
-    expect(await codeOf(create({ centerName: 'a\u0000b' }, 'ctl'))).toBe('INVALID_PARENT_ADDRESS');
-    expect(await codeOf(create({ governorateId: 'no-such' }, 'g1'))).toBe('PARENT_ADDRESS_GOVERNORATE_NOT_FOUND');
-    expect(await codeOf(create({ governorateId: t.paris.id }, 'g2'))).toBe('PARENT_ADDRESS_COUNTRY_MISMATCH'); // France governorate, Egyptian organization
-    t.geoRepo.setStatus(t.gov2.id, 'INACTIVE');
-    expect(await codeOf(create({ governorateId: t.gov2.id }, 'g3'))).toBe('PARENT_ADDRESS_GOVERNORATE_INACTIVE');
-    expect(await codeOf(create({ governorateId: undefined }, 'g4'))).toBe('INVALID_PARENT_ADDRESS');
-    expect(t.schools.rows.size).toBe(4);
+    const free = await create({ villageName: '  قرية   لا وجود لها  ' }, 'free');
+    expect(free).toMatchObject({ administrativeUnitId: t.defaultUnitId, villageName: 'قرية لا وجود لها', countryId: t.adminCountry });
+    expect(free).not.toHaveProperty('governorateId');
+    expect(free).not.toHaveProperty('centerName');
+    expect(await create({}, 'none')).toMatchObject({ administrativeUnitId: t.defaultUnitId, villageName: null });
+    expect(await create({ villageName: '   ' }, 'blank')).toMatchObject({ villageName: null });
+    // rules
+    expect(await codeOf(create({ villageName: 'x'.repeat(201) }, 'long'))).toBe('INVALID_PARENT_ADDRESS');
+    expect(await codeOf(create({ villageName: 'a\u0000b' }, 'ctl'))).toBe('INVALID_PARENT_ADDRESS');
+    expect(await codeOf(create({ administrativeUnitId: undefined }, 'no unit'))).toBe('SCHOOL_ADMINISTRATIVE_UNIT_REQUIRED');
+    expect(await codeOf(create({ administrativeUnitId: null }, 'null unit'))).toBe('SCHOOL_ADMINISTRATIVE_UNIT_REQUIRED');
+    expect(await codeOf(create({ administrativeUnitId: 'no-such' }, 'bad id'))).toBe('ADMINISTRATIVE_UNIT_NOT_FOUND');
+    expect(await codeOf(create({ administrativeUnitId: '00000000-0000-4000-8000-000000000000' }, 'missing'))).toBe('ADMINISTRATIVE_UNIT_NOT_FOUND');
+    expect(await codeOf(create({ administrativeUnitId: t.unitIdOf('P1', 'FR') }, 'other country'))).toBe('ADMINISTRATIVE_UNIT_COUNTRY_MISMATCH'); // a unit of France, Egyptian organization
+    expect(t.schools.rows.size).toBe(3);
   });
 
   it('the country is the organization country: a conflicting client country is refused and never used', async () => {
     const t = await setup();
     const base = { organizationId: t.org.id, name: 'ok', ...t.address, gps, actorId: t.admin.id };
-    expect(await codeOf(t.service.createSchool({ ...base, countryId: t.france.id }))).toBe('SCHOOL_COUNTRY_MISMATCH');
-    expect(await t.service.createSchool({ ...base, countryId: t.country.id })).toMatchObject({ countryId: t.country.id });
+    expect(await codeOf(t.service.createSchool({ ...base, countryId: t.adminFrance }))).toBe('SCHOOL_COUNTRY_MISMATCH');
+    expect(await t.service.createSchool({ ...base, countryId: t.adminCountry })).toMatchObject({ countryId: t.adminCountry });
   });
 
   it('names are unique per organization (case-insensitive) but not across organizations; a failed creation leaves no gap in the codes', async () => {

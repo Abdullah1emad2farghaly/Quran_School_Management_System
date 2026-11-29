@@ -55,7 +55,8 @@ function fixture(options: { parentScope?: string[] } = {}) {
     schoolIdsOfCollector: async () => [S1],
     groupIdsOfTeacher: async () => ['group-1'],
     studentIdsOfParent: async (userId) => (userId === 'user-parent' ? (options.parentScope ?? [C1, C2, C3]) : []),
-    geographicAreasOfManager: async () => undefined,
+    groupIdsOfTeacherInSchool: async () => [],
+    schoolIdsOfRegionAssignment: async () => [],
   };
   const studentReport = async (requester: { activeRole: string }, request: { period: unknown; studentId: string }): Promise<StudentReport> => {
     reads.studentReports.push({ role: requester.activeRole, studentId: request.studentId, period: request.period });

@@ -13,4 +13,6 @@ export interface SchoolManagerRepository {
   findHistoryBySchool(schoolId: string, tx?: TransactionContext): Promise<SchoolManagerAssignment[]>;
   isActiveManager(userId: string, schoolId: string, tx?: TransactionContext): Promise<boolean>;
   listActiveSchoolIdsByUser(userId: string, tx?: TransactionContext): Promise<string[]>;
+  /** The users who ACTIVELY manage any of these schools (a read for the organization's user list). */
+  listActiveUserIdsBySchoolIds(schoolIds: readonly string[], tx?: TransactionContext): Promise<string[]>;
 }

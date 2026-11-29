@@ -1,12 +1,12 @@
 /**
  * One-time, idempotent CLI: ensures the Main Organization exists (V1 allows exactly one), then assigns its country
  * (Egypt, `CNT-000001`; immutable once assigned). Safe to re-run. Use it on an installation whose Main Admin already
- * exists. Run `npm run db:migrate` and `npm run seed:geography` before.
+ * exists. Run `npm run db:migrate` and `npm run seed:administrative-geography` before.
  *   npm run bootstrap:organization            asks for a confirmation before assigning the country
  *   npm run bootstrap:organization -- --yes   skips ONLY that confirmation (all safety checks still run)
  */
 import { closeDatabase } from '../../config/database';
-import { getGeographyService } from '../../config/geography';
+import { getAdministrativeGeographyService } from '../../config/administrative-geography';
 import { getOrganizationService } from '../../config/organization';
 import { defaultMessageCatalog } from '../../modules/03-error-localization/public';
 import { registerAllErrorMessages } from '../bootstrap/register-error-messages';
@@ -29,7 +29,7 @@ async function main(): Promise<number> {
     const organizations = getOrganizationService();
     const created = await runOrganizationStep({ prompter, organizations, describeCode, out, err });
     if (created !== EXIT_OK) return created;
-    return await runOrganizationCountryStep({ prompter, yes: args.yes, organizations, geography: getGeographyService(), describeCode, out, err });
+    return await runOrganizationCountryStep({ prompter, yes: args.yes, organizations, countries: { listActive: async () => (await getAdministrativeGeographyService().listCountries({ locale: 'ar' })).items }, describeCode, out, err });
   } finally {
     prompter.close();
     await closeDatabase();

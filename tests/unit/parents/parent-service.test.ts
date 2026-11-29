@@ -3,7 +3,7 @@ import { AppError } from '../../../src/modules/00-shared-kernel/public';
 import { createParentsHarness } from '../../helpers/parents-harness';
 
 const NAME = 'أحمد محمد علي';
-const ADDRESS = { kind: 'raw', text: 'المنيا / سمالوط / برمشا' } as const;
+const ADDRESS = { villageName: 'برمشا' } as const;
 const PHONE = '01001234567';
 const E164 = '+201001234567';
 
@@ -14,7 +14,7 @@ async function setup() {
   const school = await t.newSchool();
   const manager = await t.newSchoolManager(school.id);
   const register = (over: Record<string, unknown> = {}, schoolId = school.id, actor = manager.id) =>
-    t.parents.registerParent({ schoolId, name: NAME, phone: PHONE, address: ADDRESS, ...over } as never, actor);
+    t.parents.registerParent({ schoolId, name: NAME, phone: PHONE, ...ADDRESS, ...over } as never, actor);
   return { t, school, manager, register };
 }
 
@@ -25,7 +25,7 @@ describe('registering a NEW parent', () => {
 
     expect(result.accountCreated).toBe(true);
     expect(result.parent).toMatchObject({ name: NAME, phone: E164, schoolIds: [school.id], organizationId: t.org.id });
-    expect(result.parent.address).toMatchObject({ governorateName: 'المنيا', centerName: 'سمالوط', villageName: 'برمشا' });
+    expect(result.parent.address).toMatchObject({ administrativeUnitId: school.administrativeUnitId, villageName: 'برمشا' });
     expect(result.link).toMatchObject({ schoolId: school.id, linkedBy: manager.id, isActive: true });
 
     const user = (await t.h.identity.findByPhone(PHONE))!;
@@ -52,16 +52,15 @@ describe('registering a NEW parent', () => {
     expect(await codeOf(register())).toBe('PARENT_SCHOOL_NOT_ACTIVE');
   });
 
-  it('validates the name, the phone and the address before touching anything, and an invalid address creates no account', async () => {
+  it('validates the name, the phone and the locality before touching anything, and an invalid locality creates no account', async () => {
     const { t, register } = await setup();
     expect(await codeOf(register({ name: 'أحمد محمد' }))).toBe('INVALID_PARENT_NAME'); // two parts
     expect(await codeOf(register({ name: 'أحمد محمد علي حسن' }))).toBe('INVALID_PARENT_NAME'); // four parts
     expect(await codeOf(register({ name: '   ' }))).toBe('INVALID_PARENT_NAME');
     expect(await codeOf(register({ name: undefined }))).toBe('INVALID_PARENT_NAME');
     expect(await codeOf(register({ phone: '123' }))).toBe('INVALID_PHONE_NUMBER');
-    expect(await codeOf(register({ address: undefined }))).toBe('PARENT_ADDRESS_REQUIRED');
-    expect(await codeOf(register({ address: { kind: 'raw', text: 'مدينة غير موجودة / سمالوط' } }))).toBe('PARENT_ADDRESS_GOVERNORATE_NOT_FOUND');
-    expect(await codeOf(register({ address: { kind: 'structured', governorateId: t.gov.id, villageName: 'برمشا' } }))).toBe('INVALID_PARENT_ADDRESS');
+    expect(await codeOf(register({ villageName: 123 }))).toBe('INVALID_PARENT_ADDRESS'); // not text
+    expect(await codeOf(register({ villageName: 'x'.repeat(201) }))).toBe('INVALID_PARENT_ADDRESS'); // too long
     expect(await t.h.identity.findByPhone(PHONE)).toBeUndefined();
     expect(t.parentRepo.rows.size).toBe(0);
   });
@@ -82,24 +81,31 @@ describe('registering a NEW parent', () => {
   });
 });
 
-describe('address rules (§28)', () => {
-  it('stores the components separately, accepts a governorate-only address and free-text center/village', async () => {
-    const { register } = await setup();
-    const governorateOnly = await register({ phone: '01002222222', address: { kind: 'raw', text: 'المنيا' } });
-    expect(governorateOnly.parent.address).toMatchObject({ centerName: null, villageName: null });
-    const free = await register({ phone: '01003333333', address: { kind: 'raw', text: 'المنيا / مدينة غير مسجلة / قرية غير مسجلة' } });
-    expect(free.parent.address).toMatchObject({ centerName: 'مدينة غير مسجلة', villageName: 'قرية غير مسجلة' });
+describe('address rules: the address follows the school, only the locality is typed', () => {
+  it('takes the administrative unit from the school, stores the locality as normalized free text, and accepts no locality at all', async () => {
+    const { school, register } = await setup();
+    const withVillage = await register({ phone: '01002222222', villageName: '  قرية   حرة  ' });
+    expect(withVillage.parent.address).toMatchObject({ administrativeUnitId: school.administrativeUnitId, villageName: 'قرية حرة' });
+    const without = await register({ phone: '01003333333', villageName: undefined });
+    expect(without.parent.address).toMatchObject({ administrativeUnitId: school.administrativeUnitId, villageName: null });
+    const blank = await register({ phone: '01004444444', villageName: '   ' });
+    expect(blank.parent.address).toMatchObject({ villageName: null });
   });
 
-  it('matches the governorate EXACTLY: no Arabic letter folding', async () => {
+  it('keeps Arabic letters exactly as typed (no folding) and never exposes a governorate / center / country input', async () => {
     const { register } = await setup();
-    expect(await codeOf(register({ address: { kind: 'raw', text: 'المنيه' } }))).toBe('PARENT_ADDRESS_GOVERNORATE_NOT_FOUND');
-    expect(await codeOf(register({ address: { kind: 'raw', text: 'المنيّا' } }))).toBe('PARENT_ADDRESS_GOVERNORATE_NOT_FOUND');
+    const result = await register({ phone: '01002222222', villageName: 'المنيّا', governorateId: 'ignored', centerName: 'ignored', countryId: 'ignored' });
+    expect(result.parent.address).toMatchObject({ villageName: 'المنيّا' });
+    expect(Object.keys(result.parent.address!).sort()).toEqual(['administrativeUnitId', 'since', 'villageName']);
   });
 
-  it('refuses a governorate of another country than the organization\'s (the country is never an input)', async () => {
+  it('a school without an administrative unit (stored before the unit became mandatory) cannot register a parent: PARENT_SCHOOL_ADDRESS_MISSING', async () => {
     const { t, register } = await setup();
-    expect(await codeOf(register({ address: { kind: 'structured', governorateId: t.paris.id } }))).toBe('PARENT_ADDRESS_COUNTRY_MISMATCH');
+    const internals = t.parents as unknown as { schools: { findById: (id: string, tx?: unknown) => Promise<object> } };
+    const original = internals.schools.findById.bind(internals.schools);
+    internals.schools.findById = async (id, tx) => ({ ...(await original(id, tx)), administrativeUnitId: null });
+    expect(await codeOf(register({ phone: '01005555555' }))).toBe('PARENT_SCHOOL_ADDRESS_MISSING');
+    expect(await t.h.identity.findByPhone('01005555555')).toBeUndefined();
   });
 });
 
@@ -111,12 +117,12 @@ describe('reusing an existing phone number', () => {
     const second = await t.newSchool('مدرسة الهدى');
     const manager2 = await t.newSchoolManager(second.id);
 
-    const result = await t.parents.registerParent({ schoolId: second.id, name: '  أحمد   محمد علي ', phone: '+20 100 123 4567', address: { kind: 'raw', text: 'المنيا / مطاي' } }, manager2.id);
+    const result = await t.parents.registerParent({ schoolId: second.id, name: '  أحمد   محمد علي ', phone: '+20 100 123 4567', villageName: 'برمشا' }, manager2.id);
 
     expect(result.accountCreated).toBe(false);
     expect(result.parent.id).toBe(first.parent.id);
     expect([...result.parent.schoolIds].sort()).toEqual([school.id, second.id].sort());
-    expect(result.parent.address).toMatchObject({ centerName: 'سمالوط' }); // the stored address is NOT overwritten
+    expect(result.parent.address).toMatchObject({ villageName: 'برمشا' }); // the stored address is NOT overwritten by the second school
     const after = (await t.h.identity.findByPhone(PHONE))!;
     expect(after.id).toBe(user.id);
     expect(after.mustChangePassword).toBe(true); // a pending requirement stays pending
@@ -131,7 +137,7 @@ describe('reusing an existing phone number', () => {
     await t.h.identity.changePassword(user.id, 'my-own-pass');
     const second = await t.newSchool('مدرسة الهدى');
     const manager2 = await t.newSchoolManager(second.id);
-    await t.parents.registerParent({ schoolId: second.id, name: NAME, phone: PHONE, address: ADDRESS }, manager2.id);
+    await t.parents.registerParent({ schoolId: second.id, name: NAME, phone: PHONE, ...ADDRESS }, manager2.id);
     const after = (await t.h.identity.findByPhone(PHONE))!;
     expect(after.mustChangePassword).toBe(false);
     expect(await t.h.identity.verifyPassword(user.id, 'my-own-pass')).toBe(true);
@@ -142,7 +148,7 @@ describe('reusing an existing phone number', () => {
     await register();
     const second = await t.newSchool('مدرسة الهدى');
     const manager2 = await t.newSchoolManager(second.id);
-    const attempt = t.parents.registerParent({ schoolId: second.id, name: 'محمود خالد سعيد', phone: PHONE, address: ADDRESS }, manager2.id);
+    const attempt = t.parents.registerParent({ schoolId: second.id, name: 'محمود خالد سعيد', phone: PHONE, ...ADDRESS }, manager2.id);
     expect(await codeOf(attempt)).toBe('PARENT_IDENTITY_CONFLICT');
     expect(t.parentRepo.rows.size).toBe(1);
     expect(t.links.rows.size).toBe(1);
@@ -153,7 +159,7 @@ describe('reusing an existing phone number', () => {
     await register();
     const second = await t.newSchool('مدرسة الهدى');
     const manager2 = await t.newSchoolManager(second.id);
-    expect(await codeOf(t.parents.registerParent({ schoolId: second.id, name: 'احمد محمد علي', phone: PHONE, address: ADDRESS }, manager2.id))).toBe('PARENT_IDENTITY_CONFLICT');
+    expect(await codeOf(t.parents.registerParent({ schoolId: second.id, name: 'احمد محمد علي', phone: PHONE, ...ADDRESS }, manager2.id))).toBe('PARENT_IDENTITY_CONFLICT');
   });
 
   it('never reuses a Parent across organizations (PARENT_ORGANIZATION_CONFLICT)', async () => {
@@ -162,7 +168,7 @@ describe('reusing an existing phone number', () => {
     const org2 = await t.otherOrg();
     const school2 = await t.newSchool('مدرسة المؤسسة الثانية', org2.id);
     const manager2 = await t.newSchoolManager(school2.id, org2.id);
-    expect(await codeOf(t.parents.registerParent({ schoolId: school2.id, name: NAME, phone: PHONE, address: ADDRESS }, manager2.id))).toBe('PARENT_ORGANIZATION_CONFLICT');
+    expect(await codeOf(t.parents.registerParent({ schoolId: school2.id, name: NAME, phone: PHONE, ...ADDRESS }, manager2.id))).toBe('PARENT_ORGANIZATION_CONFLICT');
   });
 
   it('refuses to link the same school twice, and an inactive account', async () => {
@@ -173,7 +179,7 @@ describe('reusing an existing phone number', () => {
     await t.h.identity.deactivateUser(user.id);
     const second = await t.newSchool('مدرسة الهدى');
     const manager2 = await t.newSchoolManager(second.id);
-    expect(await codeOf(t.parents.registerParent({ schoolId: second.id, name: NAME, phone: PHONE, address: ADDRESS }, manager2.id))).toBe('PARENT_ACCOUNT_INACTIVE');
+    expect(await codeOf(t.parents.registerParent({ schoolId: second.id, name: NAME, phone: PHONE, ...ADDRESS }, manager2.id))).toBe('PARENT_ACCOUNT_INACTIVE');
   });
 
   it('stores the personal name on the ACCOUNT (once) and nowhere else', async () => {
@@ -236,30 +242,33 @@ describe('reusing an existing phone number', () => {
 });
 
 describe('update, history and school links', () => {
-  it('a new address becomes current and the previous one stays in the history with its governorate name', async () => {
+  it('a changed locality becomes the current address and the previous one stays in the history (the unit stays that of the school)', async () => {
     const { t, register } = await setup();
     const { parent } = await register();
     const manager = (await t.parents.listActiveSchoolIds(parent.id))[0]!;
     expect(manager).toBeTruthy();
 
-    const updated = await t.parents.updateParent(parent.id, { address: { kind: 'raw', text: 'المنيا / مطاي' } }, t.orgAdmin.id);
-    expect(updated.address).toMatchObject({ centerName: 'مطاي', villageName: null });
+    const before = (await t.parents.getParent(parent.id)).address!;
+    const updated = await t.parents.updateParent(parent.id, { villageName: 'مطاي' }, t.orgAdmin.id);
+    expect(updated.address).toMatchObject({ administrativeUnitId: before.administrativeUnitId, villageName: 'مطاي' });
     const history = await t.parents.listAddressHistory(parent.id);
-    expect(history.map((h) => h.centerName)).toEqual(['سمالوط', 'مطاي']);
+    expect(history.map((h) => h.villageName)).toEqual(['برمشا', 'مطاي']);
     expect(history[0]!.endedAt).not.toBeNull();
     expect(history[1]!.endedAt).toBeNull();
-    expect(history[0]!.governorateName).toBe('المنيا');
+    expect(history[0]!.administrativeUnitId).toBe(history[1]!.administrativeUnitId);
+    // null / blank clears the locality; the unit is kept
+    expect((await t.parents.updateParent(parent.id, { villageName: null }, t.orgAdmin.id)).address).toMatchObject({ administrativeUnitId: before.administrativeUnitId, villageName: null });
   });
 
   it('an unchanged address writes nothing; an empty update is refused; the name is not updatable here', async () => {
     const { t, register } = await setup();
     const { parent } = await register();
     const before = t.h.store.messages.length;
-    await t.parents.updateParent(parent.id, { address: ADDRESS }, t.orgAdmin.id);
+    await t.parents.updateParent(parent.id, { ...ADDRESS }, t.orgAdmin.id);
     expect(t.h.store.messages.length).toBe(before);
     expect((await t.parents.listAddressHistory(parent.id)).length).toBe(1);
     expect(await codeOf(t.parents.updateParent(parent.id, {}, t.orgAdmin.id))).toBe('PARENT_UPDATE_EMPTY');
-    expect(await codeOf(t.parents.updateParent('00000000-0000-4000-8000-000000000000', { address: ADDRESS }, t.orgAdmin.id))).toBe('PARENT_NOT_FOUND');
+    expect(await codeOf(t.parents.updateParent('00000000-0000-4000-8000-000000000000', { ...ADDRESS }, t.orgAdmin.id))).toBe('PARENT_NOT_FOUND');
     expect((await t.parents.getParent(parent.id)).name).toBe(NAME);
   });
 
@@ -268,7 +277,7 @@ describe('update, history and school links', () => {
     const first = await register();
     const second = await t.newSchool('مدرسة الهدى');
     const manager2 = await t.newSchoolManager(second.id);
-    await t.parents.registerParent({ schoolId: second.id, name: NAME, phone: PHONE, address: ADDRESS }, manager2.id);
+    await t.parents.registerParent({ schoolId: second.id, name: NAME, phone: PHONE, ...ADDRESS }, manager2.id);
 
     const removed = await t.parents.removeSchoolLink(first.parent.id, school.id, manager2.id);
     expect(removed).toMatchObject({ isActive: false, unlinkedBy: manager2.id });
@@ -282,7 +291,7 @@ describe('update, history and school links', () => {
     expect(await codeOf(t.parents.removeSchoolLink(first.parent.id, school.id, manager2.id))).toBe('PARENT_SCHOOL_LINK_NOT_FOUND');
     expect(await codeOf(t.parents.removeSchoolLink('00000000-0000-4000-8000-000000000000', school.id, manager2.id))).toBe('PARENT_NOT_FOUND');
 
-    const relinked = await t.parents.registerParent({ schoolId: school.id, name: NAME, phone: PHONE, address: ADDRESS }, manager2.id);
+    const relinked = await t.parents.registerParent({ schoolId: school.id, name: NAME, phone: PHONE, ...ADDRESS }, manager2.id);
     expect(relinked.accountCreated).toBe(false);
     expect((await t.parents.listSchoolLinkHistory(first.parent.id)).length).toBe(3);
   });
@@ -293,7 +302,7 @@ describe('update, history and school links', () => {
     await register({ phone: '01002222222', name: 'أ أ أ' });
     const other = await t.newSchool('مدرسة الهدى');
     const m2 = await t.newSchoolManager(other.id);
-    await t.parents.registerParent({ schoolId: other.id, name: 'ج ج ج', phone: '01003333333', address: ADDRESS }, m2.id);
+    await t.parents.registerParent({ schoolId: other.id, name: 'ج ج ج', phone: '01003333333', ...ADDRESS }, m2.id);
 
     const page = await t.parents.listParentsOfSchool({ schoolId: school.id, sort: 'createdAt', direction: 'asc', page: { page: 1, pageSize: 1 } });
     expect(page.items).toHaveLength(1);

@@ -4,7 +4,7 @@
 export { TeacherService, type TeacherLookup, type TeacherSchoolLinkLocker, type TeacherServiceDeps, type RegisterTeacherInput, type ListTeachersInput, type TeacherRegistrationResult } from '../application/services/teacher-service';
 export { TeacherPermissions, TEACHER_TARGET_TYPE, registerTeacherAuthorization, type TeacherAuthorizationDeps } from '../application/services/teacher-authorization';
 export { TEACHER_ERROR_MESSAGES } from '../application/services/teacher-error-messages';
-export type { TeacherDto, TeacherSchoolLinkDto } from '../application/dto/teacher-dto';
+export type { TeacherDto, TeacherListItemDto, TeacherSchoolLinkDto } from '../application/dto/teacher-dto';
 export type { TeacherRepository, TeacherListQuery, TeacherSortKey } from '../application/ports/teacher-repository';
 export type { TeacherSchoolLinkRepository } from '../application/ports/teacher-school-link-repository';
 export { GROUPS_MODULE_NOT_IMPLEMENTED_YET, type TeacherGroupDependencies } from '../application/ports/teacher-group-dependencies';

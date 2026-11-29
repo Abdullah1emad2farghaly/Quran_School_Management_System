@@ -6,8 +6,8 @@ import { SCHOOL_LIST_SPEC } from './school-routes';
 
 const SCHOOL_ID = '9a4e7c21-6d03-4b58-8e1f-0c2d5b7a3f64';
 const ORG_ID = '7c1d5e93-2b8a-4f60-a1d4-9e3b6c0f8a21';
+const UNIT_ID = '5d3a9e07-c812-4f46-b0a7-1e6c8d2f9a53';
 const COUNTRY_ID = 'b2f0a8d1-5c34-4e7a-8d19-6a3c7e1f0b52';
-const GOVERNORATE_ID = '1e9d4c7b-0a62-4b8f-9c35-d7f1a2b6e840';
 const USER_ID = '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10';
 const MANAGER_ID = 'e0c8a5d2-1f47-4b93-a6d8-5b2e7f1c9a30';
 
@@ -34,13 +34,17 @@ const gpsErrors: ErrorDoc = {
   codes: ['INVALID_GPS_COORDINATES', 'GPS_ACCURACY_EXCEEDS_LIMIT'],
   description: 'Latitude/longitude out of range, or the GPS accuracy is worse than 20 meters.',
 };
+const unitErrors: ErrorDoc[] = [
+  { status: 400, codes: ['ADMINISTRATIVE_UNIT_COUNTRY_MISMATCH', 'ADMINISTRATIVE_UNIT_INACTIVE', 'ADMINISTRATIVE_UNIT_SCHEME_NOT_ACTIVE'], description: "The administrative unit is not of the organization's country, is inactive, or belongs to a scheme that is not the country's active one." },
+  { status: 404, codes: ['ADMINISTRATIVE_UNIT_NOT_FOUND'], description: 'The administrative unit does not exist.' },
+];
 const addressErrors: ErrorDoc[] = [
   {
     status: 400,
-    codes: ['INVALID_SCHOOL_NAME', 'INVALID_GPS_COORDINATES', 'GPS_ACCURACY_EXCEEDS_LIMIT', 'SCHOOL_COUNTRY_MISMATCH', 'PARENT_ADDRESS_COUNTRY_MISMATCH', 'INVALID_GEOGRAPHY_HIERARCHY', 'GEOGRAPHY_NODE_INACTIVE'],
-    description: "A business validation failed (name, GPS, country or address).",
+    codes: ['INVALID_SCHOOL_NAME', 'INVALID_GPS_COORDINATES', 'GPS_ACCURACY_EXCEEDS_LIMIT', 'SCHOOL_COUNTRY_MISMATCH', 'SCHOOL_ADMINISTRATIVE_UNIT_REQUIRED', 'INVALID_PARENT_ADDRESS'],
+    description: "A business validation failed (name, GPS, country, the required administrative unit or the locality text).",
   },
-  { status: 404, codes: ['GEOGRAPHY_NODE_NOT_FOUND'], description: 'The governorate does not exist.' },
+  ...unitErrors,
 ];
 
 const gpsSchema = s.object(
@@ -60,10 +64,10 @@ const schoolExample = (overrides: Record<string, unknown> = {}): Record<string, 
   status: 'ACTIVE',
   organizationId: ORG_ID,
   countryId: COUNTRY_ID,
-  governorateId: GOVERNORATE_ID,
-  centerName: null,
   villageName: null,
   gps: gpsExample,
+  administrativeUnitId: UNIT_ID,
+  administrativeUnit: null,
   createdBy: USER_ID,
   applicantUserId: null,
   applicantName: null,
@@ -93,14 +97,13 @@ const schoolForm = (extra: Readonly<Record<string, ReturnType<typeof s.string>>>
   s.object(
     {
       name: s.string({ maxLength: 200, example: 'Al-Huda Quran School' }),
-      governorateId: s.uuid({ example: GOVERNORATE_ID }),
       countryId: s.uuid({ nullable: true, description: "Optional; when sent it must equal the organization's country (`SCHOOL_COUNTRY_MISMATCH`)." }),
-      centerName: s.string({ nullable: true, maxLength: 200, description: 'Optional free text (center or city).' }),
-      villageName: s.string({ nullable: true, maxLength: 200, description: 'Optional free text.' }),
+      administrativeUnitId: s.uuid({ example: UNIT_ID, description: "REQUIRED: the LAST FORMAL administrative unit chosen from Module 41 (the one whose `nextStep` is `ENTER_LOCALITY`), of the organization's country; validated server-side (`ADMINISTRATIVE_UNIT_*`). The locality the user types afterwards (village, ezba, nagaa, neighborhood, any local name) is NOT a unit: send it as `villageName`. The old governorate/center fields no longer exist." }),
+      villageName: s.string({ nullable: true, maxLength: 200, description: 'Optional free text: the locality typed after the last formal level.' }),
       gps: ref('Gps'),
       ...extra,
     },
-    ['name', 'governorateId', 'gps'],
+    ['name', 'administrativeUnitId', 'gps'],
   );
 
 const statusChange = (
@@ -161,7 +164,7 @@ export const schoolApiDoc: ModuleApiDoc = {
         examples: {
           school: {
             summary: 'A school',
-            value: { organizationId: ORG_ID, school: { name: 'Al-Huda Quran School', governorateId: GOVERNORATE_ID, gps: gpsExample } },
+            value: { organizationId: ORG_ID, school: { name: 'Al-Huda Quran School', administrativeUnitId: UNIT_ID, gps: gpsExample } },
           },
         },
       },
@@ -218,7 +221,7 @@ export const schoolApiDoc: ModuleApiDoc = {
             value: {
               applicant: { name: 'Mona Hassan', phone: '+201002345678', password: 'Pass1234' },
               organizationId: ORG_ID,
-              school: { name: 'Al-Huda Branch', governorateId: GOVERNORATE_ID, gps: gpsExample },
+              school: { name: 'Al-Huda Branch', administrativeUnitId: UNIT_ID, gps: gpsExample },
             },
           },
         },
@@ -254,7 +257,7 @@ export const schoolApiDoc: ModuleApiDoc = {
       operationId: 'listSchools',
       summary: 'List the schools the caller may see',
       description:
-        "A paginated list of the schools of the organizations the caller manages, or the school the caller manages. Only the FIRST sort field is applied. Filter: `filter[status]` (comma-separated list allowed).",
+        "A paginated list of the schools of the organizations the caller manages, or the school the caller manages. Only the FIRST sort field is applied. Filters: `filter[status]` (comma-separated list allowed), `filter[countryId]`, `filter[administrativeUnitId]` and `filter[includeDescendants]=true` (also returns schools classified under any descendant unit; requires `filter[administrativeUnitId]`, otherwise 400).",
       authorization: {
         authentication: 'required',
         roles: ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER'],
@@ -361,6 +364,28 @@ export const schoolApiDoc: ModuleApiDoc = {
     },
     {
       method: 'put',
+      path: '/:id/administrative-unit',
+      operationId: 'setSchoolAdministrativeUnit',
+      summary: 'Change the administrative unit of a school',
+      description: 'Changes the administrative unit (the address) of the school; a unit is always required. The unit must belong to the organization\'s country. Not allowed for REJECTED schools.',
+      authorization: orgManager(SchoolPermissions.SET_ADMINISTRATIVE_UNIT, "The school's organization."),
+      pathParams: schoolIdParam,
+      request: {
+        description: 'The new administrative unit (required).',
+        schema: s.object({ administrativeUnitId: s.uuid({ example: UNIT_ID }) }, ['administrativeUnitId']),
+        examples: { set: { summary: 'Set the unit', value: { administrativeUnitId: UNIT_ID } } },
+      },
+      success: { status: 200, description: 'The school with its administrative unit.', data: ref('School'), example: schoolExample({ administrativeUnitId: UNIT_ID }) },
+      errors: [
+        ...unitErrors,
+        NOT_ALLOWED,
+        notFound,
+        concurrent,
+        { status: 422, codes: ['SCHOOL_INVALID_STATUS_TRANSITION', 'SCHOOL_ORGANIZATION_INACTIVE'], description: 'The school is REJECTED, or its organization is inactive.' },
+      ],
+    },
+    {
+      method: 'put',
       path: '/:id/manager',
       operationId: 'assignSchoolManager',
       summary: 'Assign the school manager',
@@ -407,10 +432,10 @@ export const schoolApiDoc: ModuleApiDoc = {
         status: s.string({ enum: SCHOOL_STATUSES }),
         organizationId: s.uuid(),
         countryId: s.uuid({ description: "Always the organization's country." }),
-        governorateId: s.uuid(),
-        centerName: s.string({ nullable: true, description: 'Free text.' }),
-        villageName: s.string({ nullable: true, description: 'Free text.' }),
+        villageName: s.string({ nullable: true, description: 'Free text: the locality typed after the last formal level.' }),
         gps: ref('Gps'),
+        administrativeUnitId: s.uuid({ nullable: true, description: 'The Module 41 administrative unit (the address). Always set for a new school; null only for a row stored before the unit became required.' }),
+        administrativeUnit: ref('SchoolAdministrativeUnit'),
         createdBy: s.uuid({ description: 'The user who created the school or submitted the request.' }),
         applicantUserId: s.uuid({ nullable: true, description: 'The applicant of a public submission; null when an organization manager created the school.' }),
         applicantName: s.string({ nullable: true, description: "The applicant's name as submitted." }),
@@ -420,8 +445,26 @@ export const schoolApiDoc: ModuleApiDoc = {
         createdAt: s.dateTime(),
         updatedAt: s.dateTime(),
       },
-      ['id', 'code', 'name', 'status', 'organizationId', 'countryId', 'governorateId', 'centerName', 'villageName', 'gps', 'createdBy', 'applicantUserId', 'applicantName', 'decidedBy', 'decidedAt', 'rejectionReason', 'createdAt', 'updatedAt'],
+      ['id', 'code', 'name', 'status', 'organizationId', 'countryId', 'villageName', 'gps', 'administrativeUnitId', 'createdBy', 'applicantUserId', 'applicantName', 'decidedBy', 'decidedAt', 'rejectionReason', 'createdAt', 'updatedAt'],
     ),
+    SchoolDivisionTypeRef: s.object(
+      { id: s.uuid(), code: s.string(), name: s.string({ description: 'Localized real name (never a "Level N" label).' }), pluralName: s.string({ nullable: true }) },
+      ['id', 'code', 'name', 'pluralName'],
+    ),
+    SchoolAdministrativeUnit: {
+      ...s.object(
+        {
+          id: s.uuid(),
+          name: s.string({ description: 'Localized name.' }),
+          divisionType: ref('SchoolDivisionTypeRef'),
+          country: s.object({ id: s.uuid(), iso2: s.string(), name: s.string() }, ['id', 'iso2', 'name']),
+          path: s.array(s.object({ id: s.uuid(), name: s.string(), divisionType: ref('SchoolDivisionTypeRef') }, ['id', 'name', 'divisionType']), { description: 'Ancestors from the root down to the unit.' }),
+        },
+        ['id', 'name', 'divisionType', 'country', 'path'],
+      ),
+      nullable: true,
+      description: 'The described administrative unit, or null when not classified. Present on reads and on the unit endpoint; absent in the immediate response of a submission (use `administrativeUnitId`).',
+    },
     SchoolManagerAssignment: managerSchema,
     SchoolManagerOrNone: { ...managerSchema, nullable: true, description: 'The manager link, or null when the school has no requester to promote.' },
     SchoolSubmission: s.object(

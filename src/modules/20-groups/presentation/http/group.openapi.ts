@@ -1,7 +1,7 @@
 import { listQueryParameters, ref, schema as s, type AuthorizationDoc, type ErrorDoc, type ModuleApiDoc, type OperationDoc } from '../../../04-validation-api/public';
 import { GroupPermissions } from '../../application/services/group-authorization';
 import { GROUP_STATUSES, LEARNING_MODES, PROGRESSIONS } from '../../domain/value-objects/group-settings';
-import { GROUP_LIST_SPEC, GROUP_STUDENTS_SPEC, OWN_GROUPS_SPEC } from './group-routes';
+import { GROUP_LIST_SPEC, GROUP_STUDENTS_SPEC, OWN_GROUPS_SPEC, TEACHER_GROUPS_SPEC } from './group-routes';
 
 const GROUP_ID = '4c9e1b72-3a58-4d06-9b17-e2f8a0d5c613';
 const GROUP2_ID = '8d3f6a15-7c20-4e94-a6b1-0f5e2c9d7a38';
@@ -42,10 +42,11 @@ const groupSchema = s.object(
     progression: s.string({ enum: PROGRESSIONS, description: 'FORWARD or BACKWARD. A change applies from then on and never rewrites what already happened.' }),
     startingSurah: s.integer({ minimum: 1, maximum: 114, description: 'The surah NUMBER the group starts from (the surah names belong to the Quran-structure module).', example: 78 }),
     status: s.string({ enum: GROUP_STATUSES, description: 'ACTIVE or ARCHIVED (final).' }),
+    studentsCount: s.integer({ minimum: 0, description: 'The students CURRENTLY assigned to the group (open assignment periods; a student is in one group at a time). 0 when the group has none (always 0 once ARCHIVED).', example: 18 }),
     createdAt: s.dateTime(),
     updatedAt: s.dateTime(),
   },
-  ['id', 'schoolId', 'organizationId', 'name', 'teacher', 'learningMode', 'progression', 'startingSurah', 'status', 'createdAt', 'updatedAt'],
+  ['id', 'schoolId', 'organizationId', 'name', 'teacher', 'learningMode', 'progression', 'startingSurah', 'status', 'studentsCount', 'createdAt', 'updatedAt'],
 );
 const parentGroupSchema = s.object({ id: s.uuid(), schoolId: s.uuid(), name: s.string({ example: 'حلقة الفجر' }), teacherName: s.string({ nullable: true, example: 'خالد أحمد حسن' }) }, ['id', 'schoolId', 'name', 'teacherName'], {
   description: 'What the PARENT of a student in the group receives: the name and the Teacher\'s name only.',
@@ -90,7 +91,7 @@ const historySchema = s.object(
 );
 
 const groupExample = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
-  id: GROUP_ID, schoolId: SCHOOL_ID, organizationId: ORG_ID, name: 'حلقة الفجر', teacher: { id: TEACHER_ID, name: 'خالد أحمد حسن' }, learningMode: 'GROUP', progression: 'FORWARD', startingSurah: 78, status: 'ACTIVE', createdAt: WHEN, updatedAt: WHEN, ...over,
+  id: GROUP_ID, schoolId: SCHOOL_ID, organizationId: ORG_ID, name: 'حلقة الفجر', teacher: { id: TEACHER_ID, name: 'خالد أحمد حسن' }, learningMode: 'GROUP', progression: 'FORWARD', startingSurah: 78, status: 'ACTIVE', studentsCount: 18, createdAt: WHEN, updatedAt: WHEN, ...over,
 });
 const studentRowExample = { studentId: STUDENT_ID, fullName: 'عمر أحمد محمد', status: 'ACTIVE', assignedAt: WHEN };
 
@@ -144,6 +145,14 @@ export const groupApiDoc: ModuleApiDoc = {
       query: listQueryParameters(OWN_GROUPS_SPEC),
       success: { status: 200, description: 'A page of the caller\'s groups.', paginated: true, data: ref('Group'), example: groupExample() },
       errors: [NOT_ALLOWED],
+    }),
+    op({
+      method: 'get', path: '/teacher/:id', operationId: 'listTeacherGroups', summary: 'List the groups of a Teacher',
+      description: 'A paginated list of the groups assigned to the Teacher, in the same shape as the school list (`studentsCount` included). The caller must manage at least one school of the Teacher, and only the groups of the schools THEY manage are returned (another school\'s groups are never revealed). ACTIVE groups by default; `filter[status]=ARCHIVED` (or both) shows the others. Sorted by `name` by default (`sort=createdAt` or `name`, `-` for descending). A Teacher without groups gets an empty page (200); a Teacher that does not exist, or one the caller cannot reach, is answered 403 like every other Teacher resource (no enumeration).',
+      authorization: schoolManager(GroupPermissions.LIST_BY_TEACHER, 'The Teacher in the path (the caller must be the active manager of at least one school the Teacher is linked to; resolved server-side by Module 18).'),
+      pathParams: { id: { description: 'The Teacher id.', example: TEACHER_ID, schema: s.uuid() } }, query: listQueryParameters(TEACHER_GROUPS_SPEC),
+      success: { status: 200, description: 'A page of the Teacher\'s groups (empty when none).', paginated: true, data: ref('Group'), example: groupExample() },
+      errors: [validationErrors, NOT_ALLOWED],
     }),
     op({
       method: 'get', path: '/schools/:schoolId', operationId: 'listSchoolGroups', summary: 'List the groups of a school',

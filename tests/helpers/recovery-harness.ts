@@ -10,8 +10,8 @@ import { createSessionHarness } from './session-harness';
 export const OTP_SECRET = 'test-otp-hmac-secret-0123456789abcdef-C';
 
 /** In-memory wiring of Modules 08-11 sharing one controllable clock. */
-export function createRecoveryHarness() {
-  const base = createSessionHarness();
+export function createRecoveryHarness(options: Parameters<typeof createSessionHarness>[0] = {}) {
+  const base = createSessionHarness(options);
   const repository = new InMemoryRecoveryRepository();
   const sender = new InMemoryOtpSender();
   const crypto = new HmacRecoveryCrypto(OTP_SECRET);

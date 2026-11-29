@@ -1,6 +1,6 @@
 // Public contract of Module 13 (Main Organization).
 // Many organizations, each with: id, code, name (unique system-wide), status, a required country (`countryId`, the primary key of the
-// countries row; assigned once and immutable) and its OWN address (registered governorate; center and village are FREE TEXT). Manager links
+// administrative_countries row of Module 41; assigned once and immutable) and its OWN address (a Module 41 administrative unit; the locality is FREE TEXT). Manager links
 // (table `organization_admins`): `isOrganizationAdmin` / `listAdministeredOrganizationIds` mean "manager of this organization" (the
 // organization scope of the ORGANIZATION_MANAGER role; MAIN_ADMIN is the platform administrator and has no organization link).
 // Permissions of the organization resource are registered here through the Authorization Engine (`registerOrganizationAuthorization`).

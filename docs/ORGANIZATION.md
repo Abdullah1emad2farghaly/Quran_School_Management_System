@@ -68,3 +68,5 @@ Unit: `tests/unit/organization` (name/code/status rules, idempotent bootstrap, r
 ## Public lookup for school submission (0.45.0, approved 2026-11-11)
 `OrganizationService.listSubmissionEligible(page)` and `findSubmissionEligibleById(id)` (read-only, in the `OrganizationLookup` contract): an organization is selectable for a school submission only when it is **ACTIVE and has a country** (the existing rule enforced by `POST /schools/submissions`; no new condition). The list returns only `{ id, name }`, by name. HTTP: `GET /api/v1/organizations/lookup` (Module 16 router, public, paginated; see docs/SCHOOLS.md). `GET /organizations` and `GET /organizations/:id` are unchanged.
 
+## Entity and delegation (0.65.0)
+The Organization Manager's entity is the organization: with a session, the MANAGEMENT/ORGANIZATION resolver covers only the selected organization. The resolver accepts an optional `delegatedCovers` function so another module (Module 16, the Region Manager) can prove organization scope for its own role without this module depending on it.

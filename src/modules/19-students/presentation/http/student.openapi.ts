@@ -8,7 +8,7 @@ const PARENT_ID = '5d8e2a14-7b36-4c09-9f21-a8c4e6b0d173';
 const SCHOOL_ID = '9a4e7c21-6d03-4b58-8e1f-0c2d5b7a3f64';
 const ORG_ID = '7c1d5e93-2b8a-4f60-a1d4-9e3b6c0f8a21';
 const USER_ID = '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10';
-const GOVERNORATE_ID = '1e9d4c7b-0a62-4b8f-9c35-d7f1a2b6e840';
+const UNIT_ID = '1e9d4c7b-0a62-4b8f-9c35-d7f1a2b6e840';
 const HISTORY_ID = 'e4c2a8b1-93d7-4f06-a5b8-1d70c6e39f42';
 
 const REFERENCE = 'docs/AUTHORIZATION-MATRIX.md (Students 19); docs/STUDENTS.md';
@@ -30,13 +30,11 @@ const notFound: ErrorDoc = { status: 404, codes: ['STUDENT_NOT_FOUND'], descript
 
 const addressSchema = s.object(
   {
-    governorateId: s.uuid({ example: GOVERNORATE_ID }),
-    governorateName: s.string({ description: 'The governorate name as stored with the Parent\'s address (a snapshot).', example: 'المنيا' }),
-    centerName: s.string({ nullable: true, description: 'Free text (center or city).', example: 'سمالوط' }),
-    villageName: s.string({ nullable: true, description: 'Free text.', example: 'برمشا' }),
+    administrativeUnitId: s.uuid({ nullable: true, example: UNIT_ID, description: 'The administrative unit (Module 41) of the Parent\'s address, which follows the school the Parent was registered through.' }),
+    villageName: s.string({ nullable: true, description: 'Free text: the village / locality typed for the Parent.', example: 'برمشا' }),
     since: s.dateTime({ description: 'When this address became the Parent\'s current one.' }),
   },
-  ['governorateId', 'governorateName', 'centerName', 'villageName', 'since'],
+  ['administrativeUnitId', 'villageName', 'since'],
 );
 
 const studentSchema = s.object(
@@ -87,7 +85,7 @@ const historySchema = s.object(
   ['id', 'studentId', 'action', 'actorId', 'occurredAt', 'reason', 'previousStatus', 'newStatus', 'previousFullName', 'newFullName', 'previousJoinDate', 'newJoinDate'],
 );
 
-const addressExample = { governorateId: GOVERNORATE_ID, governorateName: 'المنيا', centerName: 'سمالوط', villageName: 'برمشا', since: '2026-10-18T09:30:00.000Z' };
+const addressExample = { administrativeUnitId: UNIT_ID, villageName: 'برمشا', since: '2026-10-18T09:30:00.000Z' };
 const studentExample = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: STUDENT_ID,
   schoolId: SCHOOL_ID,

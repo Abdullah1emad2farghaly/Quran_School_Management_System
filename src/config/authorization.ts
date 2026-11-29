@@ -25,6 +25,12 @@ export const GLOBAL_SCOPE_ROLES: GlobalScopeRoles = Object.freeze({
   REPORTING: Object.freeze(['MAIN_ADMIN'] as const),
 });
 
+/**
+ * Roles that act in an ENTITY (Role -> Entity -> Permissions): the organization of an Organization Manager, the school of a School Manager or Teacher, the
+ * assignment (organization + administrative area) of a Region Manager. For these roles a session without a valid active entity is denied by the engine.
+ */
+export const ENTITY_BOUND_ROLES = Object.freeze(['ORGANIZATION_MANAGER', 'REGION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER'] as const);
+
 // Every module registers ITS OWN permissions and resolvers here when it is implemented (after the grants are approved).
 // Module 12 registers none: the V1 catalog is empty, so everything is denied until a module adds an approved permission.
 const policyRegistry = new AuthorizationPolicyRegistry(getPermissionRegistry());
@@ -51,6 +57,7 @@ export function getAuthorizer(): Authorizer {
       policies: policyRegistry,
       resolvers,
       globalScopeRoles: GLOBAL_SCOPE_ROLES,
+      entityBoundRoles: ENTITY_BOUND_ROLES,
       logger,
     });
   }

@@ -1,4 +1,4 @@
-import { type AuthorizationPolicyRegistry, type AuthorizationResolvers } from '../../../12-authorization-engine/public';
+import { type AuthorizationPolicyRegistry, type AuthorizationResolvers, type ScopeQuery } from '../../../12-authorization-engine/public';
 import type { OrganizationLookup } from './organization-service';
 
 /** Permissions of the organization resource (registered ONLY through the shared Authorization Engine). */
@@ -16,6 +16,12 @@ export interface OrganizationAuthorizationDeps {
   readonly policies: Pick<AuthorizationPolicyRegistry, 'register'>;
   readonly resolvers: Pick<AuthorizationResolvers, 'registerScopeResolver'>;
   readonly organizations: Pick<OrganizationLookup, 'isOrganizationAdmin'>;
+  /**
+   * Optional: lets ANOTHER module prove organization scope for roles this module does not know (the Region Manager, owned by Module 16) without this
+   * module depending on it: the composition root supplies the function. It is consulted only for roles other than ORGANIZATION_MANAGER and must answer
+   * `true` only on positive proof.
+   */
+  readonly delegatedCovers?: (query: ScopeQuery) => Promise<boolean>;
 }
 
 /**
@@ -29,7 +35,15 @@ export function registerOrganizationAuthorization(deps: OrganizationAuthorizatio
   deps.policies.register({ code: OrganizationPermissions.LIST, roles: ['ORGANIZATION_MANAGER'], scope: 'UNSCOPED' });
   deps.policies.register({ code: OrganizationPermissions.READ, roles: ['ORGANIZATION_MANAGER'], scope: 'MANAGEMENT' });
   deps.resolvers.registerScopeResolver('MANAGEMENT', ORGANIZATION_TARGET_TYPE, {
-    covers: async ({ userId, role, kind, target }) =>
-      kind === 'MANAGEMENT' && role === 'ORGANIZATION_MANAGER' && target.type === ORGANIZATION_TARGET_TYPE && (await deps.organizations.isOrganizationAdmin(userId, target.id)),
+    covers: async (query) => {
+      const { userId, role, kind, target, activeEntityId } = query;
+      if (kind !== 'MANAGEMENT' || target.type !== ORGANIZATION_TARGET_TYPE) return false;
+      if (role === 'ORGANIZATION_MANAGER') {
+        // The ENTITY of an Organization Manager IS the organization: with a session, only the selected one is covered (an unselected one is denied by the engine).
+        if (activeEntityId !== undefined && activeEntityId !== target.id) return false;
+        return deps.organizations.isOrganizationAdmin(userId, target.id);
+      }
+      return deps.delegatedCovers ? (await deps.delegatedCovers(query)) === true : false;
+    },
   });
 }

@@ -1,4 +1,5 @@
 import type { PageRequest, PageResult } from '../../../00-shared-kernel/public';
+import type { RoleCode } from '../../../09-roles-permissions/public';
 import type { GroupSortKey } from '../../application/ports/group-repository';
 import type { GroupService } from '../../application/services/group-service';
 import { isGroupStatus, type GroupStatus } from '../../domain/value-objects/group-settings';
@@ -6,7 +7,7 @@ import { serializeGroup, serializeGroupForParent, serializeGroupHistory, seriali
 
 export type GroupHandlerService = Pick<
   GroupService,
-  | 'createGroup' | 'getGroup' | 'listGroupsOfSchool' | 'listOwnGroups' | 'listHistory' | 'updateGroup' | 'assignTeacher' | 'removeTeacher' | 'archiveGroup'
+  | 'createGroup' | 'getGroup' | 'listGroupsOfSchool' | 'listGroupsOfTeacher' | 'listOwnGroups' | 'listHistory' | 'updateGroup' | 'assignTeacher' | 'removeTeacher' | 'archiveGroup'
   | 'assignStudent' | 'unassignStudent' | 'moveStudent' | 'listStudentsOfGroup' | 'listAssignmentHistoryOfStudent'
 >;
 
@@ -47,8 +48,18 @@ export function createGroupHandlers(getService: () => GroupHandlerService) {
       return { ...page, items: page.items.map(serializeGroup) };
     },
 
-    listOwnGroups: async (userId: string, input: PagedRequest): Promise<PageResult<ReturnType<typeof serializeGroup>>> => {
-      const page = await getService().listOwnGroups(userId, input.page, input.sort.direction);
+    /** The groups of one Teacher, narrowed by the service to the schools the viewer (role from the Authorization Engine decision) manages. */
+    listGroupsOfTeacher: async (teacherId: string, viewer: { userId: string; role: string | undefined; activeEntityId?: string | null }, input: GroupListRequest): Promise<PageResult<ReturnType<typeof serializeGroup>>> => {
+      const page = await getService().listGroupsOfTeacher(
+        teacherId,
+        { sort: input.sort.key as GroupSortKey, direction: input.sort.direction, ...(input.status ? { status: statuses(input.status)! } : {}), page: input.page },
+        { userId: viewer.userId, role: viewer.role as RoleCode, ...(viewer.activeEntityId !== undefined ? { activeEntityId: viewer.activeEntityId } : {}) },
+      );
+      return { ...page, items: page.items.map(serializeGroup) };
+    },
+
+    listOwnGroups: async (userId: string, input: PagedRequest, activeEntityId?: string | null): Promise<PageResult<ReturnType<typeof serializeGroup>>> => {
+      const page = await getService().listOwnGroups(userId, input.page, input.sort.direction, undefined, activeEntityId);
       return { ...page, items: page.items.map(serializeGroup) };
     },
 

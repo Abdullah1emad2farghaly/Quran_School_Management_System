@@ -26,7 +26,7 @@ Principle: every role reports, and reads the underlying data, **only inside its 
 | Role | Reporting scope | Source (owning module, public contract) |
 |---|---|---|
 | ORGANIZATION_MANAGER | the organization(s) they administer | Module 13 `listAdministeredOrganizationIds` |
-| GOVERNORATE_MANAGER / CENTER_MANAGER / VILLAGE_MANAGER | assigned governorate / center / village (target behavior) | **none exists: DENIED for now** (below) |
+| REGION_MANAGER | `SCHOOLS`: the schools of the ACTIVE assignment's organization inside its administrative unit and descendants (0.65.0; replaces the retired Governorate/Center/Village manager roles) | allowed; no entity selected: `NO_ACTIVE_ENTITY` |
 | SCHOOL_MANAGER | the school(s) they manage | Module 16 `listManagedSchoolIds` |
 | TEACHER | the groups they currently teach, and those groups' students | Module 20 `listCurrentGroupIdsOfTeacherUser` (new, read-only) |
 | PARENT | their own children only | Module 19 `listChildrenOfParentUser` |
@@ -39,7 +39,7 @@ Principle: every role reports, and reads the underlying data, **only inside its 
 - Production adapter: `PublicReportScopeSources` (reads other modules only through their public contracts; no SQL).
 
 ### Temporary restriction: geographic managers
-Evidence from the code (inspected 2026-11-17): the role codes `GOVERNORATE_MANAGER`, `CENTER_MANAGER` and `VILLAGE_MANAGER` exist in Module 09, but **no module stores which governorate, center or village a user manages** (no table, service or permission links a user to a geographic area in Modules 13, 14, 15 or 16; a school only records its own governorate). Nothing was invented (no assignment table, endpoint, permission or workflow). **These three roles are denied all report access until an authoritative, owner-approved assignment source exists**; the intended scopes in the table remain the approved target. When that source exists only `PublicReportScopeSources.geographicAreasOfManager` changes.
+Historical note (before 0.65.0): the role codes `GOVERNORATE_MANAGER`, `CENTER_MANAGER` and `VILLAGE_MANAGER` existed in Module 09, but **no module stores which governorate, center or village a user manages** (no table, service or permission links a user to a geographic area in Modules 13, 14, 15 or 16; a school only records its own governorate). Nothing was invented (no assignment table, endpoint, permission or workflow). **These three roles are denied all report access until an authoritative, owner-approved assignment source exists**; the intended scopes in the table remain the approved target. When that source exists only `PublicReportScopeSources.geographicAreasOfManager` changes.
 
 ### Temporary restriction: Main Admin
 `MAIN_ADMIN` is a separate system-level role, never an Organization Manager, and has **no reporting access**; explicit reporting authorization for it is pending a separate owner decision. (The resolver does not even consult the organization source for it.)
@@ -48,7 +48,7 @@ Evidence from the code (inspected 2026-11-17): the role codes `GOVERNORATE_MANAG
 Starting point: the recommended matrix of this document (role lines) verified against the approved scopes above; the doc listed roles and scopes but no per-type table, so the per-type table below is the deny-by-default reading of those lines (nothing broader than them). It is applied TOGETHER with the scope.
 | Role | Report types (§68) |
 |---|---|
-| ORGANIZATION_MANAGER, GOVERNORATE/CENTER/VILLAGE_MANAGER (once assignable) | all 12: Student, Parent, Group, Teacher, School, Geographic, Attendance, Memorization, Revision, Evaluation, Performance, Payment |
+| ORGANIZATION_MANAGER, REGION_MANAGER | all 12: Student, Parent, Group, Teacher, School, Geographic, Attendance, Memorization, Revision, Evaluation, Performance, Payment |
 | SCHOOL_MANAGER | all except Geographic |
 | TEACHER | Student, Group, Attendance, Memorization, Revision, Evaluation, Performance |
 | PARENT | Parent, Student, Attendance, Memorization, Revision, Evaluation, Performance (each child with its own context, §68) |
@@ -90,3 +90,7 @@ Reuses this module unchanged (period rules, `studentWindow`, scope resolver, `re
 
 ## Module 38 (slice 8, 0.60.0): TEACHER report
 Reuses this module unchanged (period rules, scope resolver, availability matrix: TEACHER is allowed to the Organization Manager and the School Manager only; a Teacher, the Parent, Collector, MAIN_ADMIN, geographic managers and Student stay denied). It resolves the requester's authorized schools from the scope and gives ONLY those school ids to every later read, so nothing of the Teacher's work in other schools or organizations is ever read; details in `docs/REPORT-MODULES.md`.
+
+## Entity narrowing (0.65.0)
+
+`ReportRequester.activeEntityId` (from `req.auth`) narrows every entity-bound role: ORGANIZATION_MANAGER to the selected organization, SCHOOL_MANAGER to the selected school, TEACHER to their groups in the selected school, REGION_MANAGER to the schools of the active assignment. No selected entity: `NONE / NO_ACTIVE_ENTITY`. Exports use the same resolver. The `GEOGRAPHIC` scope kind remains in the model but no role produces it; the Geographic report itself is still not built.

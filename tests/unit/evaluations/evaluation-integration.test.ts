@@ -56,6 +56,33 @@ describe('Evaluations over the real Smart Guard, sessions, assignments and atten
     expect(by.PERFORMANCE).toMatchObject({ memorizationAssignmentId: mem.id, revisionAssignmentId: rev.id });
   });
 
+  it('the READS carry the assignment object beside each assignment id (one batched lookup per module); the write result does not', async () => {
+    const { t, s1, s2, teacher, record, sessionId } = await setup();
+    const { results } = await record([{ studentId: s1.id, scores: ALL4(8.5) }, { studentId: s2.id, scores: ALL4(7) }]);
+    expect(results[0]!.evaluation.scores.every((s) => s.memorizationAssignment === undefined && s.revisionAssignment === undefined)).toBe(true);
+    const mem = (await t.memorization.getScheduledMemorization(sessionId)).assignments[0]!;
+    const rev = (await t.revision.getScheduledRevision(sessionId)).assignments[0]!;
+
+    const list = await t.evaluations.listStudentEvaluations(s1.id, { page: { page: 1, pageSize: 10 } });
+    const by = Object.fromEntries(list.items[0]!.scores.map((s) => [s.category, s]));
+    expect(by.MEMORIZATION).toMatchObject({ memorizationAssignmentId: mem.id, memorizationAssignment: { id: mem.id, groupId: mem.groupId, status: 'ACTIVE' } });
+    expect(by.MEMORIZATION!.revisionAssignment).toBeUndefined(); // id null -> no object
+    expect(by.REVISION).toMatchObject({ revisionAssignmentId: rev.id, revisionAssignment: { id: rev.id } });
+    expect(by.PERFORMANCE).toMatchObject({ memorizationAssignment: { id: mem.id }, revisionAssignment: { id: rev.id } });
+
+    const session = await t.evaluations.getSessionEvaluations(sessionId, teacher.userId);
+    expect(session.evaluations).toHaveLength(2);
+    for (const e of session.evaluations) for (const s of e.scores) {
+      if (s.memorizationAssignmentId) expect(s.memorizationAssignment).toMatchObject({ id: s.memorizationAssignmentId });
+      if (s.revisionAssignmentId) expect(s.revisionAssignment).toMatchObject({ id: s.revisionAssignmentId });
+    }
+  });
+
+  it('a student without evaluations reads an empty list (nothing to look up)', async () => {
+    const { t, s3 } = await setup();
+    expect(await t.evaluations.listStudentEvaluations(s3.id, { page: { page: 1, pageSize: 10 } })).toMatchObject({ items: [], total: 0 });
+  });
+
   it('Memorization only: Revision is not an available category; the existence of the assignment is enough (no memorization RECORD exists)', async () => {
     const { t, s1, sessionId, record } = await setup({ memorization: true, revision: false });
     await refused(record([{ studentId: s1.id, scores: ALL4() }]), 'EVALUATION_CATEGORIES_MISMATCH');

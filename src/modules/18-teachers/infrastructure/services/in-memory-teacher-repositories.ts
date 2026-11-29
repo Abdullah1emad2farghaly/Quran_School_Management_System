@@ -19,6 +19,9 @@ export class InMemoryTeacherRepository implements TeacherRepository {
     const row = this.rows.get(id);
     return row ? Teacher.rehydrate(row) : undefined;
   }
+  async listUserIdsByOrganization(organizationId: string, _tx?: TransactionContext): Promise<string[]> {
+    return [...this.rows.values()].filter((r) => r.organizationId === organizationId).map((r) => r.userId);
+  }
   async findByUserId(userId: string, _tx?: TransactionContext): Promise<Teacher | undefined> {
     for (const row of this.rows.values()) if (row.userId === userId) return Teacher.rehydrate(row);
     return undefined;

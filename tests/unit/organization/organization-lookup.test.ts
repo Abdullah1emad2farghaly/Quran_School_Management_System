@@ -29,7 +29,7 @@ describe('GET /organizations/lookup (public registration lookup)', () => {
 
   it('is anonymous and returns only { id, name } of real organizations that may receive school submissions', async () => {
     const { app, t } = await build();
-    const second = await t.organizations.createOrganization({ name: 'Al-Huda', countryId: t.country.id, governorateId: t.gov.id });
+    const second = await t.organizations.createOrganization({ name: 'Al-Huda', countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId });
     const res = await request(app).get(`${ORGS}/lookup`); // no Authorization header
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual([
@@ -44,15 +44,15 @@ describe('GET /organizations/lookup (public registration lookup)', () => {
     const { app, t } = await build();
     const text = JSON.stringify((await request(app).get(`${ORGS}/lookup`)).body);
     const row = (await t.organizations.requireById(t.org.id));
-    for (const secret of [row.code, row.countryId, row.governorateId, 'ACTIVE', 'countryId', 'governorateId', 'centerName', 'villageName', 'createdAt', 'code', 'status']) {
+    for (const secret of [row.code, row.countryId, row.administrativeUnitId, 'ACTIVE', 'countryId', 'administrativeUnitId', 'villageName', 'createdAt', 'code', 'status']) {
       expect(text, String(secret)).not.toContain(String(secret));
     }
   });
 
   it('excludes organizations that may not receive school submissions (INACTIVE, or without a country)', async () => {
     const { app, t } = await build();
-    const inactive = await t.organizations.createOrganization({ name: 'Dormant', countryId: t.country.id, governorateId: t.gov.id });
-    const noCountry = await t.organizations.createOrganization({ name: 'Countryless', countryId: t.country.id, governorateId: t.gov.id });
+    const inactive = await t.organizations.createOrganization({ name: 'Dormant', countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId });
+    const noCountry = await t.organizations.createOrganization({ name: 'Countryless', countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId });
     t.orgRepo.rows.set(inactive.id, { ...t.orgRepo.rows.get(inactive.id)!, status: 'INACTIVE' });
     t.orgRepo.rows.set(noCountry.id, { ...t.orgRepo.rows.get(noCountry.id)!, countryId: null });
     const res = await request(app).get(`${ORGS}/lookup`);
@@ -61,7 +61,7 @@ describe('GET /organizations/lookup (public registration lookup)', () => {
 
   it('is paginated like every list and rejects unknown parameters', async () => {
     const { app, t } = await build();
-    for (const name of ['B org', 'C org', 'A org']) await t.organizations.createOrganization({ name, countryId: t.country.id, governorateId: t.gov.id });
+    for (const name of ['B org', 'C org', 'A org']) await t.organizations.createOrganization({ name, countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId });
     const page = await request(app).get(`${ORGS}/lookup`).query({ page: 2, pageSize: 2 });
     expect(page.status).toBe(200);
     expect(page.body.data.map((o: { name: string }) => o.name)).toEqual(['B org', 'C org']);

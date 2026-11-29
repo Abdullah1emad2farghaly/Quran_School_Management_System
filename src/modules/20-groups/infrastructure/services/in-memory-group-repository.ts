@@ -1,5 +1,5 @@
 import type { PageRequest, TransactionContext } from '../../../00-shared-kernel/public';
-import type { GroupListQuery, GroupRepository, GroupRosterReportQuery, GroupRosterReportRow, GroupTeacherTimelineQuery, GroupTeacherTimelineRow } from '../../application/ports/group-repository';
+import type { GroupListQuery, GroupRepository, GroupRosterReportQuery, GroupRosterReportRow, GroupTeacherTimelineQuery, TeacherGroupListQuery, GroupTeacherTimelineRow } from '../../application/ports/group-repository';
 import { Group, type GroupSnapshot } from '../../domain/entities/group';
 import { GroupAssignment, type GroupAssignmentSnapshot } from '../../domain/entities/group-assignment';
 import type { GroupHistoryEntry } from '../../domain/entities/group-history-entry';
@@ -51,12 +51,36 @@ export class InMemoryGroupRepository implements GroupRepository {
       .sort((a, b) => (key(a) < key(b) ? -sign : key(a) > key(b) ? sign : a.id < b.id ? -1 : 1));
     return this.slice(all, query.page);
   }
-  async listActiveByTeacher(teacherId: string, page: PageRequest, direction: 'asc' | 'desc', _tx?: TransactionContext): Promise<{ items: Group[]; total: number }> {
-    const all = [...this.groups.values()].filter((g) => g.teacherId === teacherId && g.status === 'ACTIVE').sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1) * (direction === 'asc' ? 1 : -1));
+  async listActiveByTeacher(teacherId: string, page: PageRequest, direction: 'asc' | 'desc', _tx?: TransactionContext, schoolId?: string): Promise<{ items: Group[]; total: number }> {
+    const all = [...this.groups.values()].filter((g) => g.teacherId === teacherId && g.status === 'ACTIVE' && (schoolId === undefined || g.schoolId === schoolId)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1) * (direction === 'asc' ? 1 : -1));
     return this.slice(all, page);
   }
   async countActiveByTeacherInSchool(teacherId: string, schoolId: string, _tx: TransactionContext): Promise<number> {
     return [...this.groups.values()].filter((g) => g.teacherId === teacherId && g.schoolId === schoolId && g.status === 'ACTIVE').length;
+  }
+  async listByTeacher(teacherId: string, query: TeacherGroupListQuery, _tx?: TransactionContext): Promise<{ items: Group[]; total: number }> {
+    const schools = new Set(query.schoolIds);
+    const sign = query.direction === 'asc' ? 1 : -1;
+    const key = (g: GroupSnapshot): string | number => (query.sort === 'name' ? g.name : g.createdAt.getTime());
+    const all = [...this.groups.values()]
+      .filter((g) => g.teacherId === teacherId && schools.has(g.schoolId) && (!query.status || query.status.length === 0 || query.status.includes(g.status)))
+      .sort((a, b) => (key(a) < key(b) ? -sign : key(a) > key(b) ? sign : a.id < b.id ? -1 : 1));
+    return this.slice(all, query.page);
+  }
+  async listSchoolIdsOfTeacher(teacherId: string, _tx?: TransactionContext): Promise<string[]> {
+    return [...new Set([...this.groups.values()].filter((g) => g.teacherId === teacherId).map((g) => g.schoolId))];
+  }
+  async countActiveByTeachersInSchool(teacherIds: readonly string[], schoolId: string, _tx?: TransactionContext): Promise<Map<string, number>> {
+    const wanted = new Set(teacherIds);
+    const counts = new Map<string, number>();
+    for (const g of this.groups.values()) if (g.schoolId === schoolId && g.status === 'ACTIVE' && g.teacherId !== null && wanted.has(g.teacherId)) counts.set(g.teacherId, (counts.get(g.teacherId) ?? 0) + 1);
+    return counts;
+  }
+  async countCurrentStudentsByGroupIds(groupIds: readonly string[], _tx?: TransactionContext): Promise<Map<string, number>> {
+    const wanted = new Set(groupIds);
+    const counts = new Map<string, number>();
+    for (const a of this.assignments) if (a.unassignedAt === null && wanted.has(a.groupId)) counts.set(a.groupId, (counts.get(a.groupId) ?? 0) + 1);
+    return counts;
   }
   async listHistory(groupId: string, _tx?: TransactionContext): Promise<GroupHistoryEntry[]> {
     return this.history.filter((h) => h.groupId === groupId).map((h) => ({ ...h }));

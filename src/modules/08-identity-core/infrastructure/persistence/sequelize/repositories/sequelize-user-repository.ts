@@ -88,6 +88,16 @@ export class SequelizeUserRepository implements UserRepository {
     return this.findOne(`${SELECT_USER} WHERE id = :id`, { id }, tx);
   }
 
+  async findByIds(ids: readonly string[], tx?: TransactionContext): Promise<User[]> {
+    const unique = [...new Set(ids)];
+    const found: User[] = [];
+    for (let i = 0; i < unique.length; i += 1000) {
+      const rows = await this.db.query<UserRow>(`${SELECT_USER} WHERE id IN (:ids)`, { replacements: { ids: unique.slice(i, i + 1000) }, type: QueryTypes.SELECT, transaction: sequelizeTransactionOf(tx) ?? null });
+      found.push(...rows.map((r) => this.toUser(r)));
+    }
+    return found;
+  }
+
   findByPhone(phone: string, tx?: TransactionContext): Promise<User | undefined> {
     return this.findOne(`${SELECT_USER} WHERE phone = :phone`, { phone }, tx);
   }
@@ -99,7 +109,10 @@ export class SequelizeUserRepository implements UserRepository {
       transaction: sequelizeTransactionOf(tx) ?? null,
     });
     const r = rows[0];
-    if (!r) return undefined;
+    return r ? this.toUser(r) : undefined;
+  }
+
+  private toUser(r: UserRow): User {
     return User.rehydrate({
       id: r.id,
       phone: r.phone,

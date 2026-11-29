@@ -8,6 +8,11 @@ import type { TransactionContext } from '../../../00-shared-kernel/public';
 export interface TeacherGroupDependencies {
   /** How many groups of `schoolId` currently have `teacherId` as their teacher. Any value above zero blocks the unlink. */
   countGroupsOfTeacherInSchool(teacherId: string, schoolId: string, tx: TransactionContext): Promise<number>;
+  /**
+   * The same count for MANY Teachers of ONE school in a single grouped query (the Teachers list: no N+1). Every requested Teacher is in the map; one without groups maps to 0.
+   * A plain read (it blocks nothing), unlike the unlink guard above.
+   */
+  countGroupsOfTeachersInSchool(teacherIds: readonly string[], schoolId: string, tx?: TransactionContext): Promise<ReadonlyMap<string, number>>;
 }
 
 /**
@@ -17,4 +22,5 @@ export interface TeacherGroupDependencies {
  */
 export const GROUPS_MODULE_NOT_IMPLEMENTED_YET: TeacherGroupDependencies = {
   countGroupsOfTeacherInSchool: async () => 0,
+  countGroupsOfTeachersInSchool: async (teacherIds) => new Map(teacherIds.map((id) => [id, 0])),
 };

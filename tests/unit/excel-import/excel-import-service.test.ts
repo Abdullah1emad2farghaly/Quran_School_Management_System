@@ -294,9 +294,9 @@ describe('Arabic and English messages', () => {
     expect(p.issues.find((i) => i.code === ImportIssueCodes.EXCEL_IMPORT_INVALID_LEARNING_MODE)!.message.ar).toContain('جماعي');
   });
 
-  it('the findings of the owning modules (name, National ID, address) keep their own codes and bilingual messages', async () => {
+  it('the findings of the owning modules (name, National ID, locality text) keep their own codes and bilingual messages', async () => {
     const { t, school, manager } = await setup();
-    const p = await t.upload(school.id, manager.id, workbook([validRow('ar', { studentName: 'عمر أحمد', parentAddress: 'مكان غير موجود / س / ص', teacherPhone: '123' })]));
+    const p = await t.upload(school.id, manager.id, workbook([validRow('ar', { studentName: 'عمر أحمد', parentAddress: 'ق'.repeat(201), teacherPhone: '123' })]));
     expect(p.issues.length).toBeGreaterThanOrEqual(3);
     for (const issue of p.issues) {
       expect(hasArabic(issue.message.ar), issue.code).toBe(true);

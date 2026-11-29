@@ -31,18 +31,18 @@ async function build(options: { maxSubmissions?: number } = {}) {
   };
   const admin = await t.newOrgAdmin(t.org.id);
   const adminAuth = await login(admin);
-  const orgForm = (over: { phone?: string; name?: string; countryId?: string; governorateId?: string } = {}) => ({
+  const orgForm = (over: { phone?: string; name?: string; administrativeUnitId?: string } = {}) => ({
     applicant: { name: 'أحمد محمد علي', phone: over.phone ?? '01112345678', password: 'Pass1234' },
-    organization: { name: over.name ?? 'دار القرآن', countryId: over.countryId ?? t.country.id, governorateId: over.governorateId ?? t.gov.id, centerName: 'مركز غير مسجل' },
+    organization: { name: over.name ?? 'دار القرآن', administrativeUnitId: over.administrativeUnitId ?? t.defaultUnitId, villageName: 'قرية غير مسجلة' },
   });
-  const schoolBody = (organizationId: string, over: { name?: string; governorateId?: string; countryId?: string } = {}) => ({
+  const schoolBody = (organizationId: string, over: { name?: string; administrativeUnitId?: string; countryId?: string } = {}) => ({
     organizationId,
-    school: { name: over.name ?? 'الرئيسية', governorateId: over.governorateId ?? t.gov.id, ...(over.countryId ? { countryId: over.countryId } : {}), centerName: 'مركز غير مسجل', gps },
+    school: { name: over.name ?? 'الرئيسية', administrativeUnitId: over.administrativeUnitId ?? t.defaultUnitId, ...(over.countryId ? { countryId: over.countryId } : {}), villageName: 'قرية غير مسجلة', gps },
   });
   const submitForm = (over: { phone?: string; schoolName?: string; organizationId?: string } = {}) => ({
     applicant: { name: 'سارة أحمد علي', phone: over.phone ?? '01122223333', password: 'Pass1234' },
     organizationId: over.organizationId ?? t.org.id,
-    school: { name: over.schoolName ?? 'مدرسة مقدمة', governorateId: t.gov.id, centerName: 'مركز حر', villageName: 'قرية حرة', gps },
+    school: { name: over.schoolName ?? 'مدرسة مقدمة', administrativeUnitId: t.defaultUnitId, villageName: 'قرية حرة', gps },
   });
   /** A school created by the organization manager (PENDING), optionally approved (ACTIVE). */
   const makeSchool = async (name = 'الرئيسية', approve = false) => {
@@ -64,7 +64,7 @@ describe('POST /organizations (public registration)', () => {
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
       success: true,
-      data: { organization: { name: 'دار القرآن', status: 'ACTIVE', countryId: t.country.id, address: { governorateId: t.gov.id, centerName: 'مركز غير مسجل', villageName: null } }, applicant: { accountCreated: true } },
+      data: { organization: { name: 'دار القرآن', status: 'ACTIVE', countryId: t.adminCountry, address: { administrativeUnitId: t.defaultUnitId, villageName: 'قرية غير مسجلة' } }, applicant: { accountCreated: true } },
     });
     expect(res.headers['x-request-id']).toBeTruthy();
     expect(res.body.requestId).toBe(res.headers['x-request-id']);
@@ -76,17 +76,15 @@ describe('POST /organizations (public registration)', () => {
     expect(JSON.stringify(res.body)).not.toMatch(/password|token/i);
   });
 
-  it('validates the body (400 with field errors) and the geography on the server', async () => {
-    const { app, t, orgForm } = await build();
+  it('validates the body (400 with field errors) and the administrative unit on the server', async () => {
+    const { app, orgForm } = await build();
     const empty = await request(app).post(orgs).send({});
     expect(empty.status).toBe(400);
     expect(empty.body.error.code).toBe('VALIDATION_FAILED');
     const fields = (empty.body.error.details.fields as { field: string }[]).map((d) => d.field);
-    expect(fields).toEqual(expect.arrayContaining(['applicant.name', 'applicant.phone', 'organization.name', 'organization.countryId', 'organization.governorateId']));
-    const mismatch = await request(app).post(orgs).send(orgForm({ countryId: t.france.id }));
-    expect(mismatch.body.error.code).toBe('ORGANIZATION_ADDRESS_COUNTRY_MISMATCH');
-    const foreignGov = await request(app).post(orgs).send({ ...orgForm({ governorateId: t.paris.id }), organization: { ...orgForm().organization, governorateId: t.paris.id, centerName: null } });
-    expect(foreignGov.body.error.code).toBe('ORGANIZATION_ADDRESS_COUNTRY_MISMATCH');
+    expect(fields).toEqual(expect.arrayContaining(['applicant.name', 'applicant.phone', 'organization.name', 'organization.administrativeUnitId']));
+    const unknownUnit = await request(app).post(orgs).send(orgForm({ administrativeUnitId: '00000000-0000-4000-8000-000000000000' }));
+    expect([unknownUnit.status, unknownUnit.body.error.code]).toEqual([404, 'ADMINISTRATIVE_UNIT_NOT_FOUND']);
     const badPhone = await request(app).post(orgs).send(orgForm({ phone: '12345' }));
     expect(badPhone.body.error.code).toBe('INVALID_PHONE_NUMBER');
   });
@@ -151,7 +149,7 @@ describe('POST /organizations (public registration)', () => {
     expect(mine.body.meta).toMatchObject({ total: 1 });
     expect(mine.body.data[0].id).toBe(t.org.id);
     expect((await request(app).get(`${orgs}/${t.org.id}`).set(adminAuth)).status).toBe(200);
-    const otherAdmin = await login(await t.newOrgAdmin((await t.organizations.createOrganization({ name: 'Elsewhere', countryId: t.country.id, governorateId: t.gov.id })).id));
+    const otherAdmin = await login(await t.newOrgAdmin((await t.organizations.createOrganization({ name: 'Elsewhere', countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId })).id));
     const cross = await request(app).get(`${orgs}/${t.org.id}`).set(otherAdmin);
     expect([cross.status, cross.body.error.code]).toEqual([403, 'ACCESS_DENIED']);
     const platformAdmin = await login(await t.h.createUser({ role: 'MAIN_ADMIN' })); // the platform administrator is not an organization manager
@@ -165,18 +163,18 @@ describe('POST /organizations (public registration)', () => {
 });
 
 describe('POST /schools (authenticated, manager of the organization)', () => {
-  it('creates a school under the manager\'s organization: PENDING, country from the organization, free-text center/village (201)', async () => {
+  it('creates a school under the manager\'s organization: PENDING, country from the organization, the unit and the free-text locality (201)', async () => {
     const { app, t, adminAuth, schoolBody } = await build();
     const res = await request(app).post(schools).set(adminAuth).send(schoolBody(t.org.id));
     expect(res.status).toBe(201);
-    expect(res.body.data).toMatchObject({ status: 'PENDING', organizationId: t.org.id, countryId: t.country.id, centerName: 'مركز غير مسجل', villageName: null, applicantUserId: null });
-    for (const removed of ['type', 'parentSchoolId', 'centerId', 'villageId']) expect(res.body.data).not.toHaveProperty(removed);
+    expect(res.body.data).toMatchObject({ status: 'PENDING', organizationId: t.org.id, countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId, villageName: 'قرية غير مسجلة', applicantUserId: null });
+    for (const removed of ['type', 'parentSchoolId', 'centerId', 'villageId', 'governorateId', 'centerName']) expect(res.body.data).not.toHaveProperty(removed);
   });
 
   it('needs a login (401); another organization\'s manager, a platform administrator, and a user with only the role or only the link get 403 ACCESS_DENIED', async () => {
     const { app, t, schoolBody, login } = await build();
     expect((await request(app).post(schools).send(schoolBody(t.org.id))).status).toBe(401);
-    const otherOrg = await t.organizations.createOrganization({ name: 'Elsewhere', countryId: t.country.id, governorateId: t.gov.id });
+    const otherOrg = await t.organizations.createOrganization({ name: 'Elsewhere', countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId });
     const otherAdmin = await login(await t.newOrgAdmin(otherOrg.id));
     const cross = await request(app).post(schools).set(otherAdmin).send(schoolBody(t.org.id));
     expect([cross.status, cross.body.error.code]).toEqual([403, 'ACCESS_DENIED']);
@@ -187,15 +185,15 @@ describe('POST /schools (authenticated, manager of the organization)', () => {
     expect(t.schools.rows.size).toBe(0);
   });
 
-  it('enforces the address rules: another country\'s governorate is refused, a village needs a center, a conflicting client country is refused', async () => {
+  it('enforces the address rules: another country\'s unit is refused, the unit is required, a conflicting client country is refused', async () => {
     const { app, t, adminAuth, schoolBody } = await build();
-    const foreign = await request(app).post(schools).set(adminAuth).send(schoolBody(t.org.id, { governorateId: t.paris.id }));
-    expect([foreign.status, foreign.body.error.code]).toEqual([400, 'PARENT_ADDRESS_COUNTRY_MISMATCH']);
-    const conflicting = await request(app).post(schools).set(adminAuth).send(schoolBody(t.org.id, { countryId: t.france.id, name: 'x' }));
+    const foreign = await request(app).post(schools).set(adminAuth).send(schoolBody(t.org.id, { administrativeUnitId: t.unitIdOf('P1', 'FR') }));
+    expect([foreign.status, foreign.body.error.code]).toEqual([400, 'ADMINISTRATIVE_UNIT_COUNTRY_MISMATCH']);
+    const conflicting = await request(app).post(schools).set(adminAuth).send(schoolBody(t.org.id, { countryId: t.adminFrance, name: 'x' }));
     expect(conflicting.body.error.code).toBe('SCHOOL_COUNTRY_MISMATCH');
-    const village = await request(app).post(schools).set(adminAuth).send({ ...schoolBody(t.org.id, { name: 'v' }), school: { ...schoolBody(t.org.id).school, centerName: null, villageName: 'قرية' } });
-    expect(village.body.error.code).toBe('INVALID_PARENT_ADDRESS');
-    const sameCountry = await request(app).post(schools).set(adminAuth).send(schoolBody(t.org.id, { countryId: t.country.id, name: 'y' }));
+    const noUnit = await request(app).post(schools).set(adminAuth).send({ ...schoolBody(t.org.id, { name: 'v' }), school: { name: 'v', gps } });
+    expect([noUnit.status, noUnit.body.error.code]).toEqual([400, 'VALIDATION_FAILED']);
+    const sameCountry = await request(app).post(schools).set(adminAuth).send(schoolBody(t.org.id, { countryId: t.adminCountry, name: 'y' }));
     expect(sameCountry.status).toBe(201);
   });
 
@@ -204,7 +202,7 @@ describe('POST /schools (authenticated, manager of the organization)', () => {
     const res = await request(app).post(schools).set(adminAuth).send({});
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_FAILED');
-    const wrongType = await request(app).post(schools).set(adminAuth).send({ organizationId: t.org.id, school: { name: 'n', governorateId: t.gov.id, centerName: 12, gps } });
+    const wrongType = await request(app).post(schools).set(adminAuth).send({ organizationId: t.org.id, school: { name: 'n', administrativeUnitId: t.defaultUnitId, villageName: 12, gps } });
     expect(wrongType.status).toBe(400);
   });
 });
@@ -214,14 +212,14 @@ describe('POST /schools/submissions (public) and the approval flow', () => {
     const { app, t, submitForm, adminAuth, login } = await build();
     const submitted = await request(app).post(`${schools}/submissions`).send(submitForm());
     expect(submitted.status).toBe(201);
-    expect(submitted.body.data.school).toMatchObject({ status: 'PENDING', organizationId: t.org.id, countryId: t.country.id, centerName: 'مركز حر', villageName: 'قرية حرة' });
+    expect(submitted.body.data.school).toMatchObject({ status: 'PENDING', organizationId: t.org.id, countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId, villageName: 'قرية حرة' });
     const applicantId = submitted.body.data.applicant.userId as string;
     expect(submitted.body.data.school.applicantUserId).toBe(applicantId);
     expect(await t.h.roles.listActiveRoles(applicantId)).toEqual([]);
     const id = submitted.body.data.school.id as string;
 
     // the manager of ANOTHER organization cannot approve or reject it
-    const otherOrg = await t.organizations.createOrganization({ name: 'Elsewhere', countryId: t.country.id, governorateId: t.gov.id });
+    const otherOrg = await t.organizations.createOrganization({ name: 'Elsewhere', countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId });
     const otherAdmin = await login(await t.newOrgAdmin(otherOrg.id));
     for (const [url, body] of [[`${schools}/${id}/approve`, {}], [`${schools}/${id}/reject`, { reason: 'x' }]] as const) {
       const denied = await request(app).post(url).set(otherAdmin).send(body);
@@ -301,7 +299,7 @@ describe('organization scope on the school endpoints (enforced by the Authorizat
     const { app, t, submitForm, login, makeSchool } = await build();
     const active = await makeSchool('active one', true);
     const sub = (await request(app).post(`${schools}/submissions`).send(submitForm())).body.data.school.id as string;
-    const otherOrg = await t.organizations.createOrganization({ name: 'Elsewhere', countryId: t.country.id, governorateId: t.gov.id });
+    const otherOrg = await t.organizations.createOrganization({ name: 'Elsewhere', countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId });
     const otherAdmin = await login(await t.newOrgAdmin(otherOrg.id));
     const teacher = await login(await t.h.createUser({ role: 'TEACHER' }));
     const platformAdmin = await login(await t.h.createUser({ role: 'MAIN_ADMIN' }));
@@ -374,7 +372,7 @@ describe('organization scope on the school endpoints (enforced by the Authorizat
       const res = await (request(app) as unknown as Record<string, (u: string) => request.Test>)[method]!(url).set(auth).send({ userId: manager.id });
       expect([method, url, res.status]).toEqual([method, url, 403]);
     }
-    expect((await request(app).post(schools).set(auth).send({ organizationId: t.org.id, school: { name: 'n', governorateId: t.gov.id, gps } })).status).toBe(403);
+    expect((await request(app).post(schools).set(auth).send({ organizationId: t.org.id, school: { name: 'n', administrativeUnitId: t.defaultUnitId, gps } })).status).toBe(403);
   });
 });
 

@@ -1,17 +1,18 @@
 /**
- * V1 roles are EXACTLY these ten (Master Specification §18). There is no Supervisor and
+ * V1 roles are EXACTLY these (Master Specification §18, amended 0.65.0: ONE generic REGION_MANAGER replaces the three level-specific
+ * administrative roles; which administrative area a Region Manager manages is an ASSIGNMENT (organization + Module 41 unit, Module 16),
+ * never a role). There is no Supervisor and
  * no Competition Manager. Adding or changing a role requires an approved specification change
  * (and a new migration, because the database also enforces this list).
  *
  * MAIN_ADMIN is the platform-wide administrator. ORGANIZATION_MANAGER is the manager of ONE organization (and its schools);
- * the organization it manages is recorded by the organization link (Module 13), never by the role alone.
+ * the organization it manages is recorded by the organization link (Module 13), never by the role alone. REGION_MANAGER manages an
+ * administrative area of ONE organization; the organization and the area are recorded by the region assignment, never by the role alone.
  */
 export const ROLE_CODES = [
   'MAIN_ADMIN',
   'ORGANIZATION_MANAGER',
-  'GOVERNORATE_MANAGER',
-  'CENTER_MANAGER',
-  'VILLAGE_MANAGER',
+  'REGION_MANAGER',
   'SCHOOL_MANAGER',
   'TEACHER',
   'STUDENT',
@@ -33,9 +34,7 @@ export interface RoleDefinition {
 export const ROLE_CATALOG: readonly RoleDefinition[] = Object.freeze([
   { code: 'MAIN_ADMIN', name: { ar: 'المدير الرئيسي', en: 'Main Admin' }, assignable: true },
   { code: 'ORGANIZATION_MANAGER', name: { ar: 'مدير المنظمة', en: 'Organization Manager' }, assignable: true },
-  { code: 'GOVERNORATE_MANAGER', name: { ar: 'مدير المحافظة', en: 'Governorate Manager' }, assignable: true },
-  { code: 'CENTER_MANAGER', name: { ar: 'مدير المركز', en: 'Center Manager' }, assignable: true },
-  { code: 'VILLAGE_MANAGER', name: { ar: 'مدير القرية', en: 'Village Manager' }, assignable: true },
+  { code: 'REGION_MANAGER', name: { ar: 'مدير المنطقة', en: 'Region Manager' }, assignable: true },
   { code: 'SCHOOL_MANAGER', name: { ar: 'مدير المدرسة', en: 'School Manager' }, assignable: true },
   { code: 'TEACHER', name: { ar: 'معلم', en: 'Teacher' }, assignable: true },
   { code: 'STUDENT', name: { ar: 'طالب', en: 'Student' }, assignable: false },

@@ -1,5 +1,5 @@
 import type { AuthorizationPolicyRegistry, AuthorizationResolvers } from '../../../12-authorization-engine/public';
-import type { SchoolLookup } from '../../../16-schools/public';
+import type { SchoolManagementAccess } from '../../../16-schools/public';
 import type { ParentService } from './parent-service';
 
 /** Permissions of the Parent resource (registered ONLY through the shared Authorization Engine). */
@@ -19,7 +19,8 @@ export interface ParentAuthorizationDeps {
   readonly policies: Pick<AuthorizationPolicyRegistry, 'register'>;
   readonly resolvers: Pick<AuthorizationResolvers, 'registerScopeResolver'>;
   readonly parents: Pick<ParentService, 'listActiveSchoolIds'>;
-  readonly schools: Pick<SchoolLookup, 'isSchoolManager'>;
+  /** Role + entity + scope for SCHOOL_MANAGER and REGION_MANAGER (Module 16). */
+  readonly access: Pick<SchoolManagementAccess, 'canManage'>;
 }
 
 /**
@@ -36,7 +37,7 @@ export interface ParentAuthorizationDeps {
  * Call once per process (a second registration is a configuration error by design).
  */
 export function registerParentAuthorization(deps: ParentAuthorizationDeps): void {
-  const schoolManager = ['SCHOOL_MANAGER'] as const;
+  const schoolManager = ['SCHOOL_MANAGER', 'REGION_MANAGER'] as const;
   deps.policies.register({ code: ParentPermissions.CREATE, roles: schoolManager, scope: 'MANAGEMENT' });
   deps.policies.register({ code: ParentPermissions.LIST, roles: schoolManager, scope: 'MANAGEMENT' });
   deps.policies.register({ code: ParentPermissions.READ, roles: schoolManager, scope: 'MANAGEMENT' });
@@ -45,10 +46,10 @@ export function registerParentAuthorization(deps: ParentAuthorizationDeps): void
   deps.policies.register({ code: ParentPermissions.READ_OWN, roles: ['PARENT'], scope: 'UNSCOPED' });
 
   deps.resolvers.registerScopeResolver('MANAGEMENT', PARENT_TARGET_TYPE, {
-    covers: async ({ userId, role, kind, target }) => {
-      if (kind !== 'MANAGEMENT' || target.type !== PARENT_TARGET_TYPE || role !== 'SCHOOL_MANAGER') return false;
+    covers: async ({ userId, role, kind, target, activeEntityId }) => {
+      if (kind !== 'MANAGEMENT' || target.type !== PARENT_TARGET_TYPE || (role !== 'SCHOOL_MANAGER' && role !== 'REGION_MANAGER')) return false;
       for (const schoolId of await deps.parents.listActiveSchoolIds(target.id)) {
-        if (await deps.schools.isSchoolManager(userId, schoolId)) return true;
+        if (await deps.access.canManage({ userId, role, schoolId, ...(activeEntityId !== undefined ? { activeEntityId } : {}) })) return true;
       }
       return false;
     },

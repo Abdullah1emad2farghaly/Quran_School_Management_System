@@ -32,19 +32,26 @@ describe('V1 role catalog (§18)', () => {
     expect(ROLE_CODES.indexOf('MAIN_ADMIN')).toBeLessThan(ROLE_CODES.indexOf('ORGANIZATION_MANAGER'));
   });
 
-  it('is exactly the ten approved roles (MAIN_ADMIN = platform administrator, ORGANIZATION_MANAGER = one organization)', () => {
+  it('is exactly the approved roles (MAIN_ADMIN = platform administrator, ORGANIZATION_MANAGER = one organization, ONE generic REGION_MANAGER)', () => {
     expect([...ROLE_CODES]).toEqual([
       'MAIN_ADMIN',
       'ORGANIZATION_MANAGER',
-      'GOVERNORATE_MANAGER',
-      'CENTER_MANAGER',
-      'VILLAGE_MANAGER',
+      'REGION_MANAGER',
       'SCHOOL_MANAGER',
       'TEACHER',
       'STUDENT',
       'PARENT',
       'SUBSCRIPTION_COLLECTOR',
     ]);
+  });
+
+  it('REGION_MANAGER is the ONLY administrative role; the level-specific roles are retired and cannot be assigned', () => {
+    const role = ROLE_CATALOG.find((r) => r.code === 'REGION_MANAGER')!;
+    expect(role).toMatchObject({ assignable: true, name: { en: 'Region Manager' } });
+    for (const retired of ['GOVERNORATE_MANAGER', 'CENTER_MANAGER', 'VILLAGE_MANAGER']) {
+      expect(isRoleCode(retired)).toBe(false);
+      expect(isAssignableRole(retired)).toBe(false);
+    }
   });
 
   it('has no Supervisor and no Competition Manager', () => {
@@ -64,7 +71,7 @@ describe('V1 role catalog (§18)', () => {
   it('does not allow a user to hold Student (no login in V1)', () => {
     expect(isAssignableRole('STUDENT')).toBe(false);
     expect(ASSIGNABLE_ROLE_CODES).not.toContain('STUDENT');
-    expect(ASSIGNABLE_ROLE_CODES).toHaveLength(9); // every catalog role except STUDENT (includes ORGANIZATION_MANAGER)
+    expect(ASSIGNABLE_ROLE_CODES).toHaveLength(7); // every catalog role except STUDENT (includes ORGANIZATION_MANAGER and the ONE generic REGION_MANAGER)
   });
 
   it('rejects non-role values', () => {
@@ -91,7 +98,7 @@ describe('permission codes', () => {
 describe('PermissionRegistry', () => {
   const make = () => {
     const r = new PermissionRegistry();
-    r.register({ code: 'schools.school.create', roles: ['MAIN_ADMIN', 'GOVERNORATE_MANAGER'] });
+    r.register({ code: 'schools.school.create', roles: ['MAIN_ADMIN', 'REGION_MANAGER'] });
     r.register({ code: 'attendance.session.record', roles: ['TEACHER', 'SCHOOL_MANAGER'] });
     return r;
   };

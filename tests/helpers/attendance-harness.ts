@@ -12,7 +12,7 @@ export async function createAttendanceHarness() {
   const attendanceRepo = new InMemoryAttendanceRepository();
   const smartGuard = new SmartGuard({ sessions: t.classSessions, schools: t.service, clock: t.sessionClock });
   const attendance = new AttendanceService({
-    attendance: attendanceRepo, sessions: t.classSessions, smartGuard, teachers: t.teachers, groups: t.groups, schools: t.service, unitOfWork: t.unitOfWork, outbox: t.h.outbox, clock: t.sessionClock,
+    attendance: attendanceRepo, sessions: t.classSessions, smartGuard, teachers: t.teachers, groups: t.groups, schools: t.service, access: t.access, unitOfWork: t.unitOfWork, outbox: t.h.outbox, clock: t.sessionClock,
   });
   registerAttendanceAuthorization({ policies: t.policies });
   return { ...t, attendanceRepo, smartGuard, attendance };

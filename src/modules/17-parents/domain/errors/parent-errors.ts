@@ -3,9 +3,9 @@ import { AppError, type ErrorKind } from '../../../00-shared-kernel/public';
 export const ParentErrorCodes = {
   /** The Parent's personal name must be exactly three parts (shared Identity rule). */
   INVALID_PARENT_NAME: 'INVALID_PARENT_NAME',
-  /** The address must be given EITHER as the raw `Governorate / Center or City / Village` text OR as structured fields, never both or neither. */
-  PARENT_ADDRESS_REQUIRED: 'PARENT_ADDRESS_REQUIRED',
-  /** A parent update must change something (V1: the address). */
+  /** The school the Parent is registered through has no administrative unit (a school stored before the unit became mandatory): the Parent's address cannot be derived from it. */
+  PARENT_SCHOOL_ADDRESS_MISSING: 'PARENT_SCHOOL_ADDRESS_MISSING',
+  /** A parent update must change something (V1: the free-text locality). */
   PARENT_UPDATE_EMPTY: 'PARENT_UPDATE_EMPTY',
   PARENT_NOT_FOUND: 'PARENT_NOT_FOUND',
   /** The phone already belongs to an account whose identity does not match, or cannot be established reliably. Never merged automatically. */
@@ -26,7 +26,7 @@ export type ParentErrorCode = (typeof ParentErrorCodes)[keyof typeof ParentError
 
 const KIND: Record<ParentErrorCode, ErrorKind> = {
   INVALID_PARENT_NAME: 'VALIDATION',
-  PARENT_ADDRESS_REQUIRED: 'VALIDATION',
+  PARENT_SCHOOL_ADDRESS_MISSING: 'CONFLICT',
   PARENT_UPDATE_EMPTY: 'VALIDATION',
   PARENT_NOT_FOUND: 'NOT_FOUND',
   PARENT_IDENTITY_CONFLICT: 'CONFLICT',

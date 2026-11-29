@@ -9,7 +9,7 @@ import { getSequelize, getUnitOfWork } from './database';
 import { getGroupService } from './groups';
 import { getOutboxService } from './outbox';
 import { getParentService } from './parents';
-import { getSchoolService } from './schools';
+import { getSchoolManagementAccess, getSchoolService } from './schools';
 import { getTeacherService } from './teachers';
 
 let service: StudentService | undefined;
@@ -41,7 +41,7 @@ registerStudentAuthorization({
   policies: getAuthorizationPolicyRegistry(),
   resolvers: getAuthorizationResolvers(),
   students: { findScopeById: (studentId) => getStudentService().findScopeById(studentId) },
-  schools: { isSchoolManager: (userId, schoolId) => getSchoolService().isSchoolManager(userId, schoolId) },
+  access: { canManage: (query, tx) => getSchoolManagementAccess().canManage(query, tx) },
   parents: { findByUserId: (userId) => getParentService().findByUserId(userId) },
   teachers: { findByUserId: (userId) => getTeacherService().findByUserId(userId) },
   // Module 20 (Groups): the student is currently in an ACTIVE group of this Teacher. Reached lazily, like the other lookups above.

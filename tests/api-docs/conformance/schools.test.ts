@@ -5,7 +5,7 @@ import { registerAllErrorMessages } from '../../../src/app/bootstrap/register-er
 import { errorHandler, notFoundHandler } from '../../../src/app/middleware/error-handler.middleware';
 import { requestContextMiddleware } from '../../../src/app/middleware/request-context.middleware';
 import { createAuthRouter, createRequireAuthentication } from '../../../src/modules/10-sessions-jwt/public';
-import { createOrganizationRouter, createPublicSubmissionRateLimiter, createSchoolRouter } from '../../../src/modules/16-schools/public';
+import { createOrganizationRouter, createPublicSubmissionRateLimiter, createSchoolRouter, OrganizationUserService } from '../../../src/modules/16-schools/public';
 import { createSchoolsApiHarness } from '../../helpers/schools-api-harness';
 import { ApiConformance } from '../support/conformance';
 
@@ -18,12 +18,20 @@ async function build(maxSubmissions = 1000) {
   registerAllErrorMessages();
   const t = await createSchoolsApiHarness();
   const requireAuthentication = createRequireAuthentication(() => t.h.service);
+  const organizationUsers = new OrganizationUserService({
+    sources: [
+      { link: 'ORGANIZATION_MANAGER', listUserIds: (id) => t.organizations.listOrganizationAdminUserIds(id) },
+      { link: 'SCHOOL_MANAGER', listUserIds: (id) => t.service.listActiveManagerUserIdsOfOrganization(id) },
+      { link: 'REGION_MANAGER', listUserIds: (id) => t.regions.listActiveUserIdsOfOrganization(id) },
+    ],
+    identity: t.h.identity,
+  });
   const limit = () => createPublicSubmissionRateLimiter({ maxRequests: maxSubmissions, windowMs: 60_000 });
   const app = express();
   app.use(requestContextMiddleware);
   app.use(express.json());
-  app.use('/api/v1/organizations', createOrganizationRouter({ getService: () => t.registration, requireAuthentication, requirePermission: t.requirePermission, publicSubmissionLimit: limit() }));
-  app.use('/api/v1/schools', createSchoolRouter({ getService: () => t.service, requireAuthentication, requirePermission: t.requirePermission, publicSubmissionLimit: limit() }));
+  app.use('/api/v1/organizations', createOrganizationRouter({ getService: () => t.registration, requireAuthentication, requirePermission: t.requirePermission, publicSubmissionLimit: limit(), getRegionManagers: () => t.regions, getOrganizationUsers: () => organizationUsers }));
+  app.use('/api/v1/schools', createSchoolRouter({ getService: () => t.service, getUnitDescriber: () => t.administrativeUnits, requireAuthentication, requirePermission: t.requirePermission, publicSubmissionLimit: limit() }));
   app.use('/api/v1/auth', createAuthRouter({ getService: () => t.h.service, requireAuthentication }));
   app.use(notFoundHandler);
   app.use(errorHandler);
@@ -46,14 +54,13 @@ describe('Module 16 endpoints conform to their OpenAPI documentation (real respo
     const { app, t, auth } = await build();
     const form = (name: string, phone: string) => ({
       applicant: { name: 'أحمد محمد علي', phone, password: 'Pass1234' },
-      organization: { name, countryId: t.country.id, governorateId: t.gov.id, centerName: 'مركز حر' },
+      organization: { name, administrativeUnitId: t.defaultUnitId, villageName: 'قرية حرة' },
     });
     const registered = api.conforms(await request(app).post(orgs).send(form('دار القرآن', '01112345678')));
     expect(registered.status).toBe(201);
     api.conforms(await request(app).post(orgs).send({}));
     expect(api.conforms(await request(app).post(orgs).send(form('دار القرآن', '01155556666'))).status).toBe(409); // name taken
-    api.conforms(await request(app).post(orgs).send({ ...form('اسم آخر', '01166667777'), organization: { name: 'اسم آخر', countryId: t.france.id, governorateId: t.gov.id } })); // country mismatch
-    api.conforms(await request(app).post(orgs).send({ ...form('اسم ثالث', '01177778888'), organization: { name: 'اسم ثالث', countryId: t.country.id, governorateId: UNKNOWN } })); // unknown governorate
+    api.conforms(await request(app).post(orgs).send({ ...form('اسم ثالث', '01177778888'), organization: { name: 'اسم ثالث', administrativeUnitId: UNKNOWN } })); // unknown unit (404)
 
     expect(api.conforms(await request(app).get(`${orgs}?page=1&pageSize=5&sort=name`).set(auth)).status).toBe(200);
     api.conforms(await request(app).get(orgs)); // 401
@@ -68,8 +75,8 @@ describe('Module 16 endpoints conform to their OpenAPI documentation (real respo
 
   it('schools: the whole workflow with its error responses', async () => {
     const { app, t, auth, login } = await build();
-    const body = (name: string) => ({ organizationId: t.org.id, school: { name, governorateId: t.gov.id, centerName: 'مركز حر', gps } });
-    const sub = (name: string, phone: string) => ({ applicant: { name: 'سارة أحمد علي', phone, password: 'Pass1234' }, organizationId: t.org.id, school: { name, governorateId: t.gov.id, gps } });
+    const body = (name: string) => ({ organizationId: t.org.id, school: { name, administrativeUnitId: t.defaultUnitId, villageName: 'قرية حرة', gps } });
+    const sub = (name: string, phone: string) => ({ applicant: { name: 'سارة أحمد علي', phone, password: 'Pass1234' }, organizationId: t.org.id, school: { name, administrativeUnitId: t.defaultUnitId, gps } });
 
     // create (201, PENDING) and its errors
     const main = api.conforms(await request(app).post(schools).set(auth).send(body('الرئيسية')));
@@ -78,7 +85,7 @@ describe('Module 16 endpoints conform to their OpenAPI documentation (real respo
     expect(api.conforms(await request(app).post(schools).set(auth).send(body('الرئيسية'))).status).toBe(409);
     const outsider = await login(await t.h.createUser({ role: 'MAIN_ADMIN' }));
     expect(api.conforms(await request(app).post(schools).set(outsider).send(body('ممنوع'))).status).toBe(403);
-    api.conforms(await request(app).post(schools).set(auth).send({ ...body('بعيد'), school: { name: 'بعيد', governorateId: t.paris.id, gps } })); // hierarchy/country
+    api.conforms(await request(app).post(schools).set(auth).send({ ...body('بعيد'), school: { name: 'بعيد', administrativeUnitId: t.unitIdOf('P1', 'FR'), gps } })); // another country's unit (400)
     api.conforms(await request(app).post(schools).send(body('بدون تسجيل'))); // 401
 
     // public submissions (201) and their errors
@@ -123,13 +130,27 @@ describe('Module 16 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(await request(app).put(`${schools}/${main.body.data.id}/manager`).set(auth).send({})); // 400
     expect(api.conforms(await request(app).delete(`${schools}/${main.body.data.id}/manager`).set(auth)).status).toBe(200);
     api.conforms(await request(app).delete(`${schools}/${main.body.data.id}/manager`).set(auth)); // no active manager: 404
+
+    // administrative unit (Module 41): change it, the response shape and the error responses (a unit is always required)
+    const unitUrl = `${schools}/${main.body.data.id}/administrative-unit`;
+    const withUnit = api.conforms(await request(app).put(unitUrl).set(auth).send({ administrativeUnitId: t.unitIdOf('V1') }));
+    expect(withUnit.status).toBe(200);
+    expect(withUnit.body.data.administrativeUnit.divisionType.name).toBe('قرية');
+    expect(api.conforms(await request(app).get(`${schools}?filter[administrativeUnitId]=${t.unitIdOf('P1')}&filter[includeDescendants]=true`).set(auth)).status).toBe(200);
+    expect(api.conforms(await request(app).get(`${schools}?filter[includeDescendants]=true`).set(auth)).status).toBe(400);
+    expect(api.conforms(await request(app).put(unitUrl).set(auth).send({ administrativeUnitId: t.unitIdOf('V1', 'FR') })).status).toBe(400); // another country
+    expect(api.conforms(await request(app).put(unitUrl).set(auth).send({ administrativeUnitId: UNKNOWN })).status).toBe(404);
+    api.conforms(await request(app).put(unitUrl).set(auth).send({})); // 400
+    api.conforms(await request(app).put(unitUrl).set(outsider).send({ administrativeUnitId: t.unitIdOf('V1') })); // 403
+    api.conforms(await request(app).put(unitUrl).set(auth).send({ administrativeUnitId: null })); // 400: required
+    expect(api.conforms(await request(app).put(unitUrl).set(auth).send({ administrativeUnitId: t.unitIdOf('V1') })).status).toBe(200);
   });
 
   it('answers 429 RATE_LIMITED with Retry-After on the public submissions, as documented', async () => {
     const { app, t } = await build(1);
     const form = (n: number) => ({
       applicant: { name: 'أحمد محمد علي', phone: `0111000000${n}`, password: 'Pass1234' },
-      organization: { name: `منظمة ${n}`, countryId: t.country.id, governorateId: t.gov.id },
+      organization: { name: `منظمة ${n}`, administrativeUnitId: t.defaultUnitId },
     });
     api.conforms(await request(app).post(orgs).send(form(1)));
     const limited = api.conforms(await request(app).post(orgs).send(form(2)));
@@ -137,8 +158,59 @@ describe('Module 16 endpoints conform to their OpenAPI documentation (real respo
     expect(limited.headers['retry-after']).toBeTruthy();
   });
 
+  it('region manager assignments: assign, list, history and revoke, with their error responses', async () => {
+    const { app, t, auth, login } = await build();
+    const person = await t.h.createUser();
+    const region = `${orgs}/${t.org.id}/region-managers`;
+    const unit = (name: string) => t.unitIdOf(name);
+    const assigned = api.conforms(await request(app).post(region).set(auth).send({ userId: person.id, administrativeUnitId: unit('RD1') }));
+    expect(assigned.status).toBe(201);
+    api.conforms(await request(app).post(region).set(auth).send({})); // 400
+    expect(api.conforms(await request(app).post(region).set(auth).send({ userId: person.id, administrativeUnitId: unit('RP1') })).status).toBe(409); // overlap with RD1
+    expect(api.conforms(await request(app).post(region).set(auth).send({ userId: person.id, administrativeUnitId: unit('RV1') })).status).toBe(400); // a village is not assignable
+    api.conforms(await request(app).post(region).set(auth).send({ userId: person.id, administrativeUnitId: UNKNOWN })); // 404
+    api.conforms(await request(app).post(region).send({})); // 401
+
+    const other = await t.organizations.createOrganization({ name: 'Region Conformance Other Org', countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId });
+    const otherAuth = await login(await t.newOrgAdmin(other.id));
+    expect(api.conforms(await request(app).post(region).set(otherAuth).send({ userId: person.id, administrativeUnitId: unit('RD2') })).status).toBe(403); // not THIS organization's manager
+    expect(api.conforms(await request(app).get(region).set(otherAuth)).status).toBe(403);
+
+    const list = api.conforms(await request(app).get(`${region}?page=1&pageSize=5`).set(auth));
+    expect(list.status).toBe(200);
+    expect(list.body.data.map((a: { id: string }) => a.id)).toEqual([assigned.body.data.id]);
+    api.conforms(await request(app).get(region)); // 401
+    expect(api.conforms(await request(app).get(`${region}/history`).set(auth)).body.data).toHaveLength(1);
+    api.conforms(await request(app).get(`${region}/history`).set(otherAuth)); // 403
+
+    expect(api.conforms(await request(app).delete(`${region}/${assigned.body.data.id}`).set(otherAuth)).status).toBe(403);
+    const revoked = api.conforms(await request(app).delete(`${region}/${assigned.body.data.id}`).set(auth));
+    expect(revoked.body.data).toMatchObject({ active: false });
+    expect(api.conforms(await request(app).delete(`${region}/${assigned.body.data.id}`).set(auth)).status).toBe(404); // already revoked
+    api.conforms(await request(app).delete(`${region}/not-a-uuid`).set(auth)); // 400
+  });
+
+  it('the users linked to an organization: all of them, searched by name or phone, only for the organization\'s own manager', async () => {
+    const { app, t, auth, login } = await build();
+    const person = await t.h.createUser();
+    await t.regions.assign({ organizationId: t.org.id, userId: person.id, administrativeUnitId: t.unitIdOf('RD1'), actorId: person.id });
+    const users = `${orgs}/${t.org.id}/users`;
+    const all = api.conforms(await request(app).get(users).set(auth));
+    expect(all.status).toBe(200);
+    const ids = all.body.data.map((u: { id: string }) => u.id);
+    expect(ids).toContain(person.id);
+    expect(all.body.data.find((u: { id: string }) => u.id === person.id).linkedAs).toEqual(['REGION_MANAGER']);
+    const byPhone = api.conforms(await request(app).get(`${users}?search=${encodeURIComponent(person.phone)}&page=2&pageSize=1`).set(auth)); // not paginated: page/pageSize are ignored
+    expect(byPhone.body.data.map((u: { id: string }) => u.id)).toEqual([person.id]);
+    expect(api.conforms(await request(app).get(`${users}?search=zzzz-nobody`).set(auth)).body.data).toEqual([]);
+    api.conforms(await request(app).get(users)); // 401
+    api.conforms(await request(app).get(`${orgs}/not-a-uuid/users`).set(auth)); // 400
+    const other = await t.organizations.createOrganization({ name: 'Users Conformance Other Org', countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId });
+    expect(api.conforms(await request(app).get(users).set(await login(await t.newOrgAdmin(other.id)))).status).toBe(403); // not THIS organization's manager
+  });
+
   it('exercised every documented operation of Module 16', () => {
-    expect(api.operationCount('16')).toBe(15);
+    expect(api.operationCount('16')).toBe(21);
     api.assertAllExercised('16');
   });
 });

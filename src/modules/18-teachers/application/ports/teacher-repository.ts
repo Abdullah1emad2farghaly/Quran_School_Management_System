@@ -16,6 +16,8 @@ export interface TeacherRepository {
   insert(teacher: Teacher, tx: TransactionContext): Promise<void>;
   findById(id: string, tx?: TransactionContext): Promise<Teacher | undefined>;
   findByUserId(userId: string, tx?: TransactionContext): Promise<Teacher | undefined>;
+  /** The account ids of every Teacher of the organization (a read for the organization's user list). */
+  listUserIdsByOrganization(organizationId: string, tx?: TransactionContext): Promise<string[]>;
   /** Locks the row (FOR UPDATE) so two concurrent registrations of the same phone are serialized. */
   lockByUserId(userId: string, tx: TransactionContext): Promise<Teacher | undefined>;
   lockById(id: string, tx: TransactionContext): Promise<Teacher | undefined>;

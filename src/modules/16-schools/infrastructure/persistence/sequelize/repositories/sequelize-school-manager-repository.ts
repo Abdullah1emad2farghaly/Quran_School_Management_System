@@ -84,6 +84,17 @@ export class SequelizeSchoolManagerRepository implements SchoolManagerRepository
     return rows.length > 0;
   }
 
+  async listActiveUserIdsBySchoolIds(schoolIds: readonly string[], tx?: TransactionContext): Promise<string[]> {
+    const found: string[] = [];
+    for (let i = 0; i < schoolIds.length; i += 1000) {
+      const rows = await this.db.query<{ userId: string }>('SELECT DISTINCT user_id AS userId FROM school_managers WHERE school_id IN (:schoolIds) AND active = 1', {
+        replacements: { schoolIds: schoolIds.slice(i, i + 1000) }, type: QueryTypes.SELECT, transaction: sequelizeTransactionOf(tx) ?? null,
+      });
+      found.push(...rows.map((r) => r.userId));
+    }
+    return found;
+  }
+
   async listActiveSchoolIdsByUser(userId: string, tx?: TransactionContext): Promise<string[]> {
     const rows = await this.db.query<{ schoolId: string }>(
       'SELECT school_id AS schoolId FROM school_managers WHERE user_id = :userId AND active = 1 ORDER BY assigned_at, id',

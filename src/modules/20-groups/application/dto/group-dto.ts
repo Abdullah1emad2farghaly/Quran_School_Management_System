@@ -15,6 +15,8 @@ export interface GroupDto {
   readonly progression: Progression;
   readonly startingSurah: number;
   readonly status: GroupStatus;
+  /** Students CURRENTLY assigned to the group (open assignment periods); 0 when none. */
+  readonly studentsCount: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -47,7 +49,7 @@ export interface StudentAssignmentDto {
 
 export type GroupHistoryDto = GroupHistoryEntry;
 
-export function toGroupDto(group: Group, teacher: { id: string; name: string } | undefined): GroupDto {
+export function toGroupDto(group: Group, teacher: { id: string; name: string } | undefined, studentsCount = 0): GroupDto {
   const s = group.snapshot;
   return {
     id: s.id,
@@ -59,6 +61,7 @@ export function toGroupDto(group: Group, teacher: { id: string; name: string } |
     progression: s.progression,
     startingSurah: s.startingSurah,
     status: s.status,
+    studentsCount,
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
   };

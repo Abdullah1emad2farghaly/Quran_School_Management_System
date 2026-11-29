@@ -17,8 +17,8 @@ import { OutboxService, SequelizeOutboxStore } from '../../src/modules/06-domain
 import { BcryptPasswordHasher, IdentityService, SequelizeUserRepository } from '../../src/modules/08-identity-core/public';
 import { PermissionRegistry, RoleService, SequelizeRoleAssignmentRepository } from '../../src/modules/09-roles-permissions/public';
 import { OrganizationService, SequelizeOrganizationAdminRepository, SequelizeOrganizationRepository } from '../../src/modules/13-organization-core/public';
-import { GeographyService, SequelizeGeographyRepository } from '../../src/modules/14-geography/public';
-import { UnifiedAddressService } from '../../src/modules/15-unified-address/public';
+import { AdministrativeGeographyService, SequelizeAdministrativeGeographyRepository } from '../../src/modules/41-administrative-geography/public';
+import { createAdministrativeUnitFixture } from '../helpers/db-administrative-unit';
 import {
   OrganizationRegistrationService,
   SchoolService,
@@ -33,7 +33,7 @@ const outbox = new OutboxService(new SequelizeOutboxStore(sequelize));
 const identity = new IdentityService({ repository: new SequelizeUserRepository(sequelize), hasher: new BcryptPasswordHasher(4), unitOfWork: uow, outbox });
 const roleService = new RoleService({ repository: new SequelizeRoleAssignmentRepository(sequelize), identity, permissions: new PermissionRegistry(), unitOfWork: uow, outbox });
 const organizations = new OrganizationService({ repository: new SequelizeOrganizationRepository(sequelize), admins: new SequelizeOrganizationAdminRepository(sequelize), unitOfWork: uow, outbox });
-const geography = new GeographyService(new SequelizeGeographyRepository(sequelize));
+const administrativeUnits = new AdministrativeGeographyService({ repository: new SequelizeAdministrativeGeographyRepository(sequelize) });
 const codes = new SequelizeSchoolCodeSequence(sequelize);
 
 class Rollback extends Error {}
@@ -49,7 +49,8 @@ interface Fixture {
   run: (sql: string, replacements?: Record<string, unknown>) => Promise<void>;
   /** The statement must fail (constraint); the transaction stays usable (savepoint). */
   fails: (sql: string, replacements?: Record<string, unknown>) => Promise<void>;
-  ids: { org: string; country: string; country2: string; gov: string; gov2: string; gov3: string; center: string; village: string };
+  /** `country`/`country2` are Module 41 countries; `unit` belongs to `country`, `unit2` and `unit3` to `country`/`country2`. */
+  ids: { org: string; country: string; country2: string; unit: string; unit2: string; unit3: string };
   admin: string;
   newUser: (role?: string) => Promise<string>;
   service: SchoolService;
@@ -80,24 +81,29 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failA
       await run('DELETE FROM organization_admins');
       await run('DELETE FROM organizations');
 
-      const ids = { org: '', country: randomUUID(), country2: randomUUID(), gov: randomUUID(), gov2: randomUUID(), gov3: randomUUID(), center: randomUUID(), village: randomUUID() };
-      const stamp = String(Math.floor(Math.random() * 90000) + 10000); // 5 digits: codes are PREFIX- + 6 digits (one fixed leading digit + stamp)
-      const node = (table: string, id: string, code: string, name: string, parent: string | null, extra = '') =>
-        run(
-          `INSERT INTO ${table} (id, code, name, status${parent ? ', ' + (table === 'governorates' ? 'country_id' : table === 'centers' ? 'governorate_id' : 'center_id') : ''}${extra ? ', kind' : ''}, created_at, updated_at)
-           VALUES (:id, :code, :name, 'ACTIVE'${parent ? ', :parent' : ''}${extra ? ", 'CENTER'" : ''}, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`,
-          { id, code, name, parent },
-        );
-      await node('countries', ids.country, `CNT-9${stamp}`, `دولة اختبار المدارس ${stamp}`, null);
-      await node('governorates', ids.gov, `GOV-9${stamp}`, `محافظة اختبار ${stamp}`, ids.country);
-      await node('governorates', ids.gov2, `GOV-8${stamp}`, `محافظة اختبار ثانية ${stamp}`, ids.country);
-      await node('countries', ids.country2, `CNT-7${stamp}`, `دولة اختبار ثانية ${stamp}`, null);
-      await node('governorates', ids.gov3, `GOV-7${stamp}`, `محافظة الدولة الثانية ${stamp}`, ids.country2);
-      await node('centers', ids.center, `CTR-9${stamp}`, `مركز اختبار ${stamp}`, ids.gov, 'kind');
-      await node('villages', ids.village, `VIL-9${stamp}`, `قرية اختبار ${stamp}`, ids.center);
+      const ids = { org: '', country: '', country2: '', unit: '', unit2: '', unit3: '' };
+      const stamp = String(Math.floor(Math.random() * 90000) + 10000);
+      const letter = () => String.fromCharCode(65 + Math.floor(Math.random() * 26));
+      const iso = (prefix: string) => {
+        const a = prefix + letter();
+        return { iso2: a, iso3: `${a}${letter()}` };
+      };
+      // Module 41 fixtures (rolled back with the transaction): two countries, each with its default scheme and a terminal unit.
+      const first = await createAdministrativeUnitFixture(run, { ...iso('A'), unitName: `وحدة اختبار ${stamp}` });
+      const second = await createAdministrativeUnitFixture(run, { ...iso('B'), unitName: `وحدة الدولة الثانية ${stamp}` });
+      ids.country = first.countryId;
+      ids.unit = first.unitId;
+      ids.country2 = second.countryId;
+      ids.unit3 = second.unitId;
+      ids.unit2 = randomUUID();
+      await run(
+        `INSERT INTO administrative_units (id, country_id, scheme_id, division_type_id, parent_id, name, status, created_at, updated_at)
+         VALUES (:id, :country, :scheme, :type, NULL, :name, 'ACTIVE', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`,
+        { id: ids.unit2, country: first.countryId, scheme: first.schemeId, type: first.typeId, name: `وحدة اختبار ثانية ${stamp}` },
+      );
 
-      // The organization: its own country and address (governorate of that country). It exists BEFORE any school.
-      const organization = await organizations.createOrganization({ name: `Schools DB test organization ${stamp}`, countryId: ids.country, governorateId: ids.gov }, tx);
+      // The organization: its own administrative country and unit. It exists BEFORE any school.
+      const organization = await organizations.createOrganization({ name: `Schools DB test organization ${stamp}`, countryId: ids.country, administrativeUnitId: ids.unit }, tx);
       ids.org = organization.id;
 
       let phone = Math.floor(Math.random() * 50000);
@@ -143,14 +149,14 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failA
         unitOfWork: savepointUnitOfWork,
         outbox,
         organizations,
-        address: new UnifiedAddressService({ geography, organizations }),
+        administrativeUnits,
         identity,
         roles,
         generateApplicantPassword: () => 'Qx7mK2pL9vTn',
       });
       const registration = new OrganizationRegistrationService({
         organizations,
-        address: new UnifiedAddressService({ geography, organizations }),
+        administrativeUnits,
         identity,
         roles,
         unitOfWork: savepointUnitOfWork,
@@ -182,8 +188,7 @@ describe('schools schema (migration create-schools)', () => {
         'fk_school_gps_history_school>schools',
         'fk_school_managers_school>schools',
         'fk_school_status_history_school>schools',
-        'fk_schools_gov_country>governorates',
-        'fk_schools_governorate>governorates',
+        'fk_schools_administrative_unit>administrative_units',
         'fk_schools_org_country>organizations',
         'fk_schools_organization>organizations',
       ].sort(),
@@ -301,7 +306,6 @@ describe('table guards', () => {
       code: `SC-9${String(++counter).padStart(5, '0')}`,
       name: `school ${counter}`,
       status: 'PENDING',
-      centerName: null,
       villageName: null,
       applicant: null,
       holds: 1,
@@ -313,10 +317,10 @@ describe('table guards', () => {
       decidedAt: null,
       ...over,
     };
-    const sql = `INSERT INTO schools (id, code, name, status, organization_id, country_id, governorate_id, center_name, village_name,
+    const sql = `INSERT INTO schools (id, code, name, status, organization_id, country_id, administrative_unit_id, village_name,
         latitude, longitude, gps_accuracy_m, created_by, applicant_user_id, decided_by, decided_at, rejection_reason, holds_name, version, created_at, updated_at)
-      VALUES (:id, :code, :name, :status, :org, :country, :gov, :centerName, :villageName, :lat, :lon, :acc, :creator, :applicant, :decidedBy, :decidedAt, :reason, :holds, 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`;
-    return { row, sql, params: { ...row, org: f.ids.org, country: f.ids.country, gov: f.ids.gov, creator: f.admin } };
+      VALUES (:id, :code, :name, :status, :org, :country, :unit, :villageName, :lat, :lon, :acc, :creator, :applicant, :decidedBy, :decidedAt, :reason, :holds, 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`;
+    return { row, sql, params: { ...row, org: f.ids.org, country: f.ids.country, unit: f.ids.unit, creator: f.admin } };
   };
 
   it('accepts a valid school and enforces the CHECK constraints', async () => {
@@ -330,9 +334,7 @@ describe('table guards', () => {
       await bad({ code: 'SC-12' }); // code format
       await bad({ name: '   ' });
       await bad({ status: 'DELETED' });
-      await bad({ villageName: 'قرية' }); // a village needs a center
-      await bad({ centerName: '   ' }); // blank free text
-      await bad({ centerName: 'مركز', villageName: '  ' });
+      await bad({ villageName: '   ' }); // blank locality text
       await bad({ acc: 20.01 });
       await bad({ acc: 0 });
       await bad({ lat: 90.5 });
@@ -341,8 +343,8 @@ describe('table guards', () => {
       await bad({ holds: null }); // a non-rejected school must hold its name
       const rejected = insertSchool(f, { status: 'REJECTED', holds: null, reason: 'سبب', decidedBy: f.admin, decidedAt: new Date() });
       await f.run(rejected.sql, rejected.params);
-      const free = insertSchool(f, { centerName: 'مركز غير مسجل', villageName: 'قرية غير مسجلة', status: 'ACTIVE' });
-      await f.run(free.sql, free.params); // free text needs no registered center or village
+      const free = insertSchool(f, { villageName: 'قرية غير مسجلة', status: 'ACTIVE' });
+      await f.run(free.sql, free.params); // the locality is free text and needs no registered node
       // GPS round trip keeps 7 decimals
       const stored = await f.q<{ latitude: string; longitude: string }>('SELECT latitude, longitude FROM schools WHERE id = :id', { id: ok.row.id });
       expect([Number(stored[0]!.latitude), Number(stored[0]!.longitude)]).toEqual([30.1, 31.2]);
@@ -387,7 +389,7 @@ describe('table guards', () => {
       await f.fails("UPDATE school_managers SET active = 1, revoked_at = UTC_TIMESTAMP(3) WHERE user_id = :u AND active IS NULL LIMIT 1", { u: u1 }); // inconsistent state
       await f.fails('DELETE FROM schools WHERE id = :id', { id: school.row.id }); // a manager row references it
       await f.fails('DELETE FROM organizations WHERE id = :id', { id: f.ids.org });
-      await f.fails('DELETE FROM governorates WHERE id = :id', { id: f.ids.gov });
+      await f.fails('DELETE FROM administrative_units WHERE id = :id', { id: f.ids.unit }); // a school references it (RESTRICT)
       await f.fails("UPDATE school_managers SET source = 'SUB_SCHOOL_APPROVAL' WHERE school_id = :id", { id: school.row.id }); // the old source values are no longer valid
     });
   });
@@ -395,22 +397,21 @@ describe('table guards', () => {
 
 const phoneNumber = () => `010${String(Math.floor(Math.random() * 90000000) + 10000000)}`;
 const create = (f: Fixture, name = 'المدرسة', over: Record<string, unknown> = {}) =>
-  f.service.createSchool({ organizationId: f.ids.org, name, governorateId: f.ids.gov, gps, actorId: f.admin, ...over });
-const submit = (f: Fixture, over: { phone?: string; schoolName?: string; applicantName?: string; governorateId?: string } = {}) =>
+  f.service.createSchool({ organizationId: f.ids.org, name, administrativeUnitId: f.ids.unit, gps, actorId: f.admin, ...over });
+const submit = (f: Fixture, over: { phone?: string; schoolName?: string; applicantName?: string; administrativeUnitId?: string } = {}) =>
   f.service.submitSchool({
     applicant: { name: over.applicantName ?? 'سارة أحمد علي', phone: over.phone ?? phoneNumber(), password: 'Pass1234' },
     organizationId: f.ids.org,
     name: over.schoolName ?? 'مدرسة مقدمة',
-    governorateId: over.governorateId ?? f.ids.gov,
-    centerName: 'مركز غير مسجل',
+    administrativeUnitId: over.administrativeUnitId ?? f.ids.unit,
     gps,
   });
 
 describe('SchoolService on MariaDB', () => {
   it('creates a PENDING school (gap-free code, free-text address, history, event) that grants nothing', async () => {
     await withFixture(async (f) => {
-      const school = await create(f, 'المدرسة الأولى', { centerName: 'مركز لا وجود له', villageName: 'قرية لا وجود لها' });
-      expect(school).toMatchObject({ status: 'PENDING', latitude: 30.0444444, longitude: 31.2357116, gpsAccuracyMeters: 12.5, centerName: 'مركز لا وجود له', villageName: 'قرية لا وجود لها', applicantUserId: null });
+      const school = await create(f, 'المدرسة الأولى', { villageName: 'قرية لا وجود لها' });
+      expect(school).toMatchObject({ status: 'PENDING', latitude: 30.0444444, longitude: 31.2357116, gpsAccuracyMeters: 12.5, administrativeUnitId: f.ids.unit, villageName: 'قرية لا وجود لها', applicantUserId: null });
       expect(school.code).toMatch(/^SC-\d{6}$/);
       const second = await create(f, 'المدرسة الثانية');
       expect(Number(second.code.slice(3))).toBe(Number(school.code.slice(3)) + 1);
@@ -419,19 +420,20 @@ describe('SchoolService on MariaDB', () => {
       expect(await f.q("SELECT 1 FROM outbox_messages WHERE event_type = 'SchoolCreated' AND aggregate_id IN (:a, :b)", { a: school.id, b: second.id })).toHaveLength(2);
       expect(await f.service.listStatusHistory(school.id, f.tx)).toMatchObject([{ fromStatus: null, toStatus: 'PENDING', changedBy: f.admin }]);
       expect(await codeOf(create(f, 'المدرسة الأولى'))).toBe('SCHOOL_NAME_ALREADY_EXISTS');
-      const stored = await f.q<{ center_name: string; village_name: string }>('SELECT center_name, village_name FROM schools WHERE id = :id', { id: school.id });
-      expect(stored).toEqual([{ center_name: 'مركز لا وجود له', village_name: 'قرية لا وجود لها' }]);
+      const stored = await f.q<{ administrative_unit_id: string; village_name: string }>('SELECT administrative_unit_id, village_name FROM schools WHERE id = :id', { id: school.id });
+      expect(stored).toEqual([{ administrative_unit_id: f.ids.unit, village_name: 'قرية لا وجود لها' }]);
     });
   });
 
-  it('address rules on MariaDB: registered governorate of the organization country; a village needs a center; text is normalized', async () => {
+  it('address rules on MariaDB: an active unit of the organization country is required; the locality is free text and normalized', async () => {
     await withFixture(async (f) => {
-      expect(await codeOf(create(f, 'a', { governorateId: f.ids.gov3 }))).toBe('PARENT_ADDRESS_COUNTRY_MISMATCH');
-      expect(await codeOf(create(f, 'b', { governorateId: randomUUID() }))).toBe('PARENT_ADDRESS_GOVERNORATE_NOT_FOUND');
-      expect(await codeOf(create(f, 'c', { villageName: 'قرية' }))).toBe('INVALID_PARENT_ADDRESS');
+      expect(await codeOf(create(f, 'a', { administrativeUnitId: f.ids.unit3 }))).toBe('ADMINISTRATIVE_UNIT_COUNTRY_MISMATCH');
+      expect(await codeOf(create(f, 'b', { administrativeUnitId: randomUUID() }))).toBe('ADMINISTRATIVE_UNIT_NOT_FOUND');
+      expect(await codeOf(create(f, 'c', { administrativeUnitId: null }))).toBe('SCHOOL_ADMINISTRATIVE_UNIT_REQUIRED');
+      expect(await codeOf(create(f, 'c2', { villageName: '   ' }))).toBe('NO_ERROR'); // a blank locality means "none" (stored as NULL), like the Parent address
       expect(await codeOf(create(f, 'd', { countryId: f.ids.country2 }))).toBe('SCHOOL_COUNTRY_MISMATCH');
-      const ok = await create(f, 'e', { governorateId: f.ids.gov2, centerName: '  مركز   حر ' });
-      expect(ok).toMatchObject({ countryId: f.ids.country, centerName: 'مركز حر', villageName: null });
+      const ok = await create(f, 'e', { administrativeUnitId: f.ids.unit2, villageName: '  قرية   حرة ' });
+      expect(ok).toMatchObject({ countryId: f.ids.country, administrativeUnitId: f.ids.unit2, villageName: 'قرية حرة' });
     });
   });
 
@@ -467,7 +469,7 @@ describe('SchoolService on MariaDB', () => {
       async (f) => {
         const applicant = await f.newUser('TEACHER'); // an earlier legitimate role must survive untouched
         const phone = (await f.q<{ phone: string }>('SELECT phone FROM users WHERE id = :id', { id: applicant }))[0]!.phone;
-        const { school } = await f.service.submitSchool({ applicant: { name: 'أ ب ج', phone }, organizationId: f.ids.org, name: 'الفرع', governorateId: f.ids.gov, gps, authenticatedUserId: applicant });
+        const { school } = await f.service.submitSchool({ applicant: { name: 'أ ب ج', phone }, organizationId: f.ids.org, name: 'الفرع', administrativeUnitId: f.ids.unit, gps, authenticatedUserId: applicant });
         const eventsBefore = (await f.q('SELECT 1 FROM outbox_messages')).length;
         const historyBefore = (await f.service.listStatusHistory(school.id, f.tx)).length;
 
@@ -534,7 +536,7 @@ describe('SchoolService on MariaDB', () => {
       expect(await f.q('SELECT 1 FROM user_roles WHERE user_id = :u', { u: m2 })).toHaveLength(0); // the failed attempt left no role
 
       const phone = (await f.q<{ phone: string }>('SELECT phone FROM users WHERE id = :id', { id: m1 }))[0]!.phone;
-      const request = (await f.service.submitSchool({ applicant: { name: 'أ ب ج', phone }, organizationId: f.ids.org, name: 'الفرع', governorateId: f.ids.gov, gps, authenticatedUserId: m1 })).school;
+      const request = (await f.service.submitSchool({ applicant: { name: 'أ ب ج', phone }, organizationId: f.ids.org, name: 'الفرع', administrativeUnitId: f.ids.unit, gps, authenticatedUserId: m1 })).school;
       await f.service.approveSchool(request.id, f.admin);
       expect(await f.q('SELECT 1 FROM user_roles WHERE user_id = :u AND role_code = :r', { u: m1, r: 'SCHOOL_MANAGER' })).toHaveLength(1);
       expect((await f.service.listManagedSchoolIds(m1, f.tx)).sort()).toEqual([school.id, request.id].sort());
@@ -589,7 +591,7 @@ describe('public submissions and listing on MariaDB (migration add-schools-appli
       const usersBefore = (await f.q<{ n: number }>('SELECT COUNT(*) AS n FROM users'))[0]!.n;
       const second = phoneNumber();
       expect(await codeOf(submit(f, { phone: second, schoolName: 'al-noor   school' }))).toBe('SCHOOL_NAME_ALREADY_EXISTS');
-      expect(await codeOf(submit(f, { phone: second, schoolName: 'other', governorateId: randomUUID() }))).toBe('PARENT_ADDRESS_GOVERNORATE_NOT_FOUND');
+      expect(await codeOf(submit(f, { phone: second, schoolName: 'other', administrativeUnitId: randomUUID() }))).toBe('ADMINISTRATIVE_UNIT_NOT_FOUND');
       expect(await f.q('SELECT 1 FROM users WHERE phone = :p', { p: `+20${second.slice(1)}` })).toHaveLength(0);
       expect((await f.q<{ n: number }>('SELECT COUNT(*) AS n FROM users'))[0]!.n).toBe(usersBefore);
     });
@@ -626,7 +628,7 @@ describe('public submissions and listing on MariaDB (migration add-schools-appli
       // another organization's manager sees none of these schools
       const other = await f.registration.registerOrganization({
         applicant: { name: 'مدير النظام الأول', phone: phoneNumber(), password: 'Pass1234' },
-        organization: { name: `Other organization ${Date.now()}`, countryId: f.ids.country, governorateId: f.ids.gov },
+        organization: { name: `Other organization ${Date.now()}`, administrativeUnitId: f.ids.unit },
       });
       expect((await f.service.listSchools({ actorId: other.applicant.userId, page: { page: 1, pageSize: 20 } }, f.tx)).total).toBe(0);
     });
@@ -634,20 +636,20 @@ describe('public submissions and listing on MariaDB (migration add-schools-appli
 });
 
 describe('organizations on MariaDB: registration, scope and the country invariant', () => {
-  const registerBody = (f: Fixture, over: { name?: string; phone?: string; countryId?: string; governorateId?: string } = {}) => ({
+  const registerBody = (f: Fixture, over: { name?: string; phone?: string; administrativeUnitId?: string } = {}) => ({
     applicant: { name: 'أحمد محمد علي', phone: over.phone ?? phoneNumber(), password: 'Pass1234' },
-    organization: { name: over.name ?? `Org ${randomUUID()}`, countryId: over.countryId ?? f.ids.country, governorateId: over.governorateId ?? f.ids.gov, centerName: 'مركز غير مسجل', villageName: 'قرية غير مسجلة' },
+    organization: { name: over.name ?? `Org ${randomUUID()}`, administrativeUnitId: over.administrativeUnitId ?? f.ids.unit, villageName: 'قرية غير مسجلة' },
   });
 
-  it('registers account + organization + ORGANIZATION_MANAGER + organization link together, with a free-text address and no school', async () => {
+  it('registers account + organization + ORGANIZATION_MANAGER + organization link together, with an administrative-unit address and no school', async () => {
     await withFixture(async (f) => {
       const p = phoneNumber();
       const result = await f.registration.registerOrganization(registerBody(f, { phone: p }));
-      const org = await f.q<{ country_id: string; governorate_id: string; center_name: string; village_name: string; status: string }>(
-        'SELECT country_id, governorate_id, center_name, village_name, status FROM organizations WHERE id = :id',
+      const org = await f.q<{ country_id: string; administrative_unit_id: string; village_name: string; status: string }>(
+        'SELECT country_id, administrative_unit_id, village_name, status FROM organizations WHERE id = :id',
         { id: result.organization.id },
       );
-      expect(org).toEqual([{ country_id: f.ids.country, governorate_id: f.ids.gov, center_name: 'مركز غير مسجل', village_name: 'قرية غير مسجلة', status: 'ACTIVE' }]);
+      expect(org).toEqual([{ country_id: f.ids.country, administrative_unit_id: f.ids.unit, village_name: 'قرية غير مسجلة', status: 'ACTIVE' }]);
       expect(await f.q<{ role_code: string }>('SELECT role_code FROM user_roles WHERE user_id = :u AND active = 1', { u: result.applicant.userId })).toEqual([{ role_code: 'ORGANIZATION_MANAGER' }]);
       expect(await f.q<{ organization_id: string; name: string; assigned_by: string | null }>('SELECT organization_id, name, assigned_by FROM organization_admins WHERE user_id = :u AND active = 1', { u: result.applicant.userId })).toEqual([
         { organization_id: result.organization.id, name: 'أحمد محمد علي', assigned_by: null },
@@ -659,11 +661,11 @@ describe('organizations on MariaDB: registration, scope and the country invarian
     });
   });
 
-  it('rejects a governorate of another country, a village without a center and a duplicate name; nothing is kept', async () => {
+  it('rejects a unit of another country, a missing unit and a duplicate name; nothing is kept', async () => {
     await withFixture(async (f) => {
       const usersBefore = (await f.q<{ n: number }>('SELECT COUNT(*) AS n FROM users'))[0]!.n;
-      expect(await codeOf(f.registration.registerOrganization(registerBody(f, { countryId: f.ids.country2 })))).toBe('ORGANIZATION_ADDRESS_COUNTRY_MISMATCH');
-      expect(await codeOf(f.registration.registerOrganization({ ...registerBody(f), organization: { ...registerBody(f).organization, centerName: null } }))).toBe('INVALID_PARENT_ADDRESS');
+      expect(await codeOf(f.registration.registerOrganization(registerBody(f, { administrativeUnitId: randomUUID() })))).toBe('ADMINISTRATIVE_UNIT_NOT_FOUND');
+      expect(await codeOf(f.registration.registerOrganization({ ...registerBody(f), organization: { name: `Org ${randomUUID()}`, administrativeUnitId: null } }))).toBe('INVALID_ORGANIZATION_ADDRESS');
       await f.registration.registerOrganization(registerBody(f, { name: 'Dar Al-Quran' }));
       expect(await codeOf(f.registration.registerOrganization(registerBody(f, { name: 'dar al-quran' })))).toBe('ORGANIZATION_NAME_ALREADY_EXISTS');
       expect((await f.q<{ n: number }>('SELECT COUNT(*) AS n FROM users'))[0]!.n).toBe(usersBefore + 1); // only the first registration's account
@@ -688,7 +690,7 @@ describe('organizations on MariaDB: registration, scope and the country invarian
     await withFixture(async (f) => {
       const other = await f.registration.registerOrganization(registerBody(f));
       const mine = await create(f, 'مدرستي');
-      const theirs = await f.service.createSchool({ organizationId: other.organization.id, name: 'مدرستهم', governorateId: f.ids.gov, gps, actorId: other.applicant.userId });
+      const theirs = await f.service.createSchool({ organizationId: other.organization.id, name: 'مدرستهم', administrativeUnitId: f.ids.unit, gps, actorId: other.applicant.userId });
       expect((await f.service.listSchools({ actorId: f.admin, page: { page: 1, pageSize: 20 } }, f.tx)).items.map((s) => s.id)).toEqual([mine.id]);
       expect((await f.service.listSchools({ actorId: other.applicant.userId, page: { page: 1, pageSize: 20 } }, f.tx)).items.map((s) => s.id)).toEqual([theirs.id]);
     });
@@ -696,9 +698,9 @@ describe('organizations on MariaDB: registration, scope and the country invarian
 
   it('the school country is derived from the organization: another country is refused by the service', async () => {
     await withFixture(async (f) => {
-      expect(await codeOf(create(f, 'x', { governorateId: f.ids.gov3 }))).toBe('PARENT_ADDRESS_COUNTRY_MISMATCH');
+      expect(await codeOf(create(f, 'x', { administrativeUnitId: f.ids.unit3 }))).toBe('ADMINISTRATIVE_UNIT_COUNTRY_MISMATCH');
       expect(await codeOf(create(f, 'y', { countryId: f.ids.country2 }))).toBe('SCHOOL_COUNTRY_MISMATCH');
-      expect((await create(f, 'z', { governorateId: f.ids.gov2 })).countryId).toBe(f.ids.country);
+      expect((await create(f, 'z', { administrativeUnitId: f.ids.unit2 })).countryId).toBe(f.ids.country);
     });
   });
 
@@ -706,18 +708,18 @@ describe('organizations on MariaDB: registration, scope and the country invarian
     await withFixture(async (f) => {
       const school = await create(f, 'مدرسة');
       const insert = (over: Record<string, unknown>) => {
-        const row = { id: randomUUID(), code: `SC-8${String(++counter).padStart(5, '0')}`, name: `raw ${counter}`, org: f.ids.org, country: f.ids.country, gov: f.ids.gov, creator: f.admin, ...over };
+        const row = { id: randomUUID(), code: `SC-8${String(++counter).padStart(5, '0')}`, name: `raw ${counter}`, org: f.ids.org, country: f.ids.country, unit: f.ids.unit, creator: f.admin, ...over };
         return f.fails(
-          `INSERT INTO schools (id, code, name, status, organization_id, country_id, governorate_id, latitude, longitude, gps_accuracy_m, created_by, holds_name, version, created_at, updated_at)
-           VALUES (:id, :code, :name, 'PENDING', :org, :country, :gov, 30, 31, 10, :creator, 1, 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`,
+          `INSERT INTO schools (id, code, name, status, organization_id, country_id, administrative_unit_id, latitude, longitude, gps_accuracy_m, created_by, holds_name, version, created_at, updated_at)
+           VALUES (:id, :code, :name, 'PENDING', :org, :country, :unit, 30, 31, 10, :creator, 1, 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`,
           row,
         );
       };
-      await insert({ country: f.ids.country2 }); // country different from the organization's (and from the governorate's)
-      await insert({ country: f.ids.country2, gov: f.ids.gov3 }); // governorate and school agree, but not with the organization
-      await insert({ gov: f.ids.gov3 }); // organization's country, governorate of another country
+      await insert({ country: f.ids.country2 }); // country different from the organization's (and from the unit's)
+      await insert({ country: f.ids.country2, unit: f.ids.unit3 }); // unit and school agree, but not with the organization
+      await insert({ unit: f.ids.unit3 }); // organization's country, unit of another country (composite FK on unit + country)
       await f.fails('UPDATE organizations SET country_id = :other WHERE id = :id', { other: f.ids.country2, id: f.ids.org }); // schools exist: RESTRICT
-      await f.fails('UPDATE governorates SET country_id = :other WHERE id = :id', { other: f.ids.country2, id: f.ids.gov });
+      await f.fails('UPDATE administrative_units SET country_id = :other WHERE id = :id', { other: f.ids.country2, id: f.ids.unit }); // a school references (unit, country)
       expect((await f.service.getById(school.id, f.tx)).countryId).toBe(f.ids.country);
       // an organization without a country cannot own a school
       const noCountry = randomUUID();
@@ -819,13 +821,13 @@ describe('role-separation data migration (the exact SQL of migration organizatio
 
 describe('organization name uniqueness under real concurrency (committed rows, cleaned up afterwards)', () => {
   it('two simultaneous registrations of the same name: exactly one wins, the loser fails with ORGANIZATION_NAME_ALREADY_EXISTS', async () => {
-    const [geo] = await sequelize.query<{ gov: string; country: string }>('SELECT id AS gov, country_id AS country FROM governorates LIMIT 1', { type: QueryTypes.SELECT });
-    if (!geo) return; // needs one governorate (npm run seed:geography); skipped otherwise
+    const [geo] = await sequelize.query<{ unit: string; country: string }>('SELECT id AS unit, country_id AS country FROM administrative_units LIMIT 1', { type: QueryTypes.SELECT });
+    if (!geo) return; // needs one administrative unit (npm run seed:administrative-geography); skipped otherwise
     const [seq] = await sequelize.query<{ last_value: number }>("SELECT last_value FROM organization_code_sequence WHERE name = 'organization'", { type: QueryTypes.SELECT });
     const name = `Concurrent test organization ${randomUUID()}`;
     try {
       const results = await Promise.allSettled(
-        [1, 2].map(() => organizations.createOrganization({ name: i18n(name), countryId: geo.country, governorateId: geo.gov })),
+        [1, 2].map(() => organizations.createOrganization({ name: i18n(name), countryId: geo.country, administrativeUnitId: geo.unit })),
       );
       expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
       const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;

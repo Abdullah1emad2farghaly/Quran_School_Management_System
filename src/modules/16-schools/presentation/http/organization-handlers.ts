@@ -17,9 +17,7 @@ export function createOrganizationHandlers(getService: () => OrganizationHandler
           applicant: obj(body).applicant,
           organization: {
             name: organization.name,
-            countryId: organization.countryId,
-            governorateId: organization.governorateId,
-            centerName: organization.centerName ?? null,
+            administrativeUnitId: organization.administrativeUnitId,
             villageName: organization.villageName ?? null,
           },
           ...(authenticatedUserId ? { authenticatedUserId } : {}),

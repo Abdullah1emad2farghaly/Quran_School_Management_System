@@ -22,6 +22,11 @@ export interface AuthSessionSnapshot {
   readonly deviceLabel: string | null;
   /** The role this session acts as (a role code), or null while none is selected. Belongs to the SESSION: other sessions of the account are independent. */
   readonly activeRole: string | null;
+  /**
+   * The ENTITY this session acts in (organization id, school id or region assignment id, by active role), or null while none is selected. It is only a
+   * stored choice: it is re-validated against the account's CURRENT memberships on every request, so a stale value never grants anything.
+   */
+  readonly activeEntityId: string | null;
   /** Optimistic-lock counter, incremented by the repository on every update. */
   readonly version: number;
 }
@@ -35,7 +40,7 @@ export class AuthSession extends AggregateRoot<string> {
     super(state.id);
   }
 
-  static start(input: { userId: string; slot: number; deviceLabel?: string | null; activeRole?: string | null; clock: Clock; id?: string }): AuthSession {
+  static start(input: { userId: string; slot: number; deviceLabel?: string | null; activeRole?: string | null; activeEntityId?: string | null; clock: Clock; id?: string }): AuthSession {
     if (!isValidSessionSlot(input.slot)) throw new RangeError('A session slot must be an integer from 1 to the maximum number of active sessions.');
     const session = new AuthSession({
       id: input.id ?? newUuid(),
@@ -46,6 +51,7 @@ export class AuthSession extends AggregateRoot<string> {
       slot: input.slot,
       deviceLabel: normalizeDeviceLabel(input.deviceLabel),
       activeRole: input.activeRole ?? null,
+      activeEntityId: input.activeEntityId ?? null,
       version: 1,
     });
     session.record(SessionEventTypes.AUTH_SESSION_STARTED, input.clock);
@@ -77,6 +83,9 @@ export class AuthSession extends AggregateRoot<string> {
   get activeRole(): string | null {
     return this.state.activeRole;
   }
+  get activeEntityId(): string | null {
+    return this.state.activeEntityId;
+  }
   get version(): number {
     return this.state.version;
   }
@@ -88,6 +97,12 @@ export class AuthSession extends AggregateRoot<string> {
   selectRole(role: string): void {
     if (!this.isActive) throw sessionError('SESSION_REVOKED');
     this.state = { ...this.state, activeRole: role };
+  }
+
+  /** Stores the entity this session acts in (or clears it). The caller has already proven it is a CURRENT entity of the account for the active role. Only this session changes. */
+  selectEntity(entityId: string | null): void {
+    if (!this.isActive) throw sessionError('SESSION_REVOKED');
+    this.state = { ...this.state, activeEntityId: entityId };
   }
 
   revoke(reason: SessionRevokeReason, clock: Clock): void {

@@ -37,13 +37,13 @@ export async function createStudentsHarness(options: { extraStores?: readonly Ro
     clock: t.h.clock,
   });
   t.useStudentGuard(students);
-  registerStudentAuthorization({ policies: t.policies, resolvers: t.resolvers, students, schools: t.service, parents: t.parents, teachers: t.teachers, groupAccess });
+  registerStudentAuthorization({ policies: t.policies, resolvers: t.resolvers, students, access: t.access, parents: t.parents, teachers: t.teachers, groupAccess });
 
   let phone = 1000;
   /** A Parent (three-part name) registered by `manager` for `schoolId`. */
   const newParent = async (schoolId: string, managerId: string, name = PARENT_NAME) => {
     phone += 1;
-    const result = await t.parents.registerParent({ schoolId, name, phone: `0101000${phone}`, address: { kind: 'raw', text: 'المنيا / سمالوط / برمشا' } }, managerId);
+    const result = await t.parents.registerParent({ schoolId, name, phone: `0101000${phone}`, villageName: 'برمشا' }, managerId);
     return result.parent;
   };
   let idCounter = 0;

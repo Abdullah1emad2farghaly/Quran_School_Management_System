@@ -28,7 +28,6 @@ export async function createParentsHarness(options: { extraStores?: readonly Rol
     parents: parentRepo,
     links,
     schools: t.service,
-    address: t.address,
     identity: t.h.identity,
     roles: t.h.roles,
     studentDependencies: {
@@ -39,13 +38,13 @@ export async function createParentsHarness(options: { extraStores?: readonly Rol
     outbox: t.h.outbox,
     clock: t.h.clock,
   });
-  registerParentAuthorization({ policies: t.policies, resolvers: t.resolvers, parents, schools: t.service });
+  registerParentAuthorization({ policies: t.policies, resolvers: t.resolvers, parents, access: t.access });
 
   const orgAdmin = await t.newOrgAdmin(t.org.id);
   /** An ACTIVE school of `organizationId` (default: the harness organization). */
   const newSchool = async (name = 'مدرسة النور', organizationId = t.org.id) => {
     const actor = organizationId === t.org.id ? orgAdmin : await t.newOrgAdmin(organizationId);
-    const created = await t.service.createSchool({ actorId: actor.id, organizationId, name, governorateId: t.gov.id, gps });
+    const created = await t.service.createSchool({ actorId: actor.id, organizationId, name, administrativeUnitId: t.defaultUnitId, gps });
     await t.service.approveSchool(created.id, actor.id);
     return t.service.getById(created.id);
   };
@@ -57,7 +56,7 @@ export async function createParentsHarness(options: { extraStores?: readonly Rol
     return user;
   };
   /** A second organization (same country) with its own manager, for cross-organization tests. */
-  const otherOrg = async (name = 'مؤسسة أخرى') => t.organizations.createOrganization({ name, countryId: t.country.id, governorateId: t.gov.id });
+  const otherOrg = async (name = 'مؤسسة أخرى') => t.organizations.createOrganization({ name, countryId: t.adminCountry, administrativeUnitId: t.defaultUnitId });
 
   /** An account with a canonical personal name and the given role (the name lives on the account, Module 08). */
   const newNamedUser = async (role: string, fullName: string, password?: string) =>

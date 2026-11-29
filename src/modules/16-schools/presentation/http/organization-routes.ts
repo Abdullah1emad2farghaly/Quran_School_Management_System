@@ -3,7 +3,10 @@ import { body, param, type ValidationChain } from 'express-validator';
 import { parseListQuery, sendCreated, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
 import type { RequirePermission } from '../../../12-authorization-engine/public';
 import { ORGANIZATION_TARGET_TYPE, OrganizationPermissions } from '../../../13-organization-core/public';
+import { SchoolPermissions } from '../../application/services/school-authorization';
 import { createOrganizationHandlers, type OrganizationHandlerService } from './organization-handlers';
+import { createRegionManagerHandlers, type RegionManagerHandlerService } from './region-manager-handlers';
+import { createOrganizationUserHandlers, type OrganizationUserHandlerService } from './organization-user-handlers';
 import { sessionAuthRequired } from './session-required';
 
 export interface OrganizationRouterDeps {
@@ -13,6 +16,10 @@ export interface OrganizationRouterDeps {
   readonly requirePermission: RequirePermission;
   /** Abuse limit applied to the PUBLIC registration endpoint. */
   readonly publicSubmissionLimit: RequestHandler;
+  /** Region Manager assignments (Module 16). When given, `/organizations/:id/region-managers` is mounted. */
+  readonly getRegionManagers?: () => RegionManagerHandlerService;
+  /** The users linked to an organization (Module 16). When given, `GET /organizations/:id/users` is mounted. */
+  readonly getOrganizationUsers?: () => OrganizationUserHandlerService;
 }
 
 const handle =
@@ -31,15 +38,19 @@ const optionalText = (field: string): ValidationChain =>
 const optionalPassword = (field: string, max: number): ValidationChain =>
   body(field).optional({ values: 'null' }).isString().withMessage('INVALID_VALUE').bail().custom((v: string) => Array.from(v).length <= max).withMessage('INVALID_VALUE');
 
+/** The users of an organization, for choosing who to appoint as a manager: search by name or phone. NOT paginated: every matching user is returned (sorted by name). */
+export const ORGANIZATION_USERS_SPEC: ListQuerySpec = { sortable: { name: 'name' }, defaultSort: [{ key: 'name', direction: 'asc' }], filters: {}, search: { maxLength: 100 } };
+
 export const ORGANIZATION_LIST_SPEC: ListQuerySpec = { sortable: { name: 'name' }, defaultSort: [{ key: 'name', direction: 'asc' }], filters: {} };
 
 /**
  * /organizations. Endpoints (all under /api/v1):
- *   POST /organizations        PUBLIC (login optional)  register an organization: name, country, own address + applicant -> 201
+ *   POST /organizations        PUBLIC (login optional)  register an organization: name, administrative unit (its country follows), locality + applicant -> 201
  *   GET  /organizations        organizations.organization.list  the organizations the caller manages (paginated)
  *   GET  /organizations/lookup PUBLIC (no login)       the organizations a school submission may be sent to: only { id, name } (paginated, by name)
+ *   GET  /organizations/:id/users  schools.organization.list-users  the users linked to the organization, to pick a School/Region Manager (search by name or phone; NOT paginated)
  *   GET  /organizations/:id    organizations.organization.read  one organization, only for ITS manager (management scope, otherwise 403)
- * The address is: registered country and governorate; `centerName` and `villageName` are FREE TEXT (no registered center/village).
+ * The address is the administrative unit (Module 41, required; the country follows the unit) plus the FREE-TEXT `villageName`.
  * The applicant becomes the ORGANIZATION_MANAGER of THIS organization only (never MAIN_ADMIN). Authorization is enforced by the shared
  * Authorization Engine; the registration endpoint is public by design (rate limited).
  */
@@ -61,9 +72,7 @@ export function createOrganizationRouter(deps: OrganizationRouterDeps): Router {
       text('applicant.phone', 40),
       optionalPassword('applicant.password', 12),
       text('organization.name', 200),
-      requiredId('organization.countryId'),
-      requiredId('organization.governorateId'),
-      optionalText('organization.centerName'),
+      requiredId('organization.administrativeUnitId'),
       optionalText('organization.villageName'),
     ),
     handle(async (req, res) => sendCreated(res, await h.register(req.body, req.auth?.userId))),
@@ -97,6 +106,65 @@ export function createOrganizationRouter(deps: OrganizationRouterDeps): Router {
     deps.requirePermission(OrganizationPermissions.READ, { target: (req) => ({ type: ORGANIZATION_TARGET_TYPE, id: req.params.id as string }) }),
     handle(async (req, res) => sendSuccess(res, await h.get(req.params.id as string))),
   );
+
+  if (deps.getRegionManagers) {
+    const regions = createRegionManagerHandlers(deps.getRegionManagers);
+    const orgId = param('id').isUUID().withMessage('INVALID_VALUE');
+    // ONLY the Organization Manager of THIS organization, acting in it, may manage its Region Manager assignments (Module 13 resolves the ORGANIZATION target from
+    // the server-side manager link AND the session's active organization). The organization id of the URL is the only organization the call can affect.
+    const onOrganization = { target: (req: Request) => ({ type: ORGANIZATION_TARGET_TYPE, id: req.params.id as string }) };
+
+    router.post(
+      '/:id/region-managers',
+      auth,
+      validate(orgId, requiredId('userId'), requiredId('administrativeUnitId')),
+      deps.requirePermission(SchoolPermissions.REGION_ASSIGN, onOrganization),
+      handle(async (req, res) => sendCreated(res, await regions.assign(sessionAuthRequired(req), req.params.id as string, req.body))),
+    );
+    router.get(
+      '/:id/region-managers',
+      auth,
+      validate(orgId),
+      deps.requirePermission(SchoolPermissions.REGION_LIST, onOrganization),
+      handle(async (req, res) => {
+        const query = parseListQuery(req.query as Record<string, unknown>, ORGANIZATION_LIST_SPEC);
+        sendPaginated(res, await regions.list(req.params.id as string, query.page));
+      }),
+    );
+    router.get(
+      '/:id/region-managers/history',
+      auth,
+      validate(orgId),
+      deps.requirePermission(SchoolPermissions.REGION_LIST, onOrganization),
+      handle(async (req, res) => sendSuccess(res, await regions.history(req.params.id as string))),
+    );
+    router.delete(
+      '/:id/region-managers/:assignmentId',
+      auth,
+      validate(orgId, param('assignmentId').isUUID().withMessage('INVALID_VALUE')),
+      deps.requirePermission(SchoolPermissions.REGION_REVOKE, onOrganization),
+      handle(async (req, res) => sendSuccess(res, await regions.revoke(sessionAuthRequired(req), req.params.id as string, req.params.assignmentId as string))),
+    );
+  }
+
+  if (deps.getOrganizationUsers) {
+    const users = createOrganizationUserHandlers(deps.getOrganizationUsers);
+    // Same guard as the Region Manager endpoints: ONLY the Organization Manager of THIS organization, acting in it.
+    const onUsersOrganization = { target: (req: Request) => ({ type: ORGANIZATION_TARGET_TYPE, id: req.params.id as string }) };
+    router.get(
+      '/:id/users',
+      auth,
+      validate(param('id').isUUID().withMessage('INVALID_VALUE')),
+      deps.requirePermission(SchoolPermissions.ORGANIZATION_USERS_LIST, onUsersOrganization),
+      handle(async (req, res) => {
+        // NOT paginated: `page` / `pageSize` are not part of the contract and are ignored if a client still sends them.
+        const rest: Record<string, unknown> = { ...(req.query as Record<string, unknown>) };
+        delete rest.page;
+        delete rest.pageSize;
+        sendSuccess(res, await users.list(req.params.id as string, parseListQuery(rest, ORGANIZATION_USERS_SPEC).search));
+      }),
+    );
+  }
 
   return router;
 }

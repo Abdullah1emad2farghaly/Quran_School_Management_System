@@ -61,7 +61,7 @@ export function createAttendanceRouter(deps: AttendanceRouterDeps): Router {
   const records: ValidationChain = body('records').isArray({ min: 1 }).withMessage('INVALID_VALUE');
 
   router.get('/students/:id', auth, validate(id), guard(AttendancePermissions.READ_STUDENT, onStudent), handle(async (req, res) => sendPaginated(res, await h.listStudent(req.params.id as string, listRequest(req)))));
-  router.get('/sessions/:id', auth, validate(id), guard(AttendancePermissions.READ_SESSION, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.getSession(req.params.id as string, callerUserId(req)))));
+  router.get('/sessions/:id', auth, validate(id), guard(AttendancePermissions.READ_SESSION, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.getSession(req.params.id as string, callerUserId(req), req.auth && req.auth.activeEntityId !== undefined ? { role: req.auth.activeRole, activeEntityId: req.auth.activeEntityId } : undefined))));
   router.post('/sessions/:id/students', auth, validate(id, records, reason), guard(AttendancePermissions.RECORD_STUDENTS, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.recordStudents(req.params.id as string, callerUserId(req), req.body))));
   router.post('/sessions/:id/teacher/check-in', auth, validate(id, reason), guard(AttendancePermissions.CHECK_IN_TEACHER, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.checkInTeacher(req.params.id as string, callerUserId(req), req.body))));
   router.put('/sessions/:id/teacher', auth, validate(id, status, reason), guard(AttendancePermissions.CORRECT, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.setTeacherByManager(req.params.id as string, callerUserId(req), req.body))));

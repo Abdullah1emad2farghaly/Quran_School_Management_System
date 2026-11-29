@@ -1,8 +1,9 @@
-import { SystemClock, buildPageResult, type Clock, type PageRequest, type PageResult, type TransactionContext, type UnitOfWork } from '../../../00-shared-kernel/public';
+import { AppError, SystemClock, buildPageResult, isUuid, type Clock, type PageRequest, type PageResult, type TransactionContext, type UnitOfWork } from '../../../00-shared-kernel/public';
 import { normalizePhone, type IdentityService } from '../../../08-identity-core/public';
 import type { RoleService } from '../../../09-roles-permissions/public';
-import { normalizeOrganizationName, type OrganizationDto, type OrganizationLookupItemDto, type OrganizationService } from '../../../13-organization-core/public';
-import type { OrganizationAddressInput, UnifiedAddressLookup } from '../../../15-unified-address/public';
+import { normalizeOrganizationName, organizationError, type OrganizationDto, type OrganizationLookupItemDto, type OrganizationService } from '../../../13-organization-core/public';
+import { normalizeAddressText } from '../../../15-unified-address/public';
+import type { AdministrativeUnitPort } from '../ports/administrative-unit-port';
 import { normalizeApplicantName } from '../../domain/value-objects/applicant-name';
 import { ApplicantAccountResolver } from './applicant-account-resolver';
 import type { ApplicantInput } from './school-service';
@@ -10,7 +11,8 @@ import type { ApplicantInput } from './school-service';
 export interface RegisterOrganizationInput {
   /** `password` is the password the new account is created with (required when the applicant is not logged in; never stored in clear, logged or returned). */
   readonly applicant: ApplicantInput;
-  readonly organization: OrganizationAddressInput & { readonly name: unknown };
+  /** The address is the Module 41 administrative unit (its country becomes the organization's country) plus the free-text locality. */
+  readonly organization: { readonly name: unknown; readonly administrativeUnitId: unknown; readonly villageName?: unknown };
   /** Set only by the HTTP layer from a verified access token (see ApplicantAccountResolver). */
   readonly authenticatedUserId?: string;
 }
@@ -22,7 +24,7 @@ export interface OrganizationRegistrationResult {
 
 export interface OrganizationRegistrationDeps {
   readonly organizations: Pick<OrganizationService, 'createOrganization' | 'assignOrganizationAdmin' | 'requireById' | 'isOrganizationAdmin' | 'listAdministeredOrganizationIds' | 'listSubmissionEligible'>;
-  readonly address: Pick<UnifiedAddressLookup, 'validateOrganizationAddress'>;
+  readonly administrativeUnits: AdministrativeUnitPort;
   readonly identity: Pick<IdentityService, 'findById' | 'createUser' | 'ensureFullName'>;
   readonly roles: Pick<RoleService, 'hasRole' | 'assignRole'>;
   readonly unitOfWork: UnitOfWork;
@@ -32,8 +34,7 @@ export interface OrganizationRegistrationDeps {
 
 /**
  * Organization registration: its own workflow, independent of any school (no main school is needed or created).
- * ONE transaction: validate the form (applicant, name, country and the organization's own address: registered governorate, free-text
- * center and village) -> create the applicant's account through IAM with the password the applicant chose (or use the logged-in account) -> create the organization (ACTIVE; name unique
+ * ONE transaction: validate the form (applicant, name and the organization's own address: a Module 41 administrative unit plus a free-text locality; the country follows the unit) -> create the applicant's account through IAM with the password the applicant chose (or use the logged-in account) -> create the organization (ACTIVE; name unique
  * system-wide; country immutable) -> assign the applicant the ORGANIZATION_MANAGER role through Module 09 (history kept) -> link them
  * as manager of THAT organization only. MAIN_ADMIN (the platform administrator) is NEVER assigned here. Any failure rolls everything
  * back, including the new account.
@@ -44,7 +45,7 @@ export interface OrganizationRegistrationDeps {
  */
 export class OrganizationRegistrationService {
   private readonly organizations: OrganizationRegistrationDeps['organizations'];
-  private readonly address: OrganizationRegistrationDeps['address'];
+  private readonly administrativeUnits: OrganizationRegistrationDeps['administrativeUnits'];
   private readonly identity: OrganizationRegistrationDeps['identity'];
   private readonly roles: OrganizationRegistrationDeps['roles'];
   private readonly unitOfWork: UnitOfWork;
@@ -53,7 +54,7 @@ export class OrganizationRegistrationService {
 
   constructor(deps: OrganizationRegistrationDeps) {
     this.organizations = deps.organizations;
-    this.address = deps.address;
+    this.administrativeUnits = deps.administrativeUnits;
     this.identity = deps.identity;
     this.roles = deps.roles;
     this.unitOfWork = deps.unitOfWork;
@@ -69,11 +70,12 @@ export class OrganizationRegistrationService {
       const phone = normalizePhone(applicant.phone as string);
       const organization = (typeof input.organization === 'object' && input.organization !== null ? input.organization : {}) as Partial<RegisterOrganizationInput['organization']>;
       const name = normalizeOrganizationName(organization.name as string);
-      // 2. The organization's OWN address and country (separate from school and parent addresses).
-      const address = await this.address.validateOrganizationAddress(
-        { countryId: organization.countryId, governorateId: organization.governorateId, centerName: organization.centerName, villageName: organization.villageName },
-        t,
-      );
+      // 2. The organization's OWN address: a usable Module 41 unit (the last formal level) + free-text locality. Its country is the organization's country.
+      if (organization.administrativeUnitId === undefined || organization.administrativeUnitId === null) throw organizationError('INVALID_ORGANIZATION_ADDRESS');
+      if (typeof organization.administrativeUnitId !== 'string' || !isUuid(organization.administrativeUnitId)) throw new AppError('ADMINISTRATIVE_UNIT_NOT_FOUND', 'NOT_FOUND');
+      const unit = await this.administrativeUnits.resolveUsableUnit(organization.administrativeUnitId, t);
+      const villageName = normalizeAddressText(organization.villageName, 'village');
+      const address = { countryId: unit.countryId, administrativeUnitId: unit.id, villageName };
       // 3-5. Account, organization, scoped administrator.
       const resolved = await this.applicants.resolve(phone, input.authenticatedUserId, t, applicant.password, true, applicantName);
       const created = await this.organizations.createOrganization({ name, ...address }, t);

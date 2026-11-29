@@ -3,8 +3,8 @@ import { ParentErrorCodes } from '../../domain/errors/parent-errors';
 
 export const PARENT_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
   { code: ParentErrorCodes.INVALID_PARENT_NAME, message: { ar: 'اسم ولي الأمر غير صالح: يجب أن يتكوّن من ثلاثة أجزاء بالضبط ولا يتجاوز 200 حرف.', en: 'The parent name is not valid: it must have exactly three parts and at most 200 characters.' } },
-  { code: ParentErrorCodes.PARENT_ADDRESS_REQUIRED, message: { ar: 'العنوان مطلوب: أرسل نص العنوان (المحافظة / المركز أو المدينة / القرية) أو حقول العنوان، وليس كليهما.', en: 'The address is required: send the address text (Governorate / Center or City / Village) or the address fields, not both.' } },
-  { code: ParentErrorCodes.PARENT_UPDATE_EMPTY, message: { ar: 'لا يوجد أي تعديل مطلوب: أرسل العنوان.', en: 'Nothing to update: send the address.' } },
+  { code: ParentErrorCodes.PARENT_SCHOOL_ADDRESS_MISSING, message: { ar: 'عنوان المدرسة غير مكتمل: لا توجد وحدة إدارية للمدرسة، فلا يمكن اشتقاق عنوان ولي الأمر منها. حدّد الوحدة الإدارية للمدرسة أولاً.', en: 'The school has no administrative unit, so the parent address cannot be derived from it. Set the school administrative unit first.' } },
+  { code: ParentErrorCodes.PARENT_UPDATE_EMPTY, message: { ar: 'لا يوجد أي تعديل مطلوب: أرسل اسم القرية / المنطقة (villageName).', en: 'Nothing to update: send villageName.' } },
   { code: ParentErrorCodes.PARENT_NOT_FOUND, message: { ar: 'ولي الأمر غير موجود.', en: 'The parent was not found.' } },
   { code: ParentErrorCodes.PARENT_IDENTITY_CONFLICT, message: { ar: 'رقم الهاتف مسجّل لحساب آخر ولا يمكن التأكد من أنه نفس الشخص؛ لم يتم دمج الحسابات.', en: 'This phone number belongs to an existing account and it cannot be confirmed to be the same person; accounts are never merged automatically.' } },
   { code: ParentErrorCodes.PARENT_ORGANIZATION_CONFLICT, message: { ar: 'ولي الأمر هذا مسجّل في مؤسسة أخرى ولا يمكن استخدامه عبر المؤسسات.', en: 'This parent belongs to another organization and cannot be reused across organizations.' } },

@@ -15,8 +15,7 @@ interface Row {
   status: SchoolStatus;
   organizationId: string;
   countryId: string;
-  governorateId: string;
-  centerName: string | null;
+  administrativeUnitId: string | null;
   villageName: string | null;
   latitude: number | string;
   longitude: number | string;
@@ -34,7 +33,7 @@ interface Row {
 
 const SELECT = `
   SELECT id, code, name, status, organization_id AS organizationId, country_id AS countryId,
-         governorate_id AS governorateId, center_name AS centerName, village_name AS villageName,
+         administrative_unit_id AS administrativeUnitId, village_name AS villageName,
          latitude, longitude, gps_accuracy_m AS gpsAccuracyM, created_by AS createdBy, applicant_user_id AS applicantUserId, applicant_name AS applicantName,
          decided_by AS decidedBy, decided_at AS decidedAt, rejection_reason AS rejectionReason,
          version, created_at AS createdAt, updated_at AS updatedAt
@@ -43,18 +42,25 @@ const SELECT = `
 const asDate = (value: Date | string): Date => (value instanceof Date ? value : new Date(value));
 
 export class SequelizeSchoolRepository implements SchoolRepository {
-  constructor(private readonly db: Queryable) {}
+  /**
+   * `subtreeCte` (Module 41's `administrativeSubtreeCte`, injected by the composition root so this module reads no other module's tables)
+   * builds the recursive query used for descendant filtering. Without it, the filter matches the exact unit only.
+   */
+  constructor(
+    private readonly db: Queryable,
+    private readonly subtreeCte?: (rootParam: string) => string,
+  ) {}
 
   async insert(school: School, tx: TransactionContext): Promise<void> {
     const s = school.snapshot;
     try {
       await this.db.query(
         `INSERT INTO schools
-           (id, code, name, status, organization_id, country_id, governorate_id, center_name, village_name,
+           (id, code, name, status, organization_id, country_id, administrative_unit_id, village_name,
             latitude, longitude, gps_accuracy_m, created_by, applicant_user_id, applicant_name, decided_by, decided_at, rejection_reason, holds_name,
             version, created_at, updated_at)
          VALUES
-           (:id, :code, :name, :status, :organizationId, :countryId, :governorateId, :centerName, :villageName,
+           (:id, :code, :name, :status, :organizationId, :countryId, :administrativeUnitId, :villageName,
             :latitude, :longitude, :accuracy, :createdBy, :applicantUserId, :applicantName, NULL, NULL, NULL, 1, 1, :createdAt, :createdAt)`,
         {
           replacements: {
@@ -64,8 +70,7 @@ export class SequelizeSchoolRepository implements SchoolRepository {
             status: s.status,
             organizationId: s.organizationId,
             countryId: s.countryId,
-            governorateId: s.governorateId,
-            centerName: s.centerName,
+            administrativeUnitId: s.administrativeUnitId ?? null,
             villageName: s.villageName,
             latitude: s.gps.latitude,
             longitude: s.gps.longitude,
@@ -92,7 +97,7 @@ export class SequelizeSchoolRepository implements SchoolRepository {
     const s = school.snapshot;
     const [, affected] = await this.db.query(
       `UPDATE schools
-          SET status = :status, holds_name = :holdsName, latitude = :latitude, longitude = :longitude,
+          SET status = :status, holds_name = :holdsName, administrative_unit_id = :administrativeUnitId, latitude = :latitude, longitude = :longitude,
               gps_accuracy_m = :accuracy, decided_by = :decidedBy, decided_at = :decidedAt,
               rejection_reason = :rejectionReason, updated_at = :updatedAt, version = version + 1
         WHERE id = :id AND version = :version`,
@@ -102,6 +107,7 @@ export class SequelizeSchoolRepository implements SchoolRepository {
           version: s.version,
           status: s.status,
           holdsName: school.holdsName ? 1 : null,
+          administrativeUnitId: s.administrativeUnitId ?? null,
           latitude: s.gps.latitude,
           longitude: s.gps.longitude,
           accuracy: s.gps.accuracyMeters,
@@ -144,22 +150,51 @@ export class SequelizeSchoolRepository implements SchoolRepository {
     }
     if (visible.length === 0) return { items: [], total: 0 };
     where.push(`(${visible.join(' OR ')})`);
+    if (query.schoolIds) {
+      if (query.schoolIds.length === 0) return { items: [], total: 0 };
+      where.push('id IN (:scopeSchoolIds)');
+      replacements.scopeSchoolIds = [...query.schoolIds];
+    }
     if (query.statuses && query.statuses.length > 0) {
       where.push('status IN (:statuses)');
       replacements.statuses = [...query.statuses];
     }
+    if (query.countryId) {
+      where.push('country_id = :countryId');
+      replacements.countryId = query.countryId;
+    }
+    // Recursive subtree queries (Module 41's CTE, injected). The entity scope and the client's own unit filter may both need one, so each gets its own name
+    // and they are combined into ONE `WITH RECURSIVE a AS (...), b AS (...)`; the tree is never loaded into memory.
+    const subtrees: string[] = [];
+    if (query.scopeUnitId !== undefined) {
+      // The assigned area of a Region Manager: the unit and ALL its descendants. Without the injected CTE nothing can be proven, so nothing is returned.
+      if (!this.subtreeCte) return { items: [], total: 0 };
+      replacements.scopeUnitId = query.scopeUnitId;
+      subtrees.push(this.subtreeCte('scopeUnitId').replace(/admin_subtree/g, 'scope_subtree'));
+      where.push('administrative_unit_id IN (SELECT id FROM scope_subtree)');
+    }
+    if (query.administrativeUnit) {
+      replacements.adminUnitId = query.administrativeUnit.id;
+      if (query.administrativeUnit.includeDescendants && this.subtreeCte) {
+        subtrees.push(this.subtreeCte('adminUnitId'));
+        where.push('administrative_unit_id IN (SELECT id FROM admin_subtree)');
+      } else {
+        where.push('administrative_unit_id = :adminUnitId');
+      }
+    }
+    const cte = subtrees.length > 0 ? `WITH RECURSIVE ${subtrees.map((t) => t.replace(/^\s*WITH RECURSIVE\s+/, '')).join(', ')} ` : '';
     const clause = where.length > 0 ? ` WHERE ${where.join(' AND ')}` : '';
     // The sort column comes from this whitelist, never from the client.
     const column = { createdAt: 'created_at', code: 'code', name: 'name', status: 'status' }[query.sort];
     const direction = query.direction === 'asc' ? 'ASC' : 'DESC';
     const transaction = sequelizeTransactionOf(tx) ?? null;
-    const counted = await this.db.query<{ total: number | string }>(`SELECT COUNT(*) AS total FROM schools${clause}`, {
+    const counted = await this.db.query<{ total: number | string }>(`${cte}SELECT COUNT(*) AS total FROM schools${clause}`, {
       replacements,
       type: QueryTypes.SELECT,
       transaction,
     });
     const total = Number(counted[0]?.total ?? 0);
-    const rows = await this.db.query<Row>(`${SELECT}${clause} ORDER BY ${column} ${direction}, id ASC LIMIT :limit OFFSET :offset`, {
+    const rows = await this.db.query<Row>(`${cte}${SELECT}${clause} ORDER BY ${column} ${direction}, id ASC LIMIT :limit OFFSET :offset`, {
       replacements: { ...replacements, limit: query.page.pageSize, offset: (query.page.page - 1) * query.page.pageSize },
       type: QueryTypes.SELECT,
       transaction,
@@ -259,8 +294,7 @@ export class SequelizeSchoolRepository implements SchoolRepository {
       status: r.status,
       organizationId: r.organizationId,
       countryId: r.countryId,
-      governorateId: r.governorateId,
-      centerName: r.centerName,
+      administrativeUnitId: r.administrativeUnitId ?? null,
       villageName: r.villageName,
       gps: { latitude: Number(r.latitude), longitude: Number(r.longitude), accuracyMeters: Number(r.gpsAccuracyM) },
       createdBy: r.createdBy,

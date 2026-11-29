@@ -1,9 +1,9 @@
-import { SystemClock, buildPageResult, newUuid, type Clock, type PageRequest, type PageResult, type TransactionContext, type UnitOfWork } from '../../../00-shared-kernel/public';
+import { AppError, SystemClock, buildPageResult, isUuid, newUuid, type Clock, type PageRequest, type PageResult, type TransactionContext, type UnitOfWork } from '../../../00-shared-kernel/public';
 import type { OutboxService } from '../../../06-domain-events-outbox/public';
 import { normalizePhone, type IdentityService } from '../../../08-identity-core/public';
 import { isAssignableRole, type RoleService } from '../../../09-roles-permissions/public';
 import type { OrganizationLookup } from '../../../13-organization-core/public';
-import type { UnifiedAddressLookup } from '../../../15-unified-address/public';
+import { normalizeAddressText } from '../../../15-unified-address/public';
 import { School } from '../../domain/entities/school';
 import { SchoolManagerAssignment, type SchoolManagerSource } from '../../domain/entities/school-manager-assignment';
 import { schoolError } from '../../domain/errors/school-errors';
@@ -12,10 +12,13 @@ import { ApplicantAccountResolver } from './applicant-account-resolver';
 import { parseGpsFix } from '../../domain/value-objects/gps';
 import { normalizeSchoolName } from '../../domain/value-objects/school-name';
 import { toSchoolDto, toSchoolManagerAssignmentDto, type SchoolDto, type SchoolManagerAssignmentDto } from '../dto/school-dto';
+import type { AdministrativeUnitPort } from '../ports/administrative-unit-port';
 import type { SchoolCodeSequence } from '../ports/school-code-sequence';
 import type { SchoolManagerRepository } from '../ports/school-manager-repository';
 import type { SchoolGpsHistoryEntry, SchoolRepository, SchoolSortKey, SchoolStatusHistoryEntry } from '../ports/school-repository';
 import type { SchoolStatus } from '../../domain/value-objects/school-status';
+import type { ActingContext } from './school-management-access';
+import type { RegionManagerService } from './region-manager-service';
 
 export interface SchoolAddressInput {
   /**
@@ -23,15 +26,21 @@ export interface SchoolAddressInput {
    * equal that country (otherwise SCHOOL_COUNTRY_MISMATCH); it cannot be used to pick a different country.
    */
   readonly countryId?: unknown;
-  /** A registered, ACTIVE governorate of the organization's country. */
-  readonly governorateId: unknown;
-  /** Free text (never a registered node). */
-  readonly centerName?: unknown;
-  /** Free text; only together with a center. */
+  /**
+   * REQUIRED: the Module 41 administrative unit (the LAST FORMAL level chosen from the database, `nextStep = ENTER_LOCALITY`). Never trusted: it must
+   * exist, be ACTIVE and usable, and belong to the default active scheme of the organization's country.
+   */
+  readonly administrativeUnitId: unknown;
+  /** Optional free text: whatever is typed after the last formal level (village, ezba, neighborhood...). Never a registered node. */
   readonly villageName?: unknown;
 }
 
 export interface CreateSchoolInput extends SchoolAddressInput {
+  /**
+   * The role and active entity of the session. A REGION_MANAGER may create a school only in the organization of their ACTIVE assignment AND in a unit
+   * inside its area (validated here, in addition to the route guard); absent for system callers.
+   */
+  readonly actor?: ActingContext;
   /** An existing organization. The caller (the route) has already proven, through the Authorization Engine, that the actor manages it. */
   readonly organizationId: string;
   readonly name: unknown;
@@ -71,6 +80,10 @@ export interface SchoolSubmissionResult {
 export interface ListSchoolsInput {
   readonly actorId: string;
   readonly statuses?: readonly SchoolStatus[];
+  readonly countryId?: string;
+  readonly administrativeUnit?: { readonly id: string; readonly includeDescendants: boolean };
+  /** The role and active entity of the session: the list is derived from THEM (organization / school / region area), never from every link the user has. */
+  readonly actor?: ActingContext;
   readonly sort?: SchoolSortKey;
   readonly direction?: 'asc' | 'desc';
   readonly page: PageRequest;
@@ -83,10 +96,12 @@ export interface SchoolServiceDeps {
   readonly unitOfWork: UnitOfWork;
   readonly outbox: OutboxService;
   readonly organizations: Pick<OrganizationLookup, 'requireById' | 'requireOrganizationCountryId' | 'isOrganizationAdmin' | 'listAdministeredOrganizationIds'>;
-  /** School addresses use the shared address contract (registered governorate, free-text center and village). */
-  readonly address: Pick<UnifiedAddressLookup, 'validateSchoolAddress'>;
   readonly identity: Pick<IdentityService, 'findById' | 'createUser' | 'ensureFullName'>;
   readonly roles: Pick<RoleService, 'hasRole' | 'assignRole'>;
+  /** Module 41 contract: the school address (an administrative unit) is validated and described through it. */
+  readonly administrativeUnits: AdministrativeUnitPort;
+  /** Region Manager scope (this module): required for REGION_MANAGER actors to create, move or list schools. */
+  readonly regions?: Pick<RegionManagerService, 'findEffective' | 'isUnitInScope' | 'isSchoolInScope'>;
   /** Produces the unguessable password of a newly created applicant account (see `submitSchool`). Required for submissions. */
   readonly generateApplicantPassword?: () => string;
   readonly clock?: Clock;
@@ -117,9 +132,10 @@ export class SchoolService {
   private readonly unitOfWork: UnitOfWork;
   private readonly outbox: OutboxService;
   private readonly organizations: SchoolServiceDeps['organizations'];
-  private readonly address: SchoolServiceDeps['address'];
   private readonly identity: SchoolServiceDeps['identity'];
   private readonly roles: SchoolServiceDeps['roles'];
+  private readonly regions: SchoolServiceDeps['regions'];
+  private readonly administrativeUnits: SchoolServiceDeps['administrativeUnits'];
   private readonly applicants: ApplicantAccountResolver;
   private readonly clock: Clock;
 
@@ -130,9 +146,10 @@ export class SchoolService {
     this.unitOfWork = deps.unitOfWork;
     this.outbox = deps.outbox;
     this.organizations = deps.organizations;
-    this.address = deps.address;
     this.identity = deps.identity;
     this.roles = deps.roles;
+    this.administrativeUnits = deps.administrativeUnits;
+    this.regions = deps.regions;
     this.applicants = new ApplicantAccountResolver(deps.identity, deps.generateApplicantPassword);
     this.clock = deps.clock ?? new SystemClock();
   }
@@ -180,6 +197,11 @@ export class SchoolService {
     }
   }
 
+  /** The users who ACTIVELY manage a school of the organization. Read-only, for the organization's user list; it authorizes nothing. */
+  async listActiveManagerUserIdsOfOrganization(organizationId: string, tx?: TransactionContext): Promise<string[]> {
+    return this.managers.listActiveUserIdsBySchoolIds(await this.listSchoolIdsOfOrganizations([organizationId], tx), tx);
+  }
+
   async getActiveManagerUserId(schoolId: string, tx?: TransactionContext): Promise<string | undefined> {
     return (await this.managers.findActiveBySchool(schoolId, tx))?.userId;
   }
@@ -205,10 +227,26 @@ export class SchoolService {
    */
   createSchool(input: CreateSchoolInput, tx?: TransactionContext): Promise<SchoolDto> {
     return this.inTransaction(tx, async (t) => {
+      await this.assertRegionMayCreate(input, t);
       const school = await this.buildSchool(input, input.actorId, null, input.organizationId, t);
       await this.persistNew(school, input.actorId, t);
       return toSchoolDto(school);
     });
+  }
+
+  /**
+   * A REGION_MANAGER creates a school only inside their ACTIVE assignment: the assignment must still be effective, its organization must be the one
+   * named, and the chosen administrative unit must lie in the assigned area (the unit or a descendant, resolved through Module 41). Any other actor
+   * is not narrowed here (the route guard already decided).
+   */
+  private async assertRegionMayCreate(input: CreateSchoolInput, t: TransactionContext): Promise<void> {
+    if (input.actor?.role !== 'REGION_MANAGER') return;
+    const entityId = input.actor.activeEntityId;
+    const assignment = entityId !== null && this.regions ? await this.regions.findEffective(input.actorId, entityId, t) : undefined;
+    const unitId = typeof input.administrativeUnitId === 'string' ? input.administrativeUnitId : undefined;
+    if (!assignment || assignment.organizationId !== input.organizationId || unitId === undefined || !(await this.regions?.isUnitInScope(input.actorId, assignment.id, unitId, t))) {
+      throw schoolError('SCHOOL_OUTSIDE_REGION_SCOPE');
+    }
   }
 
   /**
@@ -234,13 +272,14 @@ export class SchoolService {
    * SCHOOL_MANAGER role AND a manager link). Never another organization's schools; nothing without a link.
    */
   async listSchools(input: ListSchoolsInput, tx?: TransactionContext): Promise<PageResult<SchoolDto>> {
-    const organizationIds = await this.managedOrganizationIds(input.actorId, tx);
-    const managerUserId = (await this.holdsActiveRole(input.actorId, 'SCHOOL_MANAGER', tx)) ? input.actorId : undefined;
+    const visibility = await this.visibilityOf(input, tx);
+    if (visibility === 'NONE') return buildPageResult([], 0, input.page);
     const { items, total } = await this.repository.list(
       {
-        ...(managerUserId !== undefined ? { managerUserId } : {}),
-        organizationIds,
+        ...visibility,
         ...(input.statuses ? { statuses: input.statuses } : {}),
+        ...(input.countryId ? { countryId: input.countryId } : {}),
+        ...(input.administrativeUnit ? { administrativeUnit: input.administrativeUnit } : {}),
         sort: input.sort ?? 'createdAt',
         direction: input.direction ?? 'desc',
         page: input.page,
@@ -248,6 +287,39 @@ export class SchoolService {
       tx,
     );
     return buildPageResult(items.map(toSchoolDto), total, input.page);
+  }
+
+  /**
+   * Which schools a caller may see. With a session actor the list follows the ROLE and the ENTITY the session acts in (never the union of every link):
+   * ORGANIZATION_MANAGER: the selected organization only (and only while they still administer it); SCHOOL_MANAGER: the selected school only;
+   * REGION_MANAGER: the schools of the ACTIVE assignment's organization inside its area (its unit and descendants). Anything unproven yields nothing.
+   * Without an actor (system callers and older wiring) the original link-based rule applies.
+   */
+  private async visibilityOf(input: ListSchoolsInput, tx?: TransactionContext): Promise<{ managerUserId?: string; organizationIds?: readonly string[]; schoolIds?: readonly string[]; scopeUnitId?: string } | 'NONE'> {
+    const actor = input.actor;
+    if (!actor) {
+      const organizationIds = await this.managedOrganizationIds(input.actorId, tx);
+      const managerUserId = (await this.holdsActiveRole(input.actorId, 'SCHOOL_MANAGER', tx)) ? input.actorId : undefined;
+      return { ...(managerUserId !== undefined ? { managerUserId } : {}), organizationIds };
+    }
+    const entityId = actor.activeEntityId;
+    if (entityId === null) return 'NONE';
+    switch (actor.role) {
+      case 'ORGANIZATION_MANAGER': {
+        const managed = await this.managedOrganizationIds(input.actorId, tx);
+        return managed.includes(entityId) ? { organizationIds: [entityId] } : 'NONE';
+      }
+      case 'SCHOOL_MANAGER':
+        return (await this.holdsActiveRole(input.actorId, 'SCHOOL_MANAGER', tx)) && (await this.managers.isActiveManager(input.actorId, entityId, tx))
+          ? { managerUserId: input.actorId, schoolIds: [entityId] }
+          : 'NONE';
+      case 'REGION_MANAGER': {
+        const assignment = await this.regions?.findEffective(input.actorId, entityId, tx);
+        return assignment ? { organizationIds: [assignment.organizationId], scopeUnitId: assignment.administrativeUnitId } : 'NONE';
+      }
+      default:
+        return 'NONE';
+    }
   }
 
   // ---------------------------------------------------------------------------------------------- decisions
@@ -371,25 +443,51 @@ export class SchoolService {
     const countryId = await this.organizations.requireOrganizationCountryId(organizationId, t);
     // The country is DERIVED from the organization. A client-supplied country is never used, only compared.
     if (input.countryId !== undefined && input.countryId !== null && input.countryId !== countryId) throw schoolError('SCHOOL_COUNTRY_MISMATCH');
-    // Shared address contract: registered, ACTIVE governorate of the organization's country; center/city and village are free text.
-    const address = await this.address.validateSchoolAddress(
-      { organizationId, governorateId: input.governorateId, centerName: input.centerName, villageName: input.villageName },
-      t,
-    );
+    // ADDRESS = the administrative unit (Module 41: the LAST FORMAL level chosen from the database) + a free-text locality.
+    const unit = await this.resolveAdministrativeUnit(input.administrativeUnitId, countryId, t);
+    const villageName = normalizeAddressText(input.villageName, 'village');
     const code = await this.codes.allocate(t); // last: the sequence lock is held until this transaction ends
     return School.create({
       name,
       code,
       organizationId,
       countryId,
-      governorateId: address.governorateId,
-      centerName: address.centerName,
-      villageName: address.villageName,
+      administrativeUnitId: unit.id,
+      villageName,
       gps,
       createdBy,
       applicantUserId,
       ...(applicantName ? { applicantName } : {}),
       clock: this.clock,
+    });
+  }
+
+  /** The unit must be a usable unit of the school's country (resolved and checked by Module 41, never trusted from the client). */
+  private async resolveAdministrativeUnit(value: unknown, countryId: string, t: TransactionContext): Promise<{ id: string; name: string }> {
+    if (value === undefined || value === null) throw schoolError('SCHOOL_ADMINISTRATIVE_UNIT_REQUIRED');
+    if (typeof value !== 'string' || !isUuid(value)) throw new AppError('ADMINISTRATIVE_UNIT_NOT_FOUND', 'NOT_FOUND');
+    return this.administrativeUnits.resolveUsableUnit(value, t, countryId);
+  }
+
+  /**
+   * Changes the school's administrative unit (its address). It does not touch the status or the locality text, writes no event, and the caller
+   * was already authorized by the Authorization Engine (permission set-administrative-unit). A unit is always required.
+   */
+  setAdministrativeUnit(input: { schoolId: string; administrativeUnitId: unknown; actorId: string; actor?: ActingContext }, tx?: TransactionContext): Promise<SchoolDto> {
+    return this.inTransaction(tx, async (t) => {
+      const school = await this.requireForUpdate(input.schoolId, t);
+      // A REGION_MANAGER may move a school only while it is inside their area now AND only to a unit inside it: both ends are validated against the ACTIVE assignment.
+      if (input.actor?.role === 'REGION_MANAGER') {
+        const entityId = input.actor.activeEntityId;
+        const target = typeof input.administrativeUnitId === 'string' ? input.administrativeUnitId : undefined;
+        if (entityId === null || target === undefined || !this.regions || !(await this.regions.isSchoolInScope(input.actorId, entityId, school.id, t)) || !(await this.regions.isUnitInScope(input.actorId, entityId, target, t))) {
+          throw schoolError('SCHOOL_OUTSIDE_REGION_SCOPE');
+        }
+      }
+      const unit = await this.resolveAdministrativeUnit(input.administrativeUnitId, school.snapshot.countryId, t);
+      school.setAdministrativeUnit(unit.id, this.clock);
+      await this.repository.update(school, t);
+      return toSchoolDto(school);
     });
   }
 

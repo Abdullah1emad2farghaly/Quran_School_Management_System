@@ -13,6 +13,7 @@ import {
   InMemorySessionRepository,
   JwtAccessTokenService,
   SessionService,
+  type ActiveEntityResolver,
   type ManagedSchoolResolver,
 } from '../../src/modules/10-sessions-jwt/public';
 
@@ -22,7 +23,7 @@ export const REFRESH_SECRET = 'test-refresh-secret-0123456789abcdef-B';
 const tx = {} as TransactionContext;
 
 /** In-memory wiring of Modules 08, 09 and 10 with a controllable clock. */
-export function createSessionHarness(options: { managedSchools?: ManagedSchoolResolver } = {}) {
+export function createSessionHarness(options: { managedSchools?: ManagedSchoolResolver; entities?: ActiveEntityResolver } = {}) {
   let current = new Date('2026-10-09T10:00:00Z');
   const clock = { now: () => current };
   const advance = (ms: number) => {
@@ -58,6 +59,7 @@ export function createSessionHarness(options: { managedSchools?: ManagedSchoolRe
     identity,
     roles,
     ...(options.managedSchools ? { managedSchools: options.managedSchools } : {}),
+    ...(options.entities ? { entities: options.entities } : {}),
     accessTokens,
     refreshTokenHasher,
     refreshTokenGenerator: new CryptoRefreshTokenGenerator(),

@@ -21,6 +21,8 @@ export const SessionErrorCodes = {
   CURRENT_PASSWORD_INCORRECT: 'CURRENT_PASSWORD_INCORRECT',
   /** `POST /auth/switch-role`: the account does not hold the requested role (never assigned, or already revoked). */
   ROLE_NOT_ASSIGNED: 'ROLE_NOT_ASSIGNED',
+  /** The requested entity is not one the account may act in under its active role right now (unknown, revoked, inactive or another user's): nothing is disclosed. */
+  ENTITY_NOT_AVAILABLE: 'ENTITY_NOT_AVAILABLE',
   /** The new password equals the current one, so nothing would change. */
   NEW_PASSWORD_SAME_AS_CURRENT: 'NEW_PASSWORD_SAME_AS_CURRENT',
 } as const;
@@ -43,6 +45,7 @@ const KIND: Record<SessionErrorCode, ErrorKind> = {
   CURRENT_PASSWORD_INCORRECT: 'VALIDATION',
   NEW_PASSWORD_SAME_AS_CURRENT: 'BUSINESS_RULE',
   ROLE_NOT_ASSIGNED: 'FORBIDDEN',
+  ENTITY_NOT_AVAILABLE: 'FORBIDDEN',
 };
 
 export function sessionError(code: SessionErrorCode, details?: unknown): AppError {

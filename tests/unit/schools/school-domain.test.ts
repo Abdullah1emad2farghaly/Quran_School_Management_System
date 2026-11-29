@@ -27,7 +27,7 @@ const codeOf = (work: () => unknown) => {
   return 'NO_ERROR';
 };
 const gps = { latitude: 30.0444, longitude: 31.2357, accuracyMeters: 10 };
-const base = { name: 'مدرسة النور', code: 'SC-000001', organizationId: 'o1', countryId: 'c1', governorateId: 'g1', gps, createdBy: 'u1', clock };
+const base = { name: 'مدرسة النور', code: 'SC-000001', organizationId: 'o1', countryId: 'c1', administrativeUnitId: 'u1', gps, createdBy: 'u1', clock };
 const fresh = () => School.create(base);
 /** An ACTIVE school: created PENDING, then approved (the only way to become ACTIVE). */
 const approved = () => {
@@ -104,15 +104,15 @@ describe('School aggregate', () => {
     expect(s.status).toBe('PENDING');
     expect(s.snapshot).not.toHaveProperty('type');
     expect(s.snapshot).not.toHaveProperty('parentSchoolId');
-    expect(s.snapshot).toMatchObject({ centerName: null, villageName: null, applicantUserId: null });
+    expect(s.snapshot).toMatchObject({ administrativeUnitId: 'u1', villageName: null, applicantUserId: null });
     const created = s.pullDomainEvents()[0]!;
     expect(created.eventType).toBe('SchoolCreated');
     expect(JSON.parse(JSON.stringify(created.payload))).toEqual({ schoolId: s.id, actorId: 'u1' });
   });
 
   it('keeps free-text center and village and the applicant link', () => {
-    const s = School.create({ ...base, centerName: 'سمالوط', villageName: 'قرية غير مسجلة', applicantUserId: 'u9' });
-    expect(s.snapshot).toMatchObject({ centerName: 'سمالوط', villageName: 'قرية غير مسجلة', applicantUserId: 'u9' });
+    const s = School.create({ ...base, villageName: 'قرية غير مسجلة', applicantUserId: 'u9' });
+    expect(s.snapshot).toMatchObject({ villageName: 'قرية غير مسجلة', applicantUserId: 'u9' });
   });
 
   it('is approved once: PENDING -> ACTIVE; it cannot become ACTIVE any other way', () => {

@@ -10,9 +10,8 @@ import { getSequelize, getUnitOfWork } from './database';
 import { getIdentityService } from './identity';
 import { getOutboxService } from './outbox';
 import { getRoleService } from './roles';
-import { getSchoolService } from './schools';
+import { getSchoolManagementAccess, getSchoolService } from './schools';
 import { getStudentService } from './students';
-import { getUnifiedAddressService } from './unified-address';
 
 let service: ParentService | undefined;
 
@@ -28,7 +27,6 @@ export function getParentService(): ParentService {
       parents: new SequelizeParentRepository(db),
       links: new SequelizeParentSchoolLinkRepository(db),
       schools: getSchoolService(),
-      address: getUnifiedAddressService(),
       identity: getIdentityService(),
       roles: getRoleService(),
       // Module 19 (Students): how many students of the Parent exist in the school (every status), counted inside the unlink transaction.
@@ -50,5 +48,5 @@ registerParentAuthorization({
   policies: getAuthorizationPolicyRegistry(),
   resolvers: getAuthorizationResolvers(),
   parents: { listActiveSchoolIds: (parentId) => getParentService().listActiveSchoolIds(parentId) },
-  schools: { isSchoolManager: (userId, schoolId) => getSchoolService().isSchoolManager(userId, schoolId) },
+  access: { canManage: (query, tx) => getSchoolManagementAccess().canManage(query, tx) },
 });

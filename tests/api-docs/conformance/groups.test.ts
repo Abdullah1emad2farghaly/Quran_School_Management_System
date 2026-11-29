@@ -45,6 +45,15 @@ describe('Module 20 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(await request(app).get(`${GROUPS}/mine`).set(auth)); // 403
     api.conforms(await request(app).get(`${GROUPS}/mine`)); // 401
 
+    // the groups of a Teacher (default ACTIVE, narrowed to the schools the caller manages)
+    const ofTeacher = api.conforms(await request(app).get(`${GROUPS}/teacher/${teacher.id}?sort=-createdAt&filter[status]=ACTIVE&page=1&pageSize=5`).set(auth));
+    expect(ofTeacher.status).toBe(200);
+    expect(ofTeacher.body.data.map((g: { id: string }) => g.id)).toEqual([id]);
+    api.conforms(await request(app).get(`${GROUPS}/teacher/${teacher.id}`).set(auth2)); // 403 another school's manager
+    api.conforms(await request(app).get(`${GROUPS}/teacher/${UNKNOWN}`).set(auth)); // 403 unknown Teacher (no enumeration)
+    api.conforms(await request(app).get(`${GROUPS}/teacher/not-a-uuid`).set(auth)); // 400
+    api.conforms(await request(app).get(`${GROUPS}/teacher/${teacher.id}`)); // 401
+
     // students in the group (assign first so the reads below have data)
     const student = await t.registerStudent(school.id, parent.id, manager.id);
     expect(api.conforms(await request(app).post(`${GROUPS}/${id}/students`).set(auth).send({ studentId: student.id })).status).toBe(201);
@@ -96,7 +105,7 @@ describe('Module 20 endpoints conform to their OpenAPI documentation (real respo
   });
 
   it('exercised every documented operation of Module 20', () => {
-    expect(api.operationCount('20')).toBe(14);
+    expect(api.operationCount('20')).toBe(15);
     api.assertAllExercised('20');
   });
 });

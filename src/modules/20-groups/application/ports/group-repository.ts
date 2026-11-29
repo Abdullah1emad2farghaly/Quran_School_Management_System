@@ -6,6 +6,15 @@ import type { GroupStatus } from '../../domain/value-objects/group-settings';
 
 export type GroupSortKey = 'createdAt' | 'name';
 
+export interface TeacherGroupListQuery {
+  readonly sort: GroupSortKey;
+  readonly direction: 'asc' | 'desc';
+  readonly status?: readonly GroupStatus[];
+  /** Only the groups of these schools (an empty list matches nothing). */
+  readonly schoolIds: readonly string[];
+  readonly page: PageRequest;
+}
+
 export interface GroupListQuery {
   readonly sort: GroupSortKey;
   readonly direction: 'asc' | 'desc';
@@ -26,9 +35,21 @@ export interface GroupRepository {
   findActiveByNameKey(schoolId: string, nameKey: string, tx?: TransactionContext): Promise<Group | undefined>;
   listBySchool(schoolId: string, query: GroupListQuery, tx?: TransactionContext): Promise<{ items: Group[]; total: number }>;
   /** The ACTIVE groups whose Teacher is `teacherId` (every school the Teacher is linked to). */
-  listActiveByTeacher(teacherId: string, page: PageRequest, direction: 'asc' | 'desc', tx?: TransactionContext): Promise<{ items: Group[]; total: number }>;
+  /** `schoolId` narrows to the groups of ONE school (the school a Teacher acts in); absent = every school the teacher teaches in. */
+  listActiveByTeacher(teacherId: string, page: PageRequest, direction: 'asc' | 'desc', tx?: TransactionContext, schoolId?: string): Promise<{ items: Group[]; total: number }>;
   /** ACTIVE groups of the Teacher in the school: a LOCKING read (the Teacher unlink guard of Module 18). */
   countActiveByTeacherInSchool(teacherId: string, schoolId: string, tx: TransactionContext): Promise<number>;
+  /** Every group of the Teacher in the given schools (any status unless filtered), paged. */
+  listByTeacher(teacherId: string, query: TeacherGroupListQuery, tx?: TransactionContext): Promise<{ items: Group[]; total: number }>;
+  /** The distinct schools in which the Teacher has (or had) a group, whatever its status. */
+  listSchoolIdsOfTeacher(teacherId: string, tx?: TransactionContext): Promise<string[]>;
+  /**
+   * ACTIVE groups per Teacher inside ONE school, for many Teachers in ONE grouped query (no N+1). A non-locking read: a Teacher without groups is absent from the map.
+   * (The locking count above stays the Teacher unlink guard.)
+   */
+  countActiveByTeachersInSchool(teacherIds: readonly string[], schoolId: string, tx?: TransactionContext): Promise<Map<string, number>>;
+  /** Students CURRENTLY assigned (open assignment period) per group, for many groups in ONE grouped query. A group without students is absent from the map. */
+  countCurrentStudentsByGroupIds(groupIds: readonly string[], tx?: TransactionContext): Promise<Map<string, number>>;
   listHistory(groupId: string, tx?: TransactionContext): Promise<GroupHistoryEntry[]>;
 
   /** The unique (student, active) index is the final guard: a second current assignment is GROUP_STUDENT_ALREADY_ASSIGNED. */

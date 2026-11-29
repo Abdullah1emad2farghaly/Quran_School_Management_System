@@ -65,7 +65,7 @@ describe('Teacher permissions (deny by default)', () => {
     expect(await allowed(teacher.userId, TeacherPermissions.READ_OWN)).toBe(true);
     expect(await allowed(teacher.userId, TeacherPermissions.READ, { type: TEACHER_TARGET_TYPE, id: teacher.id })).toBe(false);
     expect(await allowed(teacher.userId, TeacherPermissions.CREATE, { type: SCHOOL_TARGET_TYPE, id: schoolA.id })).toBe(false);
-    const parent = await t.parents.registerParent({ schoolId: schoolA.id, name: 'سارة محمد علي', phone: '01002223334', address: { kind: 'raw', text: 'المنيا' } }, managerA.id);
+    const parent = await t.parents.registerParent({ schoolId: schoolA.id, name: 'سارة محمد علي', phone: '01002223334', villageName: 'برمشا' }, managerA.id);
     expect(await allowed(parent.parent.userId, TeacherPermissions.READ_OWN)).toBe(false);
   });
 

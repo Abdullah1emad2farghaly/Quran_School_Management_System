@@ -1,6 +1,7 @@
 import { SystemClock, buildPageResult, type Clock, type PageRequest, type PageResult, type TransactionContext, type UnitOfWork } from '../../../00-shared-kernel/public';
 import type { OutboxService } from '../../../06-domain-events-outbox/public';
-import type { SchoolLookup } from '../../../16-schools/public';
+import type { RoleCode } from '../../../09-roles-permissions/public';
+import type { SchoolLookup, SchoolManagementAccess } from '../../../16-schools/public';
 import type { TeacherLookup, TeacherSchoolLinkLocker } from '../../../18-teachers/public';
 import type { StudentLookup } from '../../../19-students/public';
 import { Group } from '../../domain/entities/group';
@@ -34,6 +35,13 @@ export interface ListGroupsInput {
   readonly page: PageRequest;
 }
 
+/** Who asks (from the verified session): the role and entity decide which schools of a Teacher the viewer may see. */
+export interface GroupViewer {
+  readonly userId: string;
+  readonly role: RoleCode;
+  readonly activeEntityId?: string | null;
+}
+
 export interface GroupServiceDeps {
   readonly groups: GroupRepository;
   readonly schools: Pick<SchoolLookup, 'findById'>;
@@ -42,6 +50,8 @@ export interface GroupServiceDeps {
   readonly unitOfWork: UnitOfWork;
   readonly outbox: OutboxService;
   readonly clock?: Clock;
+  /** Module 16's single answer to "may this user manage this school": narrows the groups of a Teacher to the schools the viewer manages. */
+  readonly access?: Pick<SchoolManagementAccess, 'canManage'>;
   /** Module 23's schedule check on a Teacher change and the retirement of the slots of an archived group. Optional: without it a group has no schedule rules. */
   readonly schedule?: GroupSchedulePort;
 }
@@ -70,6 +80,7 @@ export class GroupService {
   private readonly unitOfWork: UnitOfWork;
   private readonly outbox: OutboxService;
   private readonly clock: Clock;
+  private readonly access: GroupServiceDeps['access'];
   private readonly schedule: GroupSchedulePort | undefined;
 
   constructor(deps: GroupServiceDeps) {
@@ -81,6 +92,7 @@ export class GroupService {
     this.outbox = deps.outbox;
     this.clock = deps.clock ?? new SystemClock();
     this.schedule = deps.schedule;
+    this.access = deps.access;
   }
 
   // ---------------------------------------------------------------------------------------------- groups
@@ -115,15 +127,42 @@ export class GroupService {
       { sort: input.sort ?? 'createdAt', direction: input.direction ?? 'desc', ...(input.status && input.status.length > 0 ? { status: input.status } : {}), page: input.page },
       tx,
     );
-    return buildPageResult(await Promise.all(items.map((g) => this.toDto(g, tx))), total, input.page);
+    return buildPageResult(await this.toDtos(items, tx), total, input.page);
+  }
+
+  /**
+   * The groups of ONE Teacher, for a manager (`GET /groups/teacher/:id`). The route guard only proves the viewer manages AT LEAST ONE school of the Teacher, so the list is narrowed here to the
+   * schools the viewer can manage in their session (a Teacher's groups of another school are never revealed). ACTIVE groups by default; a Teacher without groups gets an empty page.
+   */
+  async listGroupsOfTeacher(teacherId: string, input: ListGroupsInput, viewer: GroupViewer, tx?: TransactionContext): Promise<PageResult<GroupDto>> {
+    const access = this.access;
+    const candidates = access ? await this.groups.listSchoolIdsOfTeacher(teacherId, tx) : [];
+    const allowed: string[] = [];
+    for (const schoolId of candidates) {
+      if (await access!.canManage({ userId: viewer.userId, role: viewer.role, schoolId, ...(viewer.activeEntityId !== undefined ? { activeEntityId: viewer.activeEntityId } : {}) }, tx)) allowed.push(schoolId);
+    }
+    const { items, total } = await this.groups.listByTeacher(
+      teacherId,
+      { sort: input.sort ?? 'name', direction: input.direction ?? 'asc', status: input.status && input.status.length > 0 ? input.status : ['ACTIVE'], schoolIds: allowed, page: input.page },
+      tx,
+    );
+    return buildPageResult(await this.toDtos(items, tx), total, input.page);
+  }
+
+  /** ACTIVE groups per Teacher in ONE school with ONE grouped query (the `groupsCount` of Module 18's list). A Teacher without groups maps to 0. */
+  async countGroupsOfTeachersInSchool(teacherIds: readonly string[], schoolId: string, tx?: TransactionContext): Promise<Map<string, number>> {
+    const counts = await this.groups.countActiveByTeachersInSchool(teacherIds, schoolId, tx);
+    return new Map(teacherIds.map((id) => [id, counts.get(id) ?? 0]));
   }
 
   /** The ACTIVE groups of the caller's own Teacher record (derived from the verified user id; a user without a Teacher record gets an empty page). */
-  async listOwnGroups(userId: string, page: PageRequest, direction: 'asc' | 'desc' = 'asc', tx?: TransactionContext): Promise<PageResult<GroupDto>> {
+  async listOwnGroups(userId: string, page: PageRequest, direction: 'asc' | 'desc' = 'asc', tx?: TransactionContext, activeEntityId?: string | null): Promise<PageResult<GroupDto>> {
+    // The ENTITY of a Teacher is the school they act in: with a session only that school's groups are listed (no selected school: nothing).
+    if (activeEntityId === null) return buildPageResult([], 0, page);
     const teacher = await this.teachers.findByUserId(userId, tx);
     if (!teacher) return buildPageResult([], 0, page);
-    const { items, total } = await this.groups.listActiveByTeacher(teacher.id, page, direction, tx);
-    return buildPageResult(await Promise.all(items.map((g) => this.toDto(g, tx))), total, page);
+    const { items, total } = await this.groups.listActiveByTeacher(teacher.id, page, direction, tx, activeEntityId);
+    return buildPageResult(await this.toDtos(items, tx), total, page);
   }
 
   /**
@@ -435,9 +474,16 @@ export class GroupService {
   }
 
   private async toDto(group: Group, tx?: TransactionContext): Promise<GroupDto> {
-    const teacherId = group.snapshot.teacherId;
-    const teacher = teacherId ? await this.teachers.findById(teacherId, tx) : undefined;
-    return toGroupDto(group, teacher);
+    return (await this.toDtos([group], tx))[0]!;
+  }
+
+  /** Builds the DTOs of a page: the Teachers are read once each and the students are counted with ONE grouped query for the whole page (no N+1). */
+  private async toDtos(groups: readonly Group[], tx?: TransactionContext): Promise<GroupDto[]> {
+    if (groups.length === 0) return [];
+    const counts = await this.groups.countCurrentStudentsByGroupIds(groups.map((g) => g.id), tx);
+    const teacherIds = [...new Set(groups.map((g) => g.snapshot.teacherId).filter((id): id is string => id !== null))];
+    const teachers = new Map(await Promise.all(teacherIds.map(async (id) => [id, await this.teachers.findById(id, tx)] as const)));
+    return groups.map((g) => toGroupDto(g, teachers.get(g.snapshot.teacherId ?? '') ?? undefined, counts.get(g.id) ?? 0));
   }
 
   private inTransaction<T>(tx: TransactionContext | undefined, work: (tx: TransactionContext) => Promise<T>): Promise<T> {

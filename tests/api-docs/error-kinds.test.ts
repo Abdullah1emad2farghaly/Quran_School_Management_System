@@ -10,6 +10,7 @@ import { recoveryError, RecoveryErrorCodes, rateLimitedError } from '../../src/m
 import { organizationError, OrganizationErrorCodes } from '../../src/modules/13-organization-core/domain/errors/organization-errors';
 import { geographyError, GeographyErrorCodes } from '../../src/modules/14-geography/domain/errors/geography-errors';
 import { unifiedAddressError, UnifiedAddressErrorCodes } from '../../src/modules/15-unified-address/domain/errors/unified-address-errors';
+import { administrativeGeographyError, AdministrativeGeographyErrorCodes } from '../../src/modules/41-administrative-geography/domain/errors/administrative-geography-errors';
 import { schoolError, SchoolErrorCodes } from '../../src/modules/16-schools/domain/errors/school-errors';
 import { parentError, ParentErrorCodes } from '../../src/modules/17-parents/domain/errors/parent-errors';
 import { teacherError, TeacherErrorCodes } from '../../src/modules/18-teachers/domain/errors/teacher-errors';
@@ -44,6 +45,7 @@ const SOURCES: ReadonlyArray<readonly [Record<string, string>, Factory]> = [
   [GeographyErrorCodes, geographyError as Factory],
   [UnifiedAddressErrorCodes, ((code: never) => unifiedAddressError(code)) as Factory],
   [SchoolErrorCodes, schoolError as Factory],
+  [AdministrativeGeographyErrorCodes, administrativeGeographyError as Factory],
   [ParentErrorCodes, parentError as Factory],
   [TeacherErrorCodes, teacherError as Factory],
   [SubscriptionErrorCodes, subscriptionError as Factory],

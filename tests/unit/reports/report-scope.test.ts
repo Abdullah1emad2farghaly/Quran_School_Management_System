@@ -29,7 +29,8 @@ function sources(over: Partial<ReportScopeSources> = {}): ReportScopeSources {
     schoolIdsOfCollector: async () => ['s1'],
     groupIdsOfTeacher: async () => ['g1', 'g2'],
     studentIdsOfParent: async () => ['st1', 'st2'],
-    geographicAreasOfManager: async () => ['area1'],
+    groupIdsOfTeacherInSchool: async () => ['g1'],
+    schoolIdsOfRegionAssignment: async () => ['s1', 's3'],
     ...over,
   };
 }
@@ -60,29 +61,39 @@ describe('ReportScopeResolver: every role reports only inside its own scope (den
     }
   });
 
-  it('Governorate, Center and Village managers are DENIED while no authoritative assignment exists (the production adapter answers undefined)', async () => {
-    const production = new ReportScopeResolver(new PublicReportScopeSources({
-      organizations: { listAdministeredOrganizationIds: async () => ['org1'] },
-      schools: { listManagedSchoolIds: async () => ['s1'] },
-      collectors: { listActiveSchoolIds: async () => ['s1'] },
-      groups: { listCurrentGroupIdsOfTeacherUser: async () => ['g1'] },
-      students: { listChildrenOfParentUser: async () => ({ items: [], total: 0 }) } as never,
-    }));
+  it('retired administrative roles (Governorate, Center, Village manager) have NO report access: only REGION_MANAGER exists', async () => {
+    const r = new ReportScopeResolver(sources());
     for (const role of ['GOVERNORATE_MANAGER', 'CENTER_MANAGER', 'VILLAGE_MANAGER']) {
-      expect(await production.resolve({ userId: U, activeRole: role })).toEqual({ kind: 'NONE', reason: 'GEOGRAPHIC_ASSIGNMENT_UNAVAILABLE' });
-      for (const type of REPORT_TYPES) expect(await codeOfAsync(production.authorize({ userId: U, activeRole: role }, type))).toBe('REPORT_NOT_ALLOWED');
+      expect(await r.resolve({ userId: U, activeRole: role })).toEqual({ kind: 'NONE', reason: 'ROLE_HAS_NO_REPORT_ACCESS' });
+      for (const type of REPORT_TYPES) expect(await codeOfAsync(r.authorize({ userId: U, activeRole: role }, type))).toBe('REPORT_NOT_ALLOWED');
     }
   });
 
-  it('once an authoritative assignment exists the intended geographic scope applies per level, and an empty assignment still denies', async () => {
-    const seen: string[] = [];
-    const r = new ReportScopeResolver(sources({ geographicAreasOfManager: async (_u, level) => { seen.push(level); return ['a1', 'a1', 'a2']; } }));
-    expect(await r.resolve({ userId: U, activeRole: 'GOVERNORATE_MANAGER' })).toEqual({ kind: 'GEOGRAPHIC', level: 'GOVERNORATE', areaIds: ['a1', 'a2'] });
-    expect(await r.resolve({ userId: U, activeRole: 'CENTER_MANAGER' })).toMatchObject({ level: 'CENTER' });
-    expect(await r.resolve({ userId: U, activeRole: 'VILLAGE_MANAGER' })).toMatchObject({ level: 'VILLAGE' });
-    expect(seen).toEqual(['GOVERNORATE', 'CENTER', 'VILLAGE']);
-    const empty = new ReportScopeResolver(sources({ geographicAreasOfManager: async () => [] }));
-    expect(await empty.resolve({ userId: U, activeRole: 'CENTER_MANAGER' })).toEqual({ kind: 'NONE', reason: 'NO_CURRENT_ASSIGNMENT' });
+  it('a REGION_MANAGER reports ONLY on the schools of the ACTIVE assignment (organization INTERSECT area), de-duplicated, never merged across assignments', async () => {
+    const asked: string[] = [];
+    const r = new ReportScopeResolver(sources({ schoolIdsOfRegionAssignment: async (_u, assignmentId) => { asked.push(assignmentId); return ['s1', 's1', 's3']; } }));
+    expect(await r.resolve({ userId: U, activeRole: 'REGION_MANAGER', activeEntityId: 'assignment-1' })).toEqual({ kind: 'SCHOOLS', schoolIds: ['s1', 's3'] });
+    expect(asked).toEqual(['assignment-1']);
+    for (const type of REPORT_TYPES) expect(await r.authorize({ userId: U, activeRole: 'REGION_MANAGER', activeEntityId: 'assignment-1' }, type)).toEqual({ kind: 'SCHOOLS', schoolIds: ['s1', 's3'] });
+  });
+
+  it('a REGION_MANAGER without an active entity, or whose assignment resolves to nothing, has NO scope (never everything)', async () => {
+    const r = new ReportScopeResolver(sources());
+    expect(await r.resolve({ userId: U, activeRole: 'REGION_MANAGER', activeEntityId: null })).toEqual({ kind: 'NONE', reason: 'NO_ACTIVE_ENTITY' });
+    expect(await r.resolve({ userId: U, activeRole: 'REGION_MANAGER' })).toEqual({ kind: 'NONE', reason: 'NO_ACTIVE_ENTITY' });
+    const revoked = new ReportScopeResolver(sources({ schoolIdsOfRegionAssignment: async () => [] }));
+    expect(await revoked.resolve({ userId: U, activeRole: 'REGION_MANAGER', activeEntityId: 'gone' })).toEqual({ kind: 'NONE', reason: 'NO_CURRENT_ASSIGNMENT' });
+  });
+
+  it('the active ENTITY narrows every entity-bound role: one organization, one school, one school of a teacher; no entity means no scope', async () => {
+    const r = new ReportScopeResolver(sources({ organizationIdsOfAdmin: async () => ['org1', 'org2'], schoolIdsOfManager: async () => ['s1', 's2'], groupIdsOfTeacherInSchool: async (_u, schoolId) => [`g-of-${schoolId}`] }));
+    expect(await r.resolve({ userId: U, activeRole: 'ORGANIZATION_MANAGER', activeEntityId: 'org2' })).toEqual({ kind: 'ORGANIZATIONS', organizationIds: ['org2'] });
+    expect(await r.resolve({ userId: U, activeRole: 'ORGANIZATION_MANAGER', activeEntityId: 'org-not-mine' })).toEqual({ kind: 'NONE', reason: 'NO_CURRENT_ASSIGNMENT' });
+    expect(await r.resolve({ userId: U, activeRole: 'SCHOOL_MANAGER', activeEntityId: 's2' })).toEqual({ kind: 'SCHOOLS', schoolIds: ['s2'] });
+    expect(await r.resolve({ userId: U, activeRole: 'TEACHER', activeEntityId: 's2' })).toEqual({ kind: 'GROUPS', groupIds: ['g-of-s2'] });
+    for (const role of ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER', 'REGION_MANAGER']) {
+      expect(await r.resolve({ userId: U, activeRole: role, activeEntityId: null })).toEqual({ kind: 'NONE', reason: 'NO_ACTIVE_ENTITY' });
+    }
   });
 
   it('a role with no current assignment gets NO scope (never "everything")', async () => {
@@ -113,7 +124,7 @@ describe('ReportScopeResolver: every role reports only inside its own scope (den
 
 describe('the report availability matrix', () => {
   it('lists exactly the approved roles and report types (deny by default for everything else)', () => {
-    expect(Object.keys(REPORT_AVAILABILITY).sort()).toEqual(['CENTER_MANAGER', 'GOVERNORATE_MANAGER', 'ORGANIZATION_MANAGER', 'PARENT', 'SCHOOL_MANAGER', 'SUBSCRIPTION_COLLECTOR', 'TEACHER', 'VILLAGE_MANAGER']);
+    expect(Object.keys(REPORT_AVAILABILITY).sort()).toEqual(['ORGANIZATION_MANAGER', 'PARENT', 'REGION_MANAGER', 'SCHOOL_MANAGER', 'SUBSCRIPTION_COLLECTOR', 'TEACHER']);
     expect(REPORT_TYPES).toHaveLength(12);
     expect(REPORT_AVAILABILITY.SUBSCRIPTION_COLLECTOR).toEqual(['PAYMENT']);
     expect(REPORT_AVAILABILITY.TEACHER).not.toContain('PAYMENT');
@@ -170,7 +181,8 @@ describe('PublicReportScopeSources reads through the owning modules only', () =>
       organizations: { listAdministeredOrganizationIds: async () => ['o'] },
       schools: { listManagedSchoolIds: async () => ['s'] },
       collectors: { listActiveSchoolIds: async (u: string) => (u === 'collector' ? ['active-school'] : []) },
-      groups: { listCurrentGroupIdsOfTeacherUser: async () => ['g'] },
+      groups: { listCurrentGroupIdsOfTeacherUser: async () => ['g'], findScopeById: async () => undefined } as never,
+      regions: { listSchoolIdsInScope: async (_u: string, a: string) => (a === 'live' ? ['s9'] : []) },
       students: {
         listChildrenOfParentUser: async (_u: string, input: { page: { page: number } }) => {
           calls.push(input.page.page);
@@ -182,6 +194,7 @@ describe('PublicReportScopeSources reads through the owning modules only', () =>
     expect(calls).toEqual([1, 2]);
     expect(await sourcesFromPublic.schoolIdsOfCollector('collector')).toEqual(['active-school']);
     expect(await sourcesFromPublic.schoolIdsOfCollector('ended-link-user')).toEqual([]);
-    expect(await sourcesFromPublic.geographicAreasOfManager('x', 'CENTER')).toBeUndefined();
+    expect(await sourcesFromPublic.schoolIdsOfRegionAssignment('x', 'live')).toEqual(['s9']);
+    expect(await sourcesFromPublic.schoolIdsOfRegionAssignment('x', 'revoked')).toEqual([]);
   });
 });

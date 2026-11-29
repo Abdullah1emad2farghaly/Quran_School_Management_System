@@ -15,6 +15,11 @@ export interface TeacherDto {
   readonly updatedAt: Date;
 }
 
+/** A Teacher as listed for a school: everything of `TeacherDto` plus the ACTIVE groups they teach in THAT school (0 when none). */
+export interface TeacherListItemDto extends TeacherDto {
+  readonly groupsCount: number;
+}
+
 export interface TeacherSchoolLinkDto {
   readonly id: string;
   readonly teacherId: string;

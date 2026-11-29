@@ -25,6 +25,9 @@ export class InMemoryParentRepository implements ParentRepository {
     const row = this.rows.get(id);
     return row ? Parent.rehydrate(row) : undefined;
   }
+  async listUserIdsByOrganization(organizationId: string, _tx?: TransactionContext): Promise<string[]> {
+    return [...this.rows.values()].filter((r) => r.organizationId === organizationId).map((r) => r.userId);
+  }
   async findByUserId(userId: string, _tx?: TransactionContext): Promise<Parent | undefined> {
     for (const row of this.rows.values()) if (row.userId === userId) return Parent.rehydrate(row);
     return undefined;

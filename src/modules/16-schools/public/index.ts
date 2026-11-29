@@ -23,10 +23,11 @@ export {
 } from '../application/services/organization-registration-service';
 export { registerSchoolAuthorization, SchoolPermissions, SCHOOL_TARGET_TYPE, type SchoolAuthorizationDeps } from '../application/services/school-authorization';
 export { ApplicantAccountResolver } from '../application/services/applicant-account-resolver';
-export { createOrganizationRouter, ORGANIZATION_LIST_SPEC, type OrganizationRouterDeps } from '../presentation/http/organization-routes';
+export { createOrganizationRouter, ORGANIZATION_LIST_SPEC, ORGANIZATION_USERS_SPEC, type OrganizationRouterDeps } from '../presentation/http/organization-routes';
 export { createOrganizationHandlers, type OrganizationHandlerService } from '../presentation/http/organization-handlers';
 export type { SchoolDto, SchoolManagerAssignmentDto } from '../application/dto/school-dto';
 export type { SchoolRepository, SchoolListQuery, SchoolSortKey, SchoolStatusHistoryEntry, SchoolGpsHistoryEntry } from '../application/ports/school-repository';
+export type { AdministrativeUnitPort, AdministrativeHierarchyPort, AdministrativeUnitDescriber, AdministrativeUnitReference } from '../application/ports/administrative-unit-port';
 export type { SchoolManagerRepository } from '../application/ports/school-manager-repository';
 export type { SchoolCodeSequence } from '../application/ports/school-code-sequence';
 export { SCHOOL_STATUSES, canTransitionSchoolStatus, isSchoolStatus, type SchoolStatus } from '../domain/value-objects/school-status';
@@ -63,3 +64,14 @@ export { SequelizeSchoolManagerRepository } from '../infrastructure/persistence/
 export { SequelizeSchoolCodeSequence } from '../infrastructure/persistence/sequelize/repositories/sequelize-school-code-sequence';
 export { organizationApiDoc } from '../presentation/http/organization.openapi';
 export { schoolApiDoc } from '../presentation/http/school.openapi';
+
+// Region Manager assignments and the shared Role + Entity + Scope answer for school-scoped modules.
+export { OrganizationUserService, matchesUserSearch, foldName, type OrganizationUserDto, type OrganizationUserLink, type OrganizationUserSource, type OrganizationUserServiceDeps } from '../application/services/organization-user-service';
+export { RegionManagerService, type RegionManagerServiceDeps, type EffectiveRegionAssignment } from '../application/services/region-manager-service';
+export { SchoolManagementAccess, entityAllowsSchool, type ActingContext, type SchoolManagementQuery, type SchoolManagementAccessDeps } from '../application/services/school-management-access';
+export type { RegionManagerRepository } from '../application/ports/region-manager-repository';
+export type { RegionManagerAssignmentDto } from '../application/dto/region-manager-dto';
+export { RegionManagerAssignment } from '../domain/entities/region-manager-assignment';
+export { InMemoryRegionManagerRepository } from '../infrastructure/services/in-memory-region-manager-repository';
+export { SequelizeRegionManagerRepository } from '../infrastructure/persistence/sequelize/repositories/sequelize-region-manager-repository';
+export type { RegionManagerHandlerService } from '../presentation/http/region-manager-handlers';

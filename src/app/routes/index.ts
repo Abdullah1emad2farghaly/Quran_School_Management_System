@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { requirePermission } from '../../config/authorization';
 import { requireAuthentication, requireAuthenticationAllowingPasswordChange, getSessionService } from '../../config/sessions';
-import { getOrganizationRegistrationService, getSchoolService, PUBLIC_SUBMISSION_RATE_LIMIT } from '../../config/schools';
+import { getOrganizationUserService } from '../../config/organization-users';
+import { getOrganizationRegistrationService, getRegionManagerService, getSchoolService, PUBLIC_SUBMISSION_RATE_LIMIT } from '../../config/schools';
+import { getAdministrativeGeographyService } from '../../config/administrative-geography';
 import { getGeographyService } from '../../config/geography';
-import { getOrganizationService } from '../../config/organization';
+import { getOrganizationLookupForLegacyGeography } from '../../config/unified-address';
 import { getParentService } from '../../config/parents';
 import { getTeacherService } from '../../config/teachers';
 import { getStudentService } from '../../config/students';
@@ -26,6 +28,7 @@ import { getPasswordRecoveryService } from '../../config/password-recovery';
 import { createAuthRouter } from '../../modules/10-sessions-jwt/public';
 import { createRecoveryRouter } from '../../modules/11-otp-password-recovery/public';
 import { createGeographyRouter } from '../../modules/14-geography/public';
+import { createAdministrativeUnitRouter, createCountryRouter } from '../../modules/41-administrative-geography/public';
 import { createOrganizationRouter, createPublicSubmissionRateLimiter, createSchoolRouter } from '../../modules/16-schools/public';
 import { createParentRouter } from '../../modules/17-parents/public';
 import { createTeacherRouter } from '../../modules/18-teachers/public';
@@ -53,12 +56,16 @@ export const API_BASE_PATH = '/api/v1';
 export function buildApiRouter(): Router {
   const router = Router();
   router.use('/health', healthRouter);
-  router.use('/geography', createGeographyRouter({ getGeography: getGeographyService, getOrganizations: getOrganizationService }));
+  router.use('/geography', createGeographyRouter({ getGeography: getGeographyService, getOrganizations: getOrganizationLookupForLegacyGeography }));
+  router.use('/countries', createCountryRouter({ getService: getAdministrativeGeographyService }));
+  router.use('/administrative-units', createAdministrativeUnitRouter({ getService: getAdministrativeGeographyService }));
   router.use('/auth/password-recovery', createRecoveryRouter({ getService: getPasswordRecoveryService }));
   router.use(
     '/organizations',
     createOrganizationRouter({
       getService: getOrganizationRegistrationService,
+      getRegionManagers: getRegionManagerService,
+      getOrganizationUsers: getOrganizationUserService,
       requireAuthentication,
       requirePermission,
       publicSubmissionLimit: createPublicSubmissionRateLimiter(PUBLIC_SUBMISSION_RATE_LIMIT),
@@ -68,6 +75,7 @@ export function buildApiRouter(): Router {
     '/schools',
     createSchoolRouter({
       getService: getSchoolService,
+      getUnitDescriber: getAdministrativeGeographyService,
       requireAuthentication,
       requirePermission,
       publicSubmissionLimit: createPublicSubmissionRateLimiter(PUBLIC_SUBMISSION_RATE_LIMIT),

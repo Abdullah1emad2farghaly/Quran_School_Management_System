@@ -13,10 +13,10 @@ export async function createGroupsHarness() {
   const groupRepo = new InMemoryGroupRepository();
   const t = await createStudentsHarness({ extraStores: [groupRepo] });
 
-  const groups = new GroupService({ groups: groupRepo, schools: t.service, teachers: t.teachers, students: t.students, unitOfWork: t.unitOfWork, outbox: t.h.outbox, clock: t.h.clock });
+  const groups = new GroupService({ groups: groupRepo, schools: t.service, teachers: t.teachers, students: t.students, unitOfWork: t.unitOfWork, outbox: t.h.outbox, clock: t.h.clock, access: t.access });
   t.useGroupGuard(groups);
   t.useGroupAccess(groups);
-  registerGroupAuthorization({ policies: t.policies, resolvers: t.resolvers, groups, schools: t.service, parents: t.parents, teachers: t.teachers });
+  registerGroupAuthorization({ policies: t.policies, resolvers: t.resolvers, groups, access: t.access, parents: t.parents, teachers: t.teachers });
   const archivedHandler = createStudentArchivedHandler(() => groups);
 
   let phone = 5000;

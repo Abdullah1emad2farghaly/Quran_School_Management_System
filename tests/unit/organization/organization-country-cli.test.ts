@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { AppError } from '../../../src/modules/00-shared-kernel/public';
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE } from '../../../src/app/cli/bootstrap-main-admin-cli';
-import { EGYPT_COUNTRY_CODE, parseOrganizationArgs, runOrganizationCountryStep } from '../../../src/app/cli/bootstrap-organization-cli';
+import { EGYPT_ISO2, parseOrganizationArgs, runOrganizationCountryStep } from '../../../src/app/cli/bootstrap-organization-cli';
 
 const EGYPT_ID = '0b6f7e0e-2b6a-4a57-9a4e-6f1d2c3b4a51';
 const FRANCE_ID = '5d1c8f3a-7c9b-4e21-8b0a-1a2b3c4d5e6f';
-const egypt = { id: EGYPT_ID, level: 'COUNTRY', code: 'CNT-000001', name: 'مصر', status: 'ACTIVE', parentId: null, kind: null };
-const france = { id: FRANCE_ID, level: 'COUNTRY', code: 'CNT-000002', name: 'France', status: 'ACTIVE', parentId: null, kind: null };
+const egypt = { id: EGYPT_ID, iso2: 'EG', name: 'مصر' };
+const france = { id: FRANCE_ID, iso2: 'FR', name: 'France' };
 
 interface Options {
   org?: { code: string; countryId: string | null } | null;
@@ -29,10 +29,7 @@ function run(options: Options = {}) {
       getMainOrganization: async () => org as never,
       assignMainOrganizationCountry: async (id: unknown) => (calls.assign.push(id), (options.assign ?? (async () => ({ changed: true })))(id)) as never,
     },
-    geography: {
-      listCountries: async () => countries,
-      getCountry: async (id: string) => (countries as { id: string }[]).find((c) => c.id === id) as never,
-    },
+    countries: { listActive: async () => countries },
     describeCode: (c) => (c === 'ORGANIZATION_COUNTRY_ALREADY_SET' ? 'The country is already set.' : undefined),
     out: (l) => out.push(l),
     err: (l) => err.push(l),
@@ -50,13 +47,13 @@ describe('parseOrganizationArgs', () => {
 });
 
 describe('organization country step', () => {
-  it('resolves CNT-000001 to the countries primary key and stores THAT, after a confirmation', async () => {
+  it('resolves EG to the administrative country primary key and stores THAT, after a confirmation', async () => {
     const r = run();
     expect(await r.done).toBe(EXIT_OK);
     expect(r.calls.confirm).toBe(1);
     expect(r.calls.assign).toEqual([EGYPT_ID]); // the id (UUID), never the code
-    expect(r.calls.assign).not.toContain(EGYPT_COUNTRY_CODE);
-    expect(r.out.join('\n')).toContain('country assigned: CNT-000001 (مصر)');
+    expect(r.calls.assign).not.toContain(EGYPT_ISO2);
+    expect(r.out.join('\n')).toContain('country assigned: EG (مصر)');
   });
 
   it('--yes skips only the confirmation: the same checks and the same assignment', async () => {
@@ -83,7 +80,7 @@ describe('organization country step', () => {
     const r = run({ org: { code: 'ORG-000001', countryId: EGYPT_ID }, interactive: false });
     expect(await r.done).toBe(EXIT_OK);
     expect(r.calls.assign).toEqual([]);
-    expect(r.out.join('\n')).toContain('already CNT-000001');
+    expect(r.out.join('\n')).toContain('already EG');
   });
 
   it('never overwrites a different existing country: reports the conflict and stops (also with --yes)', async () => {
@@ -105,20 +102,11 @@ describe('organization country step', () => {
     expect(r.calls.assign).toEqual([]);
   });
 
-  it('stops, with --yes too, when CNT-000001 does not exist (geography not seeded)', async () => {
+  it('stops, with --yes too, when EG does not exist (administrative geography not seeded)', async () => {
     const r = run({ countries: [], yes: true });
     expect(await r.done).toBe(EXIT_FAILED);
     expect(r.calls.assign).toEqual([]);
-    expect(r.err.join('\n')).toContain('seed:geography');
-  });
-
-  it('stops, with --yes too, when CNT-000001 is not Egypt or is not ACTIVE', async () => {
-    const renamed = run({ countries: [{ ...egypt, name: 'Egypt' }], yes: true });
-    expect(await renamed.done).toBe(EXIT_FAILED);
-    expect(renamed.calls.assign).toEqual([]);
-    const inactive = run({ countries: [{ ...egypt, status: 'INACTIVE' }], yes: true });
-    expect(await inactive.done).toBe(EXIT_FAILED);
-    expect(inactive.calls.assign).toEqual([]);
+    expect(r.err.join('\n')).toContain('seed:administrative-geography');
   });
 
   it('reports an application error with its code and an unexpected one by name only', async () => {

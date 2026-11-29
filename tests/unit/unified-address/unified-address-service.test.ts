@@ -155,7 +155,7 @@ describe('UnifiedAddressService.describeStoredParentAddress', () => {
 describe('organization-based country (many organizations)', () => {
   it('uses the country of THAT organization: the same governorate is valid for one organization and refused for another', async () => {
     const s = await setup();
-    const frenchOrg = await s.organizations.createOrganization({ name: 'École', countryId: s.france.id, governorateId: s.paris.id });
+    const frenchOrg = await s.organizations.createOrganization({ name: 'École', countryId: s.france.id, administrativeUnitId: '77777777-7777-4777-8777-777777777777' });
     expect(await s.service.validateParentAddress({ organizationId: frenchOrg.id, governorateId: s.paris.id })).toMatchObject({ governorateName: 'Paris' });
     expect(await codeOf(s.service.validateParentAddress({ organizationId: frenchOrg.id, governorateId: s.minya.id }))).toBe('PARENT_ADDRESS_COUNTRY_MISMATCH');
     expect(await codeOf(s.service.validateParentAddress({ organizationId: s.org.id, governorateId: s.paris.id }))).toBe('PARENT_ADDRESS_COUNTRY_MISMATCH');

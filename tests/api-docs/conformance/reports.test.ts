@@ -543,10 +543,10 @@ describe('Module 38 endpoints conform to their OpenAPI documentation (real respo
     const managerA = await t.newSchoolManager(schoolA.id);
     const managerB = await t.newSchoolManager(schoolB.id);
     const group = await t.newGroup(schoolA.id, managerA.id, 'حلقة الفجر');
-    const address = { kind: 'raw', text: 'المنيا / سمالوط / برمشا' } as const;
+    const address = { villageName: 'برمشا' } as const;
     const parentPhone = '01010002001';
-    const parent = (await t.parents.registerParent({ schoolId: schoolA.id, name: 'أحمد محمد علي', phone: parentPhone, address }, managerA.id)).parent;
-    const otherParent = (await t.parents.registerParent({ schoolId: schoolB.id, name: 'خالد سعيد علي', phone: '01010002002', address }, managerB.id)).parent;
+    const parent = (await t.parents.registerParent({ schoolId: schoolA.id, name: 'أحمد محمد علي', phone: parentPhone, ...address }, managerA.id)).parent;
+    const otherParent = (await t.parents.registerParent({ schoolId: schoolB.id, name: 'خالد سعيد علي', phone: '01010002002', ...address }, managerB.id)).parent;
     const omar = await t.registerStudent(schoolA.id, parent.id, managerA.id, { joinDate: '2026-09-01', fullName: 'عمر أحمد محمد' });
     const ziad = await t.registerStudent(schoolA.id, parent.id, managerA.id, { joinDate: '2026-09-01', fullName: 'زياد أحمد محمد' });
     await t.groups.assignStudent(group.id, omar.id, managerA.id);
@@ -656,7 +656,7 @@ describe('Module 38 endpoints conform to their OpenAPI documentation (real respo
     const managerB = await t.newSchoolManager(schoolB.id);
     const group = await t.newGroup(schoolA.id, managerA.id, 'حلقة الفجر');
     const parentPhone = '01010002001';
-    const parent = (await t.parents.registerParent({ schoolId: schoolA.id, name: 'أحمد محمد علي', phone: parentPhone, address: { kind: 'raw', text: 'المنيا / سمالوط / برمشا' } }, managerA.id)).parent;
+    const parent = (await t.parents.registerParent({ schoolId: schoolA.id, name: 'أحمد محمد علي', phone: parentPhone, villageName: 'برمشا' }, managerA.id)).parent;
     const ahmed = await t.registerStudent(schoolA.id, parent.id, managerA.id, { joinDate: '2026-09-01', fullName: 'أحمد أحمد محمد' });
     const bilal = await t.registerStudent(schoolA.id, parent.id, managerA.id, { joinDate: '2026-09-01', fullName: 'بلال أحمد محمد' });
     const ziad = await t.registerStudent(schoolA.id, parent.id, managerA.id, { joinDate: '2026-09-01', fullName: 'زياد أحمد محمد' });

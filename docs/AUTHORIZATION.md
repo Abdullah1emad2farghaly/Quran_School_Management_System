@@ -72,3 +72,6 @@ Unit: `tests/unit/authorization` (registries, deny-by-default matrix, scope/owne
 
 ## Remaining dependencies
 Scope resolvers and permissions arrive with the owning modules: Organization/Geography/Schools (13, 14, 16), Parents (17), Teachers (18), Groups (20), Subscriptions/Payments (33, 34). Open decisions: `docs/AUTHORIZATION-MATRIX.md`, section 4.
+
+## Entity in the decision (0.65.0)
+`AuthorizationRequest.activeEntityId` (from the verified session) is forwarded to every scope resolver (`ScopeQuery.activeEntityId`). `AuthorizationService` is configured with `entityBoundRoles` (organization manager, region manager, school manager, teacher): on a session, such a role without a valid active entity is denied with the new reason `ENTITY_NOT_SELECTED`; `undefined` (no session) is not gated. The engine does not interpret the id: the module that owns the entity validates it against current data. See `docs/REGION-MANAGER.md`.

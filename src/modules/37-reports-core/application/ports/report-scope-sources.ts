@@ -1,5 +1,3 @@
-import type { GeographicLevel } from '../../domain/value-objects/report-scope';
-
 /**
  * What the scope resolver needs to know about a user's CURRENT assignments. Each port is read through the owning module's public contract by an adapter in the composition root;
  * Module 37 itself reads no table and imports no service of another module. Every method answers from stored assignments (never from anything the client sent).
@@ -15,9 +13,11 @@ export interface ReportScopeSources {
   groupIdsOfTeacher(userId: string): Promise<string[]>;
   /** The Parent's own linked children (Module 19). */
   studentIdsOfParent(userId: string): Promise<string[]>;
+  /** The groups a Teacher currently teaches INSIDE one school (the school the session acts in). */
+  groupIdsOfTeacherInSchool(userId: string, schoolId: string): Promise<string[]>;
   /**
-   * The geographic areas assigned to a Governorate / Center / Village manager. The role codes exist but NO assignment is stored by any module yet, so the production adapter answers `undefined`
-   * ("not available") and the resolver denies. When an owner-approved assignment exists, only this adapter changes.
+   * The schools of a Region Manager's ACTIVE assignment: the schools of the assignment's organization inside its administrative unit and descendants (Module 16, hierarchy from
+   * Module 41). Empty when the assignment is not the caller's, revoked, or its organization is inactive.
    */
-  geographicAreasOfManager(userId: string, level: GeographicLevel): Promise<string[] | undefined>;
+  schoolIdsOfRegionAssignment(userId: string, assignmentId: string): Promise<string[]>;
 }

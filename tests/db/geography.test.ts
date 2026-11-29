@@ -43,6 +43,8 @@ async function inRollback(work: (tx: TransactionContext, q: Q) => Promise<void>)
       await sequelize.query('DELETE FROM organization_admins', { transaction: transaction });
       // organizations reference countries and the governorate (RESTRICT): detach them inside this always-rolled-back transaction only.
       await sequelize.query('UPDATE organizations SET village_name = NULL, center_name = NULL, governorate_id = NULL, country_id = NULL', { transaction });
+      // administrative countries link to Module 14 countries through legacy_country_id (RESTRICT): detach them too (rolled back with the transaction).
+      await sequelize.query('UPDATE administrative_countries SET legacy_country_id = NULL', { transaction });
       for (const table of ['villages', 'centers', 'governorates', 'countries']) await sequelize.query(`DELETE FROM ${table}`, { transaction });
       for (const table of ['countries', 'governorates', 'centers', 'villages']) {
         const left = await q<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`);

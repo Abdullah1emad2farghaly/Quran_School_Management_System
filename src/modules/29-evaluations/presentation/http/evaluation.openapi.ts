@@ -20,6 +20,9 @@ const scoreSchema = s.object(
     score: s.number({ minimum: 0, maximum: 10, description: 'From 0.00 to 10.00, two decimal places.', example: 8.5 }),
     memorizationAssignmentId: s.uuid({ nullable: true, description: 'The Memorization assignment this score is associated with (always set for MEMORIZATION; set for PERFORMANCE and TAJWEED when one applies), else null.' }),
     revisionAssignmentId: s.uuid({ nullable: true, description: 'The Revision assignment this score is associated with (always set for REVISION; set for PERFORMANCE and TAJWEED when one applies), else null.' }),
+    // The two objects below are present only in the READ responses (student list, session) and only when the matching id is set.
+    memorizationAssignment: ref('MemorizationAssignment'),
+    revisionAssignment: ref('RevisionAssignment'),
   },
   ['category', 'score', 'memorizationAssignmentId', 'revisionAssignmentId'],
 );
@@ -105,7 +108,7 @@ export const evaluationApiDoc: ModuleApiDoc = {
   operations: [
     op({
       method: 'get', path: '/students/:id', operationId: 'listStudentEvaluations', summary: 'A student\'s evaluations',
-      description: 'A paginated list of the student\'s evaluations (current scores and the note), by the session\'s start, newest first by default. Read access: the **School Manager** of the student\'s school and the student\'s own **Parent** (linked children only). The Parent never sees previous values or modification details (none are stored). The Organization Manager and the geographic managers read through the future Reports module, not here. A Student has no login.',
+      description: 'A paginated list of the student\'s evaluations (current scores and the note; each score also carries the assignment itself, `memorizationAssignment` / `revisionAssignment`, beside its id whenever the id is set), by the session\'s start, newest first by default. Read access: the **School Manager** of the student\'s school and the student\'s own **Parent** (linked children only). The Parent never sees previous values or modification details (none are stored). The Organization Manager and the geographic managers read through the future Reports module, not here. A Student has no login.',
       authorization: readAuth(['SCHOOL_MANAGER', 'PARENT'], 'SCHOOL_MANAGER: the student\'s school. PARENT: only their own linked children.', 'Authorization Engine permission with the role-aware MANAGEMENT/STUDENT scope resolver (Module 19), which answers true only on positive proof for the role being checked.', EvaluationPermissions.READ_STUDENT),
       pathParams: { id: { description: 'The student id.', example: STUDENT_ID, schema: s.uuid() } },
       query: listQueryParameters(EVALUATION_LIST_SPEC),
@@ -114,7 +117,7 @@ export const evaluationApiDoc: ModuleApiDoc = {
     }),
     op({
       method: 'get', path: '/sessions/:id', operationId: 'getSessionEvaluations', summary: 'The evaluations of a session',
-      description: 'The evaluations recorded for a session. Only students with an evaluation are listed. Read access: the **School Manager** of the school and the **Teacher assigned to the session**.',
+      description: 'The evaluations recorded for a session. Only students with an evaluation are listed. Each score also carries the assignment itself (`memorizationAssignment` / `revisionAssignment`, in its current state) beside its `...AssignmentId`, whenever the id is set. Read access: the **School Manager** of the school and the **Teacher assigned to the session**.',
       authorization: readAuth(['SCHOOL_MANAGER', 'TEACHER'], 'SCHOOL_MANAGER: the school. TEACHER: the ACTIVE group they teach; the application further requires that the session is assigned to them.', 'Authorization Engine permission with the MANAGEMENT/GROUP scope resolver (Module 20), then the application check (the session\'s Teacher or the school\'s School Manager).', EvaluationPermissions.READ_SESSION),
       pathParams: idParam,
       success: { status: 200, description: 'The session\'s evaluations.', data: ref('SessionEvaluations'), example: { sessionId: SESSION_ID, evaluations: [evaluationExample()] } },

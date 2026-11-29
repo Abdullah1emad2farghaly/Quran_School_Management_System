@@ -1,5 +1,7 @@
 # Unified Address (Module 15): Parent Address
 
+> **Since 0.64.0 the Parent Address no longer uses the Governorate / Center / Village validation described below.** A Parent's address follows the school's Module 41 administrative unit plus a free-text `villageName`; Modules 17 and 36 call only `normalizeAddressText` from this module. The governorate validators (`validateParentAddress`, `validateRawParentAddress`) remain implemented and tested but are no longer used by any production flow.
+
 Pure application logic: **no tables, no migration, no endpoints, no permissions, no events**. It normalizes, parses and validates a **Parent Address** (Master Specification §28). The Parents module (17) owns the persistence and history of a Parent's address and calls this module. School addresses are **not** handled here.
 
 ## Parent Address

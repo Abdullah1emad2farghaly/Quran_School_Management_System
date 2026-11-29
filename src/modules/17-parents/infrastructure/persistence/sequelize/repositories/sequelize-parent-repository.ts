@@ -19,9 +19,7 @@ interface ParentRow {
 interface AddressRow {
   id: string;
   parentId: string;
-  governorateId: string;
-  governorateName: string;
-  centerName: string | null;
+  administrativeUnitId: string | null;
   villageName: string | null;
   createdBy: string;
   createdAt: Date | string;
@@ -33,7 +31,7 @@ const SELECT = `
          p.created_at AS createdAt, p.updated_at AS updatedAt, p.version
     FROM parents p`;
 const SELECT_ADDRESS = `
-  SELECT id, parent_id AS parentId, governorate_id AS governorateId, governorate_name AS governorateName, center_name AS centerName,
+  SELECT id, parent_id AS parentId, administrative_unit_id AS administrativeUnitId,
          village_name AS villageName, created_by AS createdBy, created_at AS createdAt, ended_at AS endedAt
     FROM parent_addresses`;
 const SORT_COLUMN = { createdAt: 'p.created_at' } as const;
@@ -70,6 +68,10 @@ export class SequelizeParentRepository implements ParentRepository {
   async findById(id: string, tx?: TransactionContext): Promise<Parent | undefined> {
     return (await this.find(`${SELECT} WHERE p.id = :value`, id, tx))[0];
   }
+  async listUserIdsByOrganization(organizationId: string, tx?: TransactionContext): Promise<string[]> {
+    const rows = await this.db.query<{ userId: string }>('SELECT user_id AS userId FROM parents WHERE organization_id = :organizationId', { replacements: { organizationId }, type: QueryTypes.SELECT, transaction: sequelizeTransactionOf(tx) ?? null });
+    return rows.map((r) => r.userId);
+  }
   async findByUserId(userId: string, tx?: TransactionContext): Promise<Parent | undefined> {
     return (await this.find(`${SELECT} WHERE p.user_id = :value`, userId, tx))[0];
   }
@@ -99,8 +101,8 @@ export class SequelizeParentRepository implements ParentRepository {
 
   async insertAddress(e: ParentAddressEntry, tx: TransactionContext): Promise<void> {
     await this.db.query(
-      `INSERT INTO parent_addresses (id, parent_id, governorate_id, governorate_name, center_name, village_name, created_by, created_at, ended_at, active)
-       VALUES (:id, :parentId, :governorateId, :governorateName, :centerName, :villageName, :createdBy, :createdAt, NULL, 1)`,
+      `INSERT INTO parent_addresses (id, parent_id, administrative_unit_id, village_name, created_by, created_at, ended_at, active)
+       VALUES (:id, :parentId, :administrativeUnitId, :villageName, :createdBy, :createdAt, NULL, 1)`,
       { replacements: { ...e }, transaction: sequelizeTransactionOf(tx) ?? null },
     );
   }
@@ -165,9 +167,7 @@ export class SequelizeParentRepository implements ParentRepository {
     return {
       id: r.id,
       parentId: r.parentId,
-      governorateId: r.governorateId,
-      governorateName: r.governorateName,
-      centerName: r.centerName,
+      administrativeUnitId: r.administrativeUnitId,
       villageName: r.villageName,
       createdBy: r.createdBy,
       createdAt: asDate(r.createdAt),

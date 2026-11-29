@@ -1,3 +1,5 @@
+import type { AssignmentDto as MemorizationAssignmentDto } from '../../../27-memorization/public';
+import type { AssignmentDto as RevisionAssignmentDto } from '../../../28-revision/public';
 import type { Evaluation } from '../../domain/entities/evaluation';
 import type { EvaluationCategory } from '../../domain/value-objects/evaluation-rules';
 
@@ -6,6 +8,10 @@ export interface EvaluationScoreDto {
   readonly score: number;
   readonly memorizationAssignmentId: string | null;
   readonly revisionAssignmentId: string | null;
+  /** The Memorization assignment itself (current state), beside its id. Set only on the READS (student list, session) and only when the id is set. */
+  readonly memorizationAssignment?: MemorizationAssignmentDto;
+  /** The Revision assignment itself (current state), beside its id. Set only on the READS and only when the id is set. */
+  readonly revisionAssignment?: RevisionAssignmentDto;
 }
 
 /**
@@ -33,6 +39,21 @@ export const toEvaluationDto = (evaluation: Evaluation): EvaluationDto => {
     note: s.note, recordedAt: s.recordedAt,
   };
 };
+
+/** The same evaluations with each score's assignment objects attached (the reads). An assignment that no longer resolves is simply left out; its id stays. */
+export const withAssignments = (
+  dtos: readonly EvaluationDto[],
+  memorization: ReadonlyMap<string, MemorizationAssignmentDto>,
+  revision: ReadonlyMap<string, RevisionAssignmentDto>,
+): EvaluationDto[] =>
+  dtos.map((e) => ({
+    ...e,
+    scores: e.scores.map((x) => {
+      const m = x.memorizationAssignmentId ? memorization.get(x.memorizationAssignmentId) : undefined;
+      const r = x.revisionAssignmentId ? revision.get(x.revisionAssignmentId) : undefined;
+      return { ...x, ...(m ? { memorizationAssignment: m } : {}), ...(r ? { revisionAssignment: r } : {}) };
+    }),
+  }));
 
 export type EvaluationOutcome = 'RECORDED' | 'UPDATED' | 'UNCHANGED';
 

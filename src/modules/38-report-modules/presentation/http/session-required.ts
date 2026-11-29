@@ -9,5 +9,5 @@ import type { ReportRequester } from '../../../37-reports-core/public';
  */
 export function reportRequesterOf(req: Request): ReportRequester {
   if (!req.auth) throw new AppError('AUTHENTICATION_REQUIRED', 'UNAUTHENTICATED');
-  return { userId: req.auth.userId, activeRole: req.auth.activeRole ?? '' };
+  return { userId: req.auth.userId, activeRole: req.auth.activeRole ?? '', activeEntityId: req.auth.activeEntityId };
 }

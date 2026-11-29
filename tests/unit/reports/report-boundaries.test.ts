@@ -34,9 +34,10 @@ describe('Module 37 boundaries (first slice)', () => {
     expect(/router\.(get|post|put|patch|delete)\(|\bSELECT\b|\bINSERT\b|QueryTypes|createTable/i.test(code)).toBe(false);
   });
 
-  it('the scope adapter reads other modules only through their public contracts and has no geographic assignment source of its own', () => {
+  it('the scope adapter reads other modules only through their public contracts and has no geographic assignment source of its own (Region Manager scope comes from Module 16)', () => {
     const adapter = readFileSync(path.join(root, 'infrastructure/services/public-report-scope-sources.ts'), 'utf8');
-    expect(adapter).toMatch(/async geographicAreasOfManager\([^)]*\)[^{]*\{\s*return undefined;/);
+    expect(adapter).not.toMatch(/geographicAreasOfManager/); // no geographic assignment source of its own: Region Manager scope comes from Module 16's public contract
+    expect(adapter).toMatch(/regions\.listSchoolIdsInScope\(/);
     const specs = [...adapter.matchAll(/from '([^']+)'/g)].map((m) => m[1]!);
     expect(specs.filter((spec) => /\/\d{2}-[a-z-]+\//.test(spec) && !/\/\d{2}-[a-z-]+\/public$/.test(spec))).toEqual([]);
   });

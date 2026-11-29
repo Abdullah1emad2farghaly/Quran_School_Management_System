@@ -17,7 +17,8 @@ function build(assignments: { admin?: string[]; manager?: string[]; collector?: 
     schoolIdsOfCollector: async () => assignments.collector ?? [],
     groupIdsOfTeacher: async () => ['group-1'],
     studentIdsOfParent: async () => ['student-1'],
-    geographicAreasOfManager: async () => undefined,
+    groupIdsOfTeacherInSchool: async () => [],
+    schoolIdsOfRegionAssignment: async () => [],
   };
   const queries: Array<{ kind: string; query: unknown }> = [];
   const payments: PaymentReportSources = {

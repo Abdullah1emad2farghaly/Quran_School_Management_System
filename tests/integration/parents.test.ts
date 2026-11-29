@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { AUTH, PARENTS, createParentsApi } from '../helpers/parents-api-harness';
 
 const PHONE = '01001234567';
-const body = (schoolId: string, over: Record<string, unknown> = {}) => ({ schoolId, name: 'أحمد محمد علي', phone: PHONE, address: 'المنيا / سمالوط / برمشا', ...over });
+const body = (schoolId: string, over: Record<string, unknown> = {}) => ({ schoolId, name: 'أحمد محمد علي', phone: PHONE, villageName: 'برمشا', ...over });
 
 async function setup() {
   const api = await createParentsApi();
@@ -26,16 +26,15 @@ describe('POST /parents', () => {
     expect(JSON.stringify(res.body)).not.toMatch(/password|hash/i);
   });
 
-  it('accepts the address as structured fields too, and refuses both or neither', async () => {
-    const { app, t, authA, schoolA } = await setup();
-    const fields = { governorateId: t.gov.id, centerName: 'سمالوط' };
-    const ok = await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { address: undefined, addressFields: fields }));
-    expect(ok.status).toBe(201);
-    const both = await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { phone: '01002222222', addressFields: fields }));
-    expect(both.status).toBe(400);
-    expect(both.body.error.code).toBe('PARENT_ADDRESS_REQUIRED');
-    const none = await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { phone: '01003333333', address: undefined }));
-    expect(none.body.error.code).toBe('PARENT_ADDRESS_REQUIRED');
+  it('the address follows the school: the unit comes from the school, only the village / locality is typed, and it is optional', async () => {
+    const { app, authA, schoolA } = await setup();
+    const withVillage = await request(app).post(PARENTS).set(authA).send(body(schoolA.id));
+    expect(withVillage.status).toBe(201);
+    expect(withVillage.body.data.parent.address).toMatchObject({ administrativeUnitId: schoolA.administrativeUnitId, villageName: 'برمشا' });
+    const without = await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { phone: '01002222222', villageName: undefined }));
+    expect(without.status).toBe(201);
+    expect(without.body.data.parent.address).toMatchObject({ administrativeUnitId: schoolA.administrativeUnitId, villageName: null });
+    for (const removed of ['governorateId', 'governorateName', 'centerName']) expect(without.body.data.parent.address).not.toHaveProperty(removed);
   });
 
   it('validates the input (400) before authorization decisions leak anything', async () => {
@@ -44,7 +43,7 @@ describe('POST /parents', () => {
     expect((await request(app).post(PARENTS).set(authA).send(body('not-a-uuid'))).status).toBe(400);
     expect((await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { name: 'أحمد محمد' }))).body.error.code).toBe('INVALID_PARENT_NAME');
     expect((await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { name: 'أحمد محمد علي حسن' }))).body.error.code).toBe('INVALID_PARENT_NAME');
-    expect((await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { address: 'مكان / سمالوط' }))).body.error.code).toBe('PARENT_ADDRESS_GOVERNORATE_NOT_FOUND');
+    expect((await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { villageName: 123 }))).status).toBe(400); // the locality must be text
   });
 
   it('denies: no token (401), a manager of ANOTHER school, the organization manager and a Parent (403)', async () => {
@@ -100,7 +99,7 @@ describe('the Parent\'s first login (mandatory password change, enforced by the 
 
     const own = await request(app).get(`${PARENTS}/me`).set(parentAuth);
     expect(own.status).toBe(200);
-    expect(own.body.data).toMatchObject({ id: parentId, name: 'أحمد محمد علي', phone: '+201001234567', address: { governorateName: 'المنيا' } });
+    expect(own.body.data).toMatchObject({ id: parentId, name: 'أحمد محمد علي', phone: '+201001234567', address: { villageName: 'برمشا' } });
 
     // a Parent has no management permission: not even over their own record by id
     expect((await request(app).get(`${PARENTS}/${parentId}`).set(parentAuth)).status).toBe(403);
@@ -141,10 +140,10 @@ describe('GET/PATCH/DELETE of a school\'s Parents', () => {
     expect((await request(app).get(`${PARENTS}/00000000-0000-4000-8000-000000000000`).set(authA)).status).toBe(403);
     expect((await request(app).get(`${PARENTS}/not-a-uuid`).set(authA)).status).toBe(400);
 
-    const patched = await request(app).patch(`${PARENTS}/${id}`).set(authA).send({ address: 'المنيا / مطاي' });
+    const patched = await request(app).patch(`${PARENTS}/${id}`).set(authA).send({ villageName: 'مطاي' });
     expect(patched.status).toBe(200);
-    expect(patched.body.data).toMatchObject({ name: 'أحمد محمد علي', address: { centerName: 'مطاي', villageName: null }, phone: '+201001234567' });
-    expect((await t.parents.listAddressHistory(id)).map((h) => h.centerName)).toEqual(['سمالوط', 'مطاي']);
+    expect(patched.body.data).toMatchObject({ name: 'أحمد محمد علي', address: { villageName: 'مطاي' }, phone: '+201001234567' });
+    expect((await t.parents.listAddressHistory(id)).map((h) => h.villageName)).toEqual(['برمشا', 'مطاي']);
     expect((await request(app).patch(`${PARENTS}/${id}`).set(authA).send({})).body.error.code).toBe('PARENT_UPDATE_EMPTY');
     // the personal name is the account's canonical name: it cannot be changed through the Parents API
     expect((await request(app).patch(`${PARENTS}/${id}`).set(authA).send({ name: 'محمود خالد سعيد' })).body.error.code).toBe('PARENT_UPDATE_EMPTY');

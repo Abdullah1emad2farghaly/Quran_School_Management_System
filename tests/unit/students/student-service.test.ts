@@ -20,7 +20,7 @@ describe('registering a Student', () => {
     const s = await t.registerStudent(school.id, parent.id, manager.id, { nationalId: NATIONAL_ID });
     expect(s).toMatchObject({ schoolId: school.id, organizationId: t.org.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, status: 'ACTIVE' });
     expect(s.joinDate).toBe(businessDateOf(t.h.clock.now()));
-    expect(s.address).toMatchObject({ governorateName: parent.address!.governorateName, centerName: 'سمالوط', villageName: 'برمشا' });
+    expect(s.address).toMatchObject({ administrativeUnitId: parent.address!.administrativeUnitId, villageName: 'برمشا' });
     expect((await t.students.listHistory(s.id)).map((h) => [h.action, h.actorId, h.newStatus])).toEqual([['REGISTERED', manager.id, 'ACTIVE']]);
     const events = t.h.store.messages.filter((m) => m.aggregateType === 'Student');
     expect(events.map((e) => e.eventType)).toEqual(['StudentRegistered']);
@@ -37,9 +37,9 @@ describe('registering a Student', () => {
   it('stores the address nowhere: it is the Parent\'s CURRENT address and follows a Parent address change', async () => {
     const { t, school, manager, parent } = await setup();
     const s = await t.registerStudent(school.id, parent.id, manager.id);
-    expect(JSON.stringify([...t.studentRepo.rows.values()])).not.toMatch(/سمالوط|المنيا/);
-    await t.parents.updateParent(parent.id, { address: { kind: 'raw', text: 'المنيا / مطاي' } }, manager.id);
-    expect((await t.students.getStudent(s.id)).address).toMatchObject({ centerName: 'مطاي', villageName: null });
+    expect(JSON.stringify([...t.studentRepo.rows.values()])).not.toMatch(/برمشا|مطاي/);
+    await t.parents.updateParent(parent.id, { villageName: 'مطاي' }, manager.id);
+    expect((await t.students.getStudent(s.id)).address).toMatchObject({ villageName: 'مطاي' });
   });
 
   it('enforces the name: at least three parts and the Parent\'s first and second names as parts 2 and 3', async () => {
@@ -81,7 +81,7 @@ describe('registering a Student', () => {
     const foreignSchool = await t.newSchool('مدرسة أخرى', org2.id);
     const foreignManager = await t.newSchoolManager(foreignSchool.id, org2.id);
     expect(await codeOf(t.registerStudent(foreignSchool.id, parent.id, foreignManager.id))).toBe('STUDENT_PARENT_NOT_LINKED_TO_SCHOOL'); // another organization
-    await t.parents.registerParent({ schoolId: school2.id, name: PARENT_NAME, phone: '01010001001', address: { kind: 'raw', text: 'المنيا' } }, manager2.id); // reuse -> linked to school 2 too
+    await t.parents.registerParent({ schoolId: school2.id, name: PARENT_NAME, phone: '01010001001', villageName: 'برمشا' }, manager2.id); // reuse -> linked to school 2 too
     expect(t.studentRepo.rows.size).toBe(0);
   });
 
@@ -89,7 +89,7 @@ describe('registering a Student', () => {
     const { t, school, manager, parent } = await setup();
     const school2 = await t.newSchool('مدرسة ثانية');
     const manager2 = await t.newSchoolManager(school2.id);
-    await t.parents.registerParent({ schoolId: school2.id, name: PARENT_NAME, phone: '01010001001', address: { kind: 'raw', text: 'المنيا' } }, manager2.id);
+    await t.parents.registerParent({ schoolId: school2.id, name: PARENT_NAME, phone: '01010001001', villageName: 'برمشا' }, manager2.id);
     expect((await t.registerStudent(school.id, parent.id, manager.id)).schoolId).toBe(school.id);
     expect((await t.registerStudent(school2.id, parent.id, manager2.id)).schoolId).toBe(school2.id);
     expect(await codeOf(t.parents.removeSchoolLink(parent.id, school2.id, manager2.id))).toBe('PARENT_HAS_STUDENTS_IN_SCHOOL'); // has a student: refused
@@ -248,7 +248,7 @@ describe('Module 17 unlink guard (Parent-to-School link) with the REAL Students 
     const { t, school, manager, parent } = await setup();
     const school2 = await t.newSchool('مدرسة ثانية');
     const manager2 = await t.newSchoolManager(school2.id);
-    await t.parents.registerParent({ schoolId: school2.id, name: PARENT_NAME, phone: '01010001001', address: { kind: 'raw', text: 'المنيا' } }, manager2.id);
+    await t.parents.registerParent({ schoolId: school2.id, name: PARENT_NAME, phone: '01010001001', villageName: 'برمشا' }, manager2.id);
     await t.registerStudent(school2.id, parent.id, manager2.id);
     expect((await t.parents.removeSchoolLink(parent.id, school.id, manager.id)).isActive).toBe(false);
     expect(await t.parents.isLinkedToSchool(parent.id, school2.id)).toBe(true);

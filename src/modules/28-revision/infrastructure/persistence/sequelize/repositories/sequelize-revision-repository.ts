@@ -109,6 +109,12 @@ export class SequelizeRevisionRepository implements RevisionRepository {
     return rows[0] ? toAssignment(rows[0]) : undefined;
   }
 
+  async findAssignmentsByIds(ids: readonly string[], tx?: TransactionContext): Promise<RevisionAssignment[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db.query<AssignmentRow>(`${ASSIGNMENT_SELECT} WHERE id IN (:ids)`, { replacements: { ids: [...ids] }, type: QueryTypes.SELECT, transaction: this.t(tx) });
+    return rows.map(toAssignment);
+  }
+
   async listAssignmentsDefinedInSession(sessionId: string, tx?: TransactionContext): Promise<RevisionAssignment[]> {
     const rows = await this.db.query<AssignmentRow>(`${ASSIGNMENT_SELECT} WHERE defined_in_session_id = :sessionId ORDER BY created_at ASC, id ASC`, { replacements: { sessionId }, type: QueryTypes.SELECT, transaction: this.t(tx) });
     return rows.map(toAssignment);

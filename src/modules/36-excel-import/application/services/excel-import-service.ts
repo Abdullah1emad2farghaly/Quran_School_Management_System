@@ -253,7 +253,7 @@ export class ExcelImportService {
             parentId = known.id;
             result.parentsReused++;
           } else {
-            parentId = (await parents.registerParent({ schoolId, name: row.parentName, phone: row.parentPhone, address: { kind: 'raw', text: row.parentAddress } }, actorId, tx)).parent.id;
+            parentId = (await parents.registerParent({ schoolId, name: row.parentName, phone: row.parentPhone, villageName: row.parentAddress }, actorId, tx)).parent.id;
             if (known) result.parentsReused++;
             else result.parentsCreated++;
           }

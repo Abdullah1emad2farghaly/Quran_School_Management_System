@@ -13,6 +13,8 @@ export interface RevisionRepository {
   /** Writes the new range/status of an assignment AND appends its history entry, together. */
   applyAssignmentChange(assignment: RevisionAssignment, entry: AssignmentHistoryEntry, tx: TransactionContext): Promise<void>;
   findAssignment(id: string, tx?: TransactionContext): Promise<RevisionAssignment | undefined>;
+  /** Several assignments in ONE query (a read for the Evaluations lists: no N+1). Unknown ids are simply absent. */
+  findAssignmentsByIds(ids: readonly string[], tx?: TransactionContext): Promise<RevisionAssignment[]>;
   listAssignmentsDefinedInSession(sessionId: string, tx?: TransactionContext): Promise<RevisionAssignment[]>;
   /** ACTIVE assignments of a group (any defining session). */
   listActiveAssignmentsOfGroup(groupId: string, tx?: TransactionContext): Promise<RevisionAssignment[]>;

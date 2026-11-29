@@ -4,7 +4,7 @@ import { SCHOOL_TARGET_TYPE } from '../../../src/modules/16-schools/public';
 import { createParentsHarness } from '../../helpers/parents-harness';
 
 const NAME = 'أحمد محمد علي';
-const ADDRESS = { kind: 'raw', text: 'المنيا / سمالوط' } as const;
+const ADDRESS = { villageName: 'برمشا' } as const;
 
 /**
  * One account, several roles: the scope of each role stays the scope of ITS OWN assignments. Adding a role never widens another role's reach.
@@ -23,7 +23,7 @@ describe('multi-role accounts and Parent scope', () => {
     expect(await can(ParentPermissions.CREATE, { type: SCHOOL_TARGET_TYPE, id: schoolB.id })).toBe(false); // organization role grants no Parent permission
     expect(await can(ParentPermissions.LIST, { type: SCHOOL_TARGET_TYPE, id: schoolB.id })).toBe(false);
 
-    const { parent } = await t.parents.registerParent({ schoolId: schoolA.id, name: 'محمود خالد سعيد', phone: '01001234567', address: ADDRESS }, t.orgAdmin.id);
+    const { parent } = await t.parents.registerParent({ schoolId: schoolA.id, name: 'محمود خالد سعيد', phone: '01001234567', ...ADDRESS }, t.orgAdmin.id);
     expect(await can(ParentPermissions.READ, { type: PARENT_TARGET_TYPE, id: parent.id })).toBe(true); // linked to the school they manage
     const otherManager = await t.newSchoolManager(schoolB.id);
     expect((await t.engine.authorize({ userId: otherManager.id, permission: ParentPermissions.READ, target: { type: PARENT_TARGET_TYPE, id: parent.id } })).allowed).toBe(false);
@@ -36,7 +36,7 @@ describe('multi-role accounts and Parent scope', () => {
     await t.service.assignSchoolManager({ schoolId: school.id, userId: person.id, actorId: t.orgAdmin.id });
     const accounts = t.h.users.rows.size;
 
-    const result = await t.parents.registerParent({ schoolId: school.id, name: NAME, phone: person.phone, address: ADDRESS }, person.id);
+    const result = await t.parents.registerParent({ schoolId: school.id, name: NAME, phone: person.phone, ...ADDRESS }, person.id);
 
     expect(result.accountCreated).toBe(false);
     expect(t.h.users.rows.size).toBe(accounts);

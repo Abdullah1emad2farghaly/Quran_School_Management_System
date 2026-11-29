@@ -3,7 +3,7 @@ import { createParentsHarness } from '../../helpers/parents-harness';
 import { ParentPermissions, PARENT_TARGET_TYPE } from '../../../src/modules/17-parents/public';
 import { SCHOOL_TARGET_TYPE } from '../../../src/modules/16-schools/public';
 
-const ADDRESS = { kind: 'raw', text: 'المنيا / سمالوط' } as const;
+const ADDRESS = { villageName: 'برمشا' } as const;
 
 async function setup() {
   const t = await createParentsHarness();
@@ -11,7 +11,7 @@ async function setup() {
   const schoolB = await t.newSchool('مدرسة ب');
   const managerA = await t.newSchoolManager(schoolA.id);
   const managerB = await t.newSchoolManager(schoolB.id);
-  const parent = await t.parents.registerParent({ schoolId: schoolA.id, name: 'أحمد محمد علي', phone: '01001234567', address: ADDRESS }, managerA.id);
+  const parent = await t.parents.registerParent({ schoolId: schoolA.id, name: 'أحمد محمد علي', phone: '01001234567', ...ADDRESS }, managerA.id);
   const allowed = async (userId: string, permission: string, target?: { type: string; id: string }) =>
     (await t.engine.authorize({ userId, permission, ...(target ? { target } : {}) })).allowed;
   return { t, schoolA, schoolB, managerA, managerB, parent: parent.parent, allowed };
@@ -36,7 +36,7 @@ describe('Parent permissions (deny by default, approved grants only)', () => {
 
   it('a Parent linked to two schools is reachable by the manager of EITHER; ending a link removes only that school\'s access', async () => {
     const { t, schoolA, schoolB, managerA, managerB, parent, allowed } = await setup();
-    await t.parents.registerParent({ schoolId: schoolB.id, name: 'أحمد محمد علي', phone: '01001234567', address: ADDRESS }, managerB.id);
+    await t.parents.registerParent({ schoolId: schoolB.id, name: 'أحمد محمد علي', phone: '01001234567', ...ADDRESS }, managerB.id);
     const onParent = { type: PARENT_TARGET_TYPE, id: parent.id };
     expect(await allowed(managerA.id, ParentPermissions.READ, onParent)).toBe(true);
     expect(await allowed(managerB.id, ParentPermissions.READ, onParent)).toBe(true);

@@ -19,6 +19,11 @@ export interface AuthorizationRequest {
    * count. When it is ABSENT (non-HTTP callers such as system jobs, which have no session) every active role of the user is a candidate, as before.
    */
   readonly activeRole?: RoleCode | null;
+  /**
+   * The entity the session acts in (`req.auth.activeEntityId`), forwarded to scope resolvers. Absent for non-HTTP callers. The engine does not interpret it:
+   * the module that owns the entity validates it against current data on every call.
+   */
+  readonly activeEntityId?: string | null;
 }
 
 /**

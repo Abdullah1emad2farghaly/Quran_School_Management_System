@@ -17,7 +17,6 @@ import { getSchoolService } from './schools';
 import { getStudentService } from './students';
 import { getTeacherService } from './teachers';
 import { getGroupService } from './groups';
-import { getUnifiedAddressService } from './unified-address';
 
 let service: ExcelImportService | undefined;
 
@@ -37,7 +36,6 @@ export function getExcelImportService(): ExcelImportService {
         students: getStudentService(),
         groups: getGroupService(),
         schedules: getGroupScheduleService(),
-        address: getUnifiedAddressService(),
       }),
       reader: new ExcelJsWorkbookReader(),
       writer: new ExcelJsWorkbookWriter(),

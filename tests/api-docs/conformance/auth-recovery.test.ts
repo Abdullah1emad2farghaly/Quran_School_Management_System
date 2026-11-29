@@ -4,16 +4,16 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { registerAllErrorMessages } from '../../../src/app/bootstrap/register-error-messages';
 import { errorHandler, notFoundHandler } from '../../../src/app/middleware/error-handler.middleware';
 import { requestContextMiddleware } from '../../../src/app/middleware/request-context.middleware';
-import { createAuthRouter, createRequireAuthentication } from '../../../src/modules/10-sessions-jwt/public';
+import { createAuthRouter, createRequireAuthentication, type ActiveEntityResolver } from '../../../src/modules/10-sessions-jwt/public';
 import { createRecoveryRouter } from '../../../src/modules/11-otp-password-recovery/public';
 import { createRecoveryHarness, e164 } from '../../helpers/recovery-harness';
 import { ApiConformance } from '../support/conformance';
 
 const base = '/api/v1/auth';
 
-function build() {
+function build(options: Parameters<typeof createRecoveryHarness>[0] = {}) {
   registerAllErrorMessages();
-  const h = createRecoveryHarness();
+  const h = createRecoveryHarness(options);
   const app = express();
   app.use(requestContextMiddleware);
   app.use(express.json());
@@ -151,8 +151,31 @@ describe('Modules 10 and 11 endpoints conform to their OpenAPI documentation (re
     api.conforms(await request(app).post(`${base}/switch-role`).set(bearer).send({ role: 'TEACHER' })); // 401 revoked session
   });
 
+  it('switch-entity: success and error responses (the answers carry the entity context)', async () => {
+    const entities: ActiveEntityResolver = {
+      entityKindOf: (role) => (role === 'SCHOOL_MANAGER' ? 'SCHOOL' : null),
+      listAvailable: async () => [
+        { id: '8f1c2d34-5a6b-4c7d-8e9f-0a1b2c3d4e5f', kind: 'SCHOOL', organizationId: '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10', administrativeUnitId: null },
+        { id: '9a4e1c27-6b3d-4f58-a2e0-7c1b5d8f3a64', kind: 'SCHOOL', organizationId: '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10', administrativeUnitId: null },
+      ],
+    };
+    const { app, h } = build({ entities });
+    const u = await h.createUser({ role: 'SCHOOL_MANAGER' });
+    const login = api.conforms(await request(app).post(`${base}/login`).send({ phone: u.phone, password: u.password }));
+    expect(login.body.data).toMatchObject({ activeEntity: null, selectionRequired: true, autoSelected: false });
+    const bearer = { Authorization: `Bearer ${login.body.data.accessToken}` };
+    const chosen = api.conforms(await request(app).post(`${base}/switch-entity`).set(bearer).send({ entityId: '9a4e1c27-6b3d-4f58-a2e0-7c1b5d8f3a64' }));
+    expect(chosen.body.data).toMatchObject({ activeEntity: { id: '9a4e1c27-6b3d-4f58-a2e0-7c1b5d8f3a64' }, selectionRequired: false, schoolId: '9a4e1c27-6b3d-4f58-a2e0-7c1b5d8f3a64' });
+    api.conforms(await request(app).post(`${base}/switch-entity`).set(bearer).send({ entityId: '9a4e1c27-6b3d-4f58-a2e0-7c1b5d8f3a64' })); // idempotent
+    api.conforms(await request(app).post(`${base}/switch-entity`).set(bearer).send({})); // 400
+    api.conforms(await request(app).post(`${base}/switch-entity`).set(bearer).send({ entityId: '00000000-0000-4000-8000-000000000000' })); // 403 ENTITY_NOT_AVAILABLE
+    api.conforms(await request(app).post(`${base}/switch-entity`).send({ entityId: '9a4e1c27-6b3d-4f58-a2e0-7c1b5d8f3a64' })); // 401
+    await request(app).post(`${base}/logout`).set(bearer);
+    api.conforms(await request(app).post(`${base}/switch-entity`).set(bearer).send({ entityId: '9a4e1c27-6b3d-4f58-a2e0-7c1b5d8f3a64' })); // 401 revoked session
+  });
+
   it('exercised every documented operation of Modules 10 and 11', () => {
-    expect(api.operationCount('10')).toBe(8);
+    expect(api.operationCount('10')).toBe(9);
     expect(api.operationCount('11')).toBe(3);
     api.assertAllExercised('10');
     api.assertAllExercised('11');

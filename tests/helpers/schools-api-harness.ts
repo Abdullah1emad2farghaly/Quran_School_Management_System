@@ -17,12 +17,16 @@ import { GeographyNode, GeographyService, InMemoryGeographyRepository } from '..
 import { UnifiedAddressService } from '../../src/modules/15-unified-address/public';
 import {
   InMemorySchoolCodeSequence,
+  InMemoryRegionManagerRepository,
   InMemorySchoolManagerRepository,
+  RegionManagerService,
+  SchoolManagementAccess,
   InMemorySchoolRepository,
   OrganizationRegistrationService,
   SchoolService,
   registerSchoolAuthorization,
 } from '../../src/modules/16-schools/public';
+import { AdministrativeGeographyService, InMemoryAdministrativeGeographyRepository, SeedCountryGeography, type CountrySeedModule } from '../../src/modules/41-administrative-geography/public';
 import { createSessionHarness } from './session-harness';
 
 const tx = {} as TransactionContext;
@@ -78,7 +82,6 @@ export async function createSchoolsApiHarness(options: { extraStores?: readonly 
 
   const geoRepo = new InMemoryGeographyRepository();
   const geography = new GeographyService(geoRepo);
-  const address = new UnifiedAddressService({ geography, organizations });
   let n = 0;
   const add = async (level: 'COUNTRY' | 'GOVERNORATE' | 'CENTER' | 'VILLAGE', name: string, parentId: string | null) => {
     const prefix = { COUNTRY: 'CNT', GOVERNORATE: 'GOV', CENTER: 'CTR', VILLAGE: 'VIL' }[level];
@@ -95,14 +98,51 @@ export async function createSchoolsApiHarness(options: { extraStores?: readonly 
   schools.managedSchoolIds = (userId) => [...managers.rows.values()].filter((r) => r.userId === userId && r.revokedAt === null).map((r) => r.schoolId);
   let passwords = 0;
   const generateApplicantPassword = () => `Gen${String(++passwords).padStart(4, '0')}Pass9`;
+  const unitRepo = new InMemoryAdministrativeGeographyRepository();
+  const unitSeed = (iso2: string, iso3: string, legacyCountryName: string): CountrySeedModule => ({
+    iso2,
+    country: { iso3, phoneCode: null, defaultLocale: 'ar', currencyCode: null, translations: [{ locale: 'ar', name: legacyCountryName }, { locale: 'en', name: iso2 }], legacyCountryName },
+    scheme: { code: 'default', name: 'default', version: 'v1' },
+    divisionTypes: [
+      { code: 'province', level: 1, isTerminal: false, translations: [{ locale: 'ar', name: 'محافظة' }, { locale: 'en', name: 'Province' }] },
+      { code: 'district', level: 2, isTerminal: false, translations: [{ locale: 'ar', name: 'قرية' }, { locale: 'en', name: 'District' }] },
+      { code: 'village', level: 3, isTerminal: true, translations: [{ locale: 'ar', name: 'قرية' }, { locale: 'en', name: 'Village' }] },
+    ],
+    rules: [{ parent: 'province', child: 'district' }, { parent: 'district', child: 'village' }, { parent: 'province', child: 'village' }],
+    units: [
+      { name: 'P1', type: 'province', children: [{ name: 'V1', type: 'village' }] },
+      // A second tree for region-scope tests: RP1 > RD1 > RV1 (village), RP1 > RD2, RP2 > RD3.
+      { name: 'RP1', type: 'province', children: [{ name: 'RD1', type: 'district', children: [{ name: 'RV1', type: 'village' }] }, { name: 'RD2', type: 'district' }] },
+      { name: 'RP2', type: 'province', children: [{ name: 'RD3', type: 'district' }] },
+    ],
+  });
+  const legacyByName = new Map([['مصر', country.id], ['France', france.id]]);
+  const unitSeeder = new SeedCountryGeography({ repository: unitRepo, unitOfWork, clock: h.clock, legacyCountries: { findCountryIdByName: async (n) => legacyByName.get(n) } });
+  await unitSeeder.run(unitSeed('ZZ', 'ZZZ', 'مصر'));
+  await unitSeeder.run(unitSeed('FR', 'FRA', 'France'));
+  const administrativeUnits = new AdministrativeGeographyService({ repository: unitRepo, clock: h.clock });
+  const unitIdOf = (name: string, iso2 = 'ZZ'): string => {
+    const countryId = [...unitRepo.countries.values()].find((c) => c.iso2 === iso2)!.id;
+    return [...unitRepo.units.values()].find((u) => u.name === name && u.countryId === countryId)!.id;
+  };
+  // Parents, students and teachers still use Module 14 governorates: their address contract sees the Module 14 country linked to the organization's Module 41 country.
+  const address = new UnifiedAddressService({
+    geography,
+    organizations: {
+      requireOrganizationCountryId: async (organizationId, transaction) => (await administrativeUnits.legacyCountryIdOf(await organizations.requireOrganizationCountryId(organizationId, transaction), transaction))!,
+    },
+  });
+  const regionRepo = new InMemoryRegionManagerRepository();
+  const regions = new RegionManagerService({ repository: regionRepo, schools, unitOfWork, outbox: h.outbox, organizations, identity: h.identity, roles: h.roles, hierarchy: administrativeUnits, clock: h.clock });
   const service = new SchoolService({
+    administrativeUnits,
+    regions,
     repository: schools,
     managers,
     codes,
     unitOfWork,
     outbox: h.outbox,
     organizations,
-    address,
     identity: h.identity,
     roles: h.roles,
     generateApplicantPassword,
@@ -110,7 +150,7 @@ export async function createSchoolsApiHarness(options: { extraStores?: readonly 
   });
   const registration = new OrganizationRegistrationService({
     organizations,
-    address,
+    administrativeUnits,
     identity: h.identity,
     roles: h.roles,
     unitOfWork,
@@ -122,17 +162,25 @@ export async function createSchoolsApiHarness(options: { extraStores?: readonly 
   const permissions = new PermissionRegistry();
   const policies = new AuthorizationPolicyRegistry(permissions);
   const resolvers = new AuthorizationResolvers();
-  registerOrganizationAuthorization({ policies, resolvers, organizations });
-  registerSchoolAuthorization({ policies, resolvers, schools: service, organizations });
+  const access = new SchoolManagementAccess({ schools: service, regions });
+  registerOrganizationAuthorization({
+    policies, resolvers, organizations,
+    delegatedCovers: async ({ userId, role, target, activeEntityId }) => role === 'REGION_MANAGER' && typeof activeEntityId === 'string' && (await regions.coversOrganization(userId, activeEntityId, target.id)),
+  });
+  registerSchoolAuthorization({ policies, resolvers, schools: service, organizations, access });
   const engine = new AuthorizationService({ identity: h.identity, roles: h.roles, permissions, policies, resolvers, logger: silent });
   const requirePermission = createRequirePermission(() => engine);
 
-  const org = await organizations.createOrganization({ name: 'Al-Noor', countryId: country.id, governorateId: gov.id });
+  const adminCountryOf = (iso2: string): string => [...unitRepo.countries.values()].find((c) => c.iso2 === iso2)!.id;
+  const adminCountry = adminCountryOf('ZZ');
+  const adminFrance = adminCountryOf('FR');
+  const defaultUnitId = unitIdOf('V1');
+  const org = await organizations.createOrganization({ name: 'Al-Noor', countryId: adminCountry, administrativeUnitId: defaultUnitId });
   /** A user (with credentials) holding ORGANIZATION_MANAGER AND linked as manager of `organizationId`. */
   const newOrgAdmin = async (organizationId: string) => {
     const user = await h.createUser({ role: 'ORGANIZATION_MANAGER' });
     await organizations.assignOrganizationAdmin({ organizationId, userId: user.id, assignedBy: null });
     return user;
   };
-  return { h, service, registration, organizations, orgRepo, schools, managers, engine, requirePermission, country, france, gov, paris, center, org, newOrgAdmin, policies, resolvers, unitOfWork, address };
+  return { regions, regionRepo, access, administrativeUnits, unitIdOf, adminCountry, adminFrance, defaultUnitId, h, service, registration, organizations, orgRepo, schools, managers, engine, requirePermission, country, france, gov, paris, center, org, newOrgAdmin, policies, resolvers, unitOfWork, address };
 }

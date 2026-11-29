@@ -4,6 +4,8 @@
 export { SessionService, type SessionServiceDeps } from '../application/services/session-service';
 export type { ActiveRoleResult, AuthResult, AuthPrincipal } from '../application/dto/auth-result';
 export type { ManagedSchoolResolver } from '../application/ports/managed-school-resolver';
+export { ENTITY_KINDS, type ActiveEntityResolver, type AvailableEntity, type EntityKind } from '../application/ports/active-entity-resolver';
+export { NO_ENTITY_CONTEXT, effectiveActiveEntity, type EntityContext } from '../domain/services/active-entity';
 export type { DeviceSessionDto, DeviceSessionListDto } from '../application/dto/device-session-dto';
 export type { SessionRepository, ActiveSessionView } from '../application/ports/session-repository';
 export type {

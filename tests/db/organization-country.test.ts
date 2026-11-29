@@ -36,10 +36,11 @@ async function inRollback(work: (tx: TransactionContext, q: Query) => Promise<vo
     if (!(error instanceof Rollback)) throw error;
   }
 }
-const addCountry = (tx: TransactionContext, id: string, code: string, name: string) =>
+/** Inserts a Module 41 administrative country (the organization's country). */
+const addCountry = (tx: TransactionContext, id: string, iso2: string, iso3: string) =>
   sequelize.query(
-    'INSERT INTO countries (id, code, name, status, created_at, updated_at) VALUES (:id, :code, :name, \'ACTIVE\', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))',
-    { replacements: { id, code, name }, transaction: sequelizeTransactionOf(tx) ?? null },
+    "INSERT INTO administrative_countries (id, iso2, iso3, default_locale, is_active, created_at, updated_at) VALUES (:id, :iso2, :iso3, 'en', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))",
+    { replacements: { id, iso2, iso3 }, transaction: sequelizeTransactionOf(tx) ?? null },
   );
 const codeOf = (p: Promise<unknown>) => p.then(() => 'NO_ERROR', (e: unknown) => (e instanceof AppError ? e.code : 'NOT_APP_ERROR'));
 const C1 = '91111111-1111-4111-8111-111111111111';
@@ -50,14 +51,14 @@ afterAll(async () => {
 });
 
 describe('organizations.country_id (migration add-organizations-country)', () => {
-  it('is a nullable CHAR(36) with the same type as countries.id and a RESTRICT foreign key to countries.id', async () => {
+  it('is a nullable CHAR(36) with the same type as administrative_countries.id and a RESTRICT foreign key to administrative_countries.id', async () => {
     const col = (table: string, column: string) =>
       sequelize.query<{ COLUMN_TYPE: string; IS_NULLABLE: string; CHARACTER_SET_NAME: string; COLLATION_NAME: string }>(
         'SELECT COLUMN_TYPE, IS_NULLABLE, CHARACTER_SET_NAME, COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table AND COLUMN_NAME = :column',
         { replacements: { table, column }, type: QueryTypes.SELECT },
       );
     const [country] = await col('organizations', 'country_id');
-    const [countryId] = await col('countries', 'id');
+    const [countryId] = await col('administrative_countries', 'id');
     expect(country?.IS_NULLABLE).toBe('YES');
     expect(country).toMatchObject({ COLUMN_TYPE: countryId?.COLUMN_TYPE, CHARACTER_SET_NAME: countryId?.CHARACTER_SET_NAME, COLLATION_NAME: countryId?.COLLATION_NAME });
     expect(country?.COLUMN_TYPE).toBe('char(36)');
@@ -69,16 +70,18 @@ describe('organizations.country_id (migration add-organizations-country)', () =>
         WHERE k.TABLE_SCHEMA = DATABASE() AND k.TABLE_NAME = 'organizations' AND k.COLUMN_NAME = 'country_id'`,
       { type: QueryTypes.SELECT },
     );
-    expect(fks).toEqual([
-      { CONSTRAINT_NAME: 'fk_organizations_country', REFERENCED_TABLE_NAME: 'countries', REFERENCED_COLUMN_NAME: 'id', DELETE_RULE: 'RESTRICT', UPDATE_RULE: 'RESTRICT' },
+    // country_id is in two constraints: its own FK to the country, and the composite (administrative_unit_id, country_id) FK to the unit.
+    expect(fks.sort((a, b) => a.CONSTRAINT_NAME.localeCompare(b.CONSTRAINT_NAME))).toEqual([
+      { CONSTRAINT_NAME: 'fk_organizations_administrative_unit', REFERENCED_TABLE_NAME: 'administrative_units', REFERENCED_COLUMN_NAME: 'country_id', DELETE_RULE: 'RESTRICT', UPDATE_RULE: 'RESTRICT' },
+      { CONSTRAINT_NAME: 'fk_organizations_country', REFERENCED_TABLE_NAME: 'administrative_countries', REFERENCED_COLUMN_NAME: 'id', DELETE_RULE: 'RESTRICT', UPDATE_RULE: 'RESTRICT' },
     ]);
   });
 });
 
 describe('OrganizationService.assignMainOrganizationCountry (MariaDB)', () => {
-  it('stores the countries PRIMARY KEY (not the code), writes one OrganizationCountryAssigned event and is idempotent', async () => {
+  it('stores the administrative_countries PRIMARY KEY (not the code), writes one OrganizationCountryAssigned event and is idempotent', async () => {
     await inRollback(async (tx, q) => {
-      await addCountry(tx, C1, 'CNT-990001', 'دولة اختبار');
+      await addCountry(tx, C1, 'QA', 'QAA');
       const service = makeService();
       const { organization } = await service.ensureMainOrganization('Al-Noor', tx);
       const first = await service.assignMainOrganizationCountry(C1, tx);
@@ -87,8 +90,8 @@ describe('OrganizationService.assignMainOrganizationCountry (MariaDB)', () => {
       expect(again.changed).toBe(false);
       const [row] = await q<{ country_id: string }>('SELECT country_id FROM organizations WHERE id = :id', { id: organization.id });
       expect(row?.country_id).toBe(C1);
-      const joined = await q<{ code: string }>('SELECT c.code FROM organizations o JOIN countries c ON c.id = o.country_id WHERE o.id = :id', { id: organization.id });
-      expect(joined).toEqual([{ code: 'CNT-990001' }]);
+      const joined = await q<{ iso2: string }>('SELECT c.iso2 FROM organizations o JOIN administrative_countries c ON c.id = o.country_id WHERE o.id = :id', { id: organization.id });
+      expect(joined).toEqual([{ iso2: 'QA' }]);
       const events = await q<{ payload: string }>(
         "SELECT payload FROM outbox_messages WHERE aggregate_type = 'Organization' AND event_type = 'OrganizationCountryAssigned' AND aggregate_id = :id",
         { id: organization.id },
@@ -101,8 +104,8 @@ describe('OrganizationService.assignMainOrganizationCountry (MariaDB)', () => {
 
   it('rejects a different country (immutable) and leaves the stored country and its event untouched', async () => {
     await inRollback(async (tx, q) => {
-      await addCountry(tx, C1, 'CNT-990001', 'دولة اختبار');
-      await addCountry(tx, C2, 'CNT-990002', 'Second test country');
+      await addCountry(tx, C1, 'QA', 'QAA');
+      await addCountry(tx, C2, 'QB', 'QBB');
       const service = makeService();
       await service.ensureMainOrganization('Al-Noor', tx);
       await service.assignMainOrganizationCountry(C1, tx);
@@ -114,8 +117,8 @@ describe('OrganizationService.assignMainOrganizationCountry (MariaDB)', () => {
 
   it('the set-once UPDATE (WHERE country_id IS NULL) cannot overwrite an assigned country', async () => {
     await inRollback(async (tx, q) => {
-      await addCountry(tx, C1, 'CNT-990001', 'دولة اختبار');
-      await addCountry(tx, C2, 'CNT-990002', 'Second test country');
+      await addCountry(tx, C1, 'QA', 'QAA');
+      await addCountry(tx, C2, 'QB', 'QBB');
       const service = makeService();
       const { organization } = await service.ensureMainOrganization('Al-Noor', tx);
       await service.assignMainOrganizationCountry(C1, tx);
@@ -129,7 +132,7 @@ describe('OrganizationService.assignMainOrganizationCountry (MariaDB)', () => {
       const service = makeService();
       await service.ensureMainOrganization('Al-Noor', tx);
       expect(await codeOf(service.assignMainOrganizationCountry('CNT-000001', tx))).toBe('ORGANIZATION_COUNTRY_INVALID');
-      // A well-formed UUID that is no countries row: rejected by the foreign key, mapped to the same code.
+      // A well-formed UUID that is no administrative_countries row: rejected by the foreign key, mapped to the same code.
       // A savepoint keeps the outer transaction usable after the failed statement.
       await sequelize.query('SAVEPOINT before_fk', { transaction: sequelizeTransactionOf(tx) ?? null });
       expect(await codeOf(service.assignMainOrganizationCountry('93333333-3333-4333-8333-333333333333', tx))).toBe('ORGANIZATION_COUNTRY_INVALID');
@@ -148,12 +151,12 @@ describe('OrganizationService.assignMainOrganizationCountry (MariaDB)', () => {
 
   it('a country that an organization uses cannot be deleted (RESTRICT)', async () => {
     await inRollback(async (tx) => {
-      await addCountry(tx, C1, 'CNT-990001', 'دولة اختبار');
+      await addCountry(tx, C1, 'QA', 'QAA');
       const service = makeService();
       await service.ensureMainOrganization('Al-Noor', tx);
       await service.assignMainOrganizationCountry(C1, tx);
       await sequelize.query('SAVEPOINT before_delete', { transaction: sequelizeTransactionOf(tx) ?? null });
-      await expect(sequelize.query('DELETE FROM countries WHERE id = :id', { replacements: { id: C1 }, transaction: sequelizeTransactionOf(tx) ?? null })).rejects.toThrow();
+      await expect(sequelize.query('DELETE FROM administrative_countries WHERE id = :id', { replacements: { id: C1 }, transaction: sequelizeTransactionOf(tx) ?? null })).rejects.toThrow();
       await sequelize.query('ROLLBACK TO SAVEPOINT before_delete', { transaction: sequelizeTransactionOf(tx) ?? null });
     });
   });

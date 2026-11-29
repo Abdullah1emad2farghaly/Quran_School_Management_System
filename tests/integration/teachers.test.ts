@@ -114,7 +114,7 @@ describe('the Teacher\'s first login: initial password and mandatory change, enf
     const { app, t, authA, schoolA } = await setup();
     // the person is first registered as a Parent (initial password + pending change), then as a Teacher of the same organization
     const parentMakerAuth = authA;
-    const parent = await request(app).post(PARENTS).set(parentMakerAuth).send({ schoolId: schoolA.id, name: NAME, phone: PHONE, address: 'المنيا / سمالوط' });
+    const parent = await request(app).post(PARENTS).set(parentMakerAuth).send({ schoolId: schoolA.id, name: NAME, phone: PHONE, villageName: 'برمشا' });
     expect(parent.status).toBe(201);
     const teacher = await request(app).post(TEACHERS).set(authA).send(body(schoolA.id));
     expect(teacher.status).toBe(201);

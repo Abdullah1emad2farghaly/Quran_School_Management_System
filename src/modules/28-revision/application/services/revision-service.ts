@@ -293,6 +293,10 @@ export class RevisionService {
     const a = await this.repo.findAssignment(assignmentId, tx);
     return a ? toAssignmentDto(a) : undefined;
   }
+  /** Several assignments by id in ONE read (current state), for the Evaluations lists; unknown ids are absent. A lookup only: it authorizes nothing and is never exposed on an endpoint. */
+  async findAssignmentsByIds(assignmentIds: readonly string[], tx?: TransactionContext): Promise<AssignmentDto[]> {
+    return (await this.repo.findAssignmentsByIds([...new Set(assignmentIds)], tx)).map(toAssignmentDto);
+  }
   async findGroupIdOfAssignment(assignmentId: string): Promise<string> {
     const a = await this.repo.findAssignment(assignmentId);
     if (!a) throw revisionError('REVISION_ASSIGNMENT_NOT_FOUND');

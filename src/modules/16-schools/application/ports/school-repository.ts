@@ -33,6 +33,17 @@ export interface SchoolListQuery {
   /** ...plus every school of these organizations (the ones the user manages). Deny by default: with neither, NOTHING is returned. */
   readonly organizationIds?: readonly string[];
   readonly statuses?: readonly SchoolStatus[];
+  /** Filter by the school's country (a Module 14 country id; a real column, no name comparison). */
+  readonly countryId?: string;
+  /**
+   * Filter by administrative unit through the foreign key. With `includeDescendants` the schools of the unit's whole subtree match, resolved by
+   * the database (a recursive query), never by loading the tree. Does NOT widen visibility: the organization / manager rules above still apply.
+   */
+  readonly administrativeUnit?: { readonly id: string; readonly includeDescendants: boolean };
+  /** ENTITY scope: when present the result is further restricted to exactly these schools (the selected school of a School Manager or Teacher). Never widens visibility. */
+  readonly schoolIds?: readonly string[];
+  /** ENTITY scope: when present the result is further restricted to the schools of this administrative unit AND its descendants (a Region Manager's assigned area). Never widens visibility. */
+  readonly scopeUnitId?: string;
   readonly sort: SchoolSortKey;
   readonly direction: 'asc' | 'desc';
   readonly page: PageRequest;

@@ -15,7 +15,7 @@ import type { RequirePermission } from '../../../src/modules/12-authorization-en
 
 const date = new Date('2026-10-13T10:00:00.000Z');
 const school = {
-  id: 's1', code: 'SC-000001', name: 'n', status: 'PENDING', organizationId: 'o', countryId: 'c', governorateId: 'g', centerName: 'مركز حر', villageName: null,
+  id: 's1', code: 'SC-000001', name: 'n', status: 'PENDING', organizationId: 'o', countryId: 'c', administrativeUnitId: 'u-1', villageName: null,
   latitude: 30, longitude: 31, gpsAccuracyMeters: 5, createdBy: 'u', applicantUserId: 'u', applicantName: 'a', decidedBy: null, decidedAt: null, rejectionReason: null, createdAt: date, updatedAt: date,
 };
 const manager = { id: 'm1', schoolId: 's1', userId: 'u', source: 'APPROVAL', assignedAt: date, assignedBy: 'admin', revokedAt: null, revokedBy: null, isActive: true };
@@ -84,7 +84,7 @@ describe('school handlers', () => {
   const body = {
     applicant: { name: 'أحمد محمد علي', phone: '01012345678' },
     organizationId: 'org-1',
-    school: { name: 'فرع', governorateId: 'g', centerName: 'مركز حر', gps: { latitude: 30, longitude: 31, accuracyMeters: 5 } },
+    school: { name: 'فرع', administrativeUnitId: 'u-1', gps: { latitude: 30, longitude: 31, accuracyMeters: 5 } },
   };
 
   it('maps the submission form to the service and never reads identity, role, organization scope or status from the body', async () => {
@@ -93,22 +93,23 @@ describe('school handlers', () => {
     await h.submitSchool({ ...body, authenticatedUserId: 'EVIL', actorId: 'EVIL', createdBy: 'EVIL', status: 'ACTIVE', roles: ['MAIN_ADMIN'] });
     expect(calls[0]).toEqual({
       method: 'submitSchool',
-      args: [{ applicant: body.applicant, organizationId: 'org-1', name: 'فرع', countryId: undefined, governorateId: 'g', centerName: 'مركز حر', villageName: null, gps: body.school.gps }],
+      args: [{ applicant: body.applicant, organizationId: 'org-1', name: 'فرع', countryId: undefined, administrativeUnitId: 'u-1', villageName: null, gps: body.school.gps }],
     });
     await h.submitSchool(body, 'session-user');
     expect(calls[1]!.args[0]).toMatchObject({ authenticatedUserId: 'session-user', name: 'فرع' });
     // a school is created by an authenticated organization manager: the actor comes from the session argument
     await h.createSchool('manager', { organizationId: 'org-1', actorId: 'EVIL', school: { ...body.school, countryId: 'c1' } });
-    expect(calls[2]!.args[0]).toMatchObject({ actorId: 'manager', organizationId: 'org-1', countryId: 'c1', name: 'فرع', centerName: 'مركز حر', villageName: null });
+    expect(calls[2]!.args[0]).toMatchObject({ actorId: 'manager', organizationId: 'org-1', countryId: 'c1', name: 'فرع', administrativeUnitId: 'u-1', villageName: null });
   });
 
-  it('answers a submission with the school and the applicant id only (no password or account detail), with the free-text address and no type', async () => {
+  it('answers a submission with the school and the applicant id only (no password or account detail), with the administrative-unit address and no type', async () => {
     const { service } = fakeService();
     const result = await createSchoolHandlers(() => service).submitSchool(body);
     expect(result.applicant).toEqual({ userId: 'u', accountCreated: true });
     expect(JSON.stringify(result)).not.toContain('LEAK');
     expect(result.school).toMatchObject({ id: 's1', code: 'SC-000001', gps: { latitude: 30, longitude: 31, accuracyMeters: 5 }, createdAt: '2026-10-13T10:00:00.000Z', decidedAt: null });
-    expect(JSON.stringify(result.school)).toContain('مركز حر');
+    expect(result.school).toMatchObject({ administrativeUnitId: 'u-1' });
+    for (const gone of ['governorateId', 'centerName']) expect(JSON.stringify(result.school)).not.toContain(gone);
     for (const removed of ['"type"', 'parentSchoolId', 'centerId', 'villageId']) expect(JSON.stringify(result.school)).not.toContain(removed);
   });
 
@@ -172,6 +173,7 @@ describe('school route registration (the endpoint inventory and its protection b
         'POST /:id/reactivate',
         'POST /:id/reject',
         'POST /submissions',
+        'PUT /:id/administrative-unit',
         'PUT /:id/manager',
       ].sort(),
     );
@@ -195,6 +197,7 @@ describe('school route registration (the endpoint inventory and its protection b
       'POST /:id/deactivate': SchoolPermissions.DEACTIVATE,
       'POST /:id/reactivate': SchoolPermissions.REACTIVATE,
       'PATCH /:id/gps': SchoolPermissions.CORRECT_GPS,
+      'PUT /:id/administrative-unit': SchoolPermissions.SET_ADMINISTRATIVE_UNIT,
       'PUT /:id/manager': SchoolPermissions.ASSIGN_MANAGER,
       'DELETE /:id/manager': SchoolPermissions.REVOKE_MANAGER,
     };
@@ -216,12 +219,12 @@ describe('school route registration (the endpoint inventory and its protection b
   });
 
   it('exposes no other state-changing route', () => {
-    expect(routes.filter((r) => /^(POST|PUT|PATCH|DELETE)/.test(r.key)).length).toBe(9);
+    expect(routes.filter((r) => /^(POST|PUT|PATCH|DELETE)/.test(r.key)).length).toBe(10); // 9 + PUT /:id/administrative-unit
   });
 });
 
 describe('organization handlers and route registration', () => {
-  const org = { id: 'o1', code: 'ORG-000002', name: 'n', status: 'ACTIVE', countryId: 'c', governorateId: 'g', centerName: 'مركز', villageName: null, createdAt: date, updatedAt: date };
+  const org = { id: 'o1', code: 'ORG-000002', name: 'n', status: 'ACTIVE', countryId: 'c', administrativeUnitId: 'u-1', villageName: null, createdAt: date, updatedAt: date };
   const fake = () => {
     const calls: { method: string; args: unknown[] }[] = [];
     const rec = (method: string, result: unknown) => async (...args: unknown[]) => (calls.push({ method, args }), result);
@@ -238,17 +241,17 @@ describe('organization handlers and route registration', () => {
     const h = createOrganizationHandlers(() => service);
     const result = await h.register({
       applicant: { name: 'أحمد محمد علي', phone: '01012345678' },
-      organization: { name: 'دار', countryId: 'c', governorateId: 'g', centerName: 'ct' },
+      organization: { name: 'دار', administrativeUnitId: 'u-1' },
       authenticatedUserId: 'EVIL',
       roles: ['MAIN_ADMIN'],
     });
     expect(calls[0]!.args[0]).toEqual({
       applicant: { name: 'أحمد محمد علي', phone: '01012345678' },
-      organization: { name: 'دار', countryId: 'c', governorateId: 'g', centerName: 'ct', villageName: null },
+      organization: { name: 'دار', administrativeUnitId: 'u-1', villageName: null },
     });
     expect(result.applicant).toEqual({ userId: 'u', accountCreated: true });
     expect(JSON.stringify(result)).not.toContain('LEAK');
-    expect(result.organization).toMatchObject({ id: 'o1', countryId: 'c', address: { governorateId: 'g', centerName: 'مركز', villageName: null }, createdAt: '2026-10-13T10:00:00.000Z' });
+    expect(result.organization).toMatchObject({ id: 'o1', countryId: 'c', address: { administrativeUnitId: 'u-1', villageName: null }, createdAt: '2026-10-13T10:00:00.000Z' });
     await h.register({ applicant: {}, organization: {} }, 'session-user');
     expect(calls[1]!.args[0]).toMatchObject({ authenticatedUserId: 'session-user' });
   });

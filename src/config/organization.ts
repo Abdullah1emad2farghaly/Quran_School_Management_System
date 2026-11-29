@@ -3,6 +3,7 @@ import { OrganizationService, SequelizeOrganizationAdminRepository, SequelizeOrg
 import { getAuthorizationPolicyRegistry, getAuthorizationResolvers } from './authorization';
 import { getSequelize, getUnitOfWork } from './database';
 import { getOutboxService } from './outbox';
+import { getRegionManagerService } from './schools';
 
 let service: OrganizationService | undefined;
 
@@ -25,4 +26,7 @@ registerOrganizationAuthorization({
   policies: getAuthorizationPolicyRegistry(),
   resolvers: getAuthorizationResolvers(),
   organizations: { isOrganizationAdmin: (userId, organizationId) => getOrganizationService().isOrganizationAdmin(userId, organizationId) },
+  // The Region Manager (Module 16) proves ITS organization scope through its active assignment; this module does not depend on it.
+  delegatedCovers: async ({ userId, role, target, activeEntityId }) =>
+    role === 'REGION_MANAGER' && typeof activeEntityId === 'string' && (await getRegionManagerService().coversOrganization(userId, activeEntityId, target.id)),
 });

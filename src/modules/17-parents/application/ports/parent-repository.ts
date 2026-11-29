@@ -5,10 +5,12 @@ import type { Parent } from '../../domain/entities/parent';
 export interface ParentAddressEntry {
   readonly id: string;
   readonly parentId: string;
-  readonly governorateId: string;
-  /** The Governorate's name AT THE TIME of the change, so an old address keeps reading the same (§28). */
-  readonly governorateName: string;
-  readonly centerName: string | null;
+  /**
+   * The Module 41 administrative unit of the school the Parent was registered through (a Parent's address follows the school's address).
+   * Null only for history rows stored before that rule existed (they carried a Module 14 governorate that is no longer read).
+   */
+  readonly administrativeUnitId: string | null;
+  /** The free-text last section of the address (village / locality, whatever the country's division calls it), already normalized. */
   readonly villageName: string | null;
   readonly createdBy: string;
   readonly createdAt: Date;
@@ -33,6 +35,8 @@ export interface ParentRepository {
   update(parent: Parent, tx: TransactionContext): Promise<void>;
   findById(id: string, tx?: TransactionContext): Promise<Parent | undefined>;
   findByUserId(userId: string, tx?: TransactionContext): Promise<Parent | undefined>;
+  /** The account ids of every Parent of the organization (a read for the organization's user list). */
+  listUserIdsByOrganization(organizationId: string, tx?: TransactionContext): Promise<string[]>;
   /** Locks the row (FOR UPDATE) so two concurrent registrations of the same phone are serialized. */
   lockByUserId(userId: string, tx: TransactionContext): Promise<Parent | undefined>;
   lockById(id: string, tx: TransactionContext): Promise<Parent | undefined>;

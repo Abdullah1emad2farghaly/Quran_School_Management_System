@@ -84,13 +84,14 @@ export const IMPORT_COLUMNS: readonly ImportColumn[] = [
   {
     key: 'parentAddress',
     required: true,
-    header: { ar: 'عنوان ولي الأمر', en: 'Parent Address' },
-    aliases: ['العنوان', 'Address'],
+    header: { ar: 'قرية / منطقة ولي الأمر', en: 'Parent Village / Locality' },
+    // The earlier headers stay accepted so templates downloaded before this change still import.
+    aliases: ['عنوان ولي الأمر', 'العنوان', 'القرية', 'Parent Address', 'Address', 'Village'],
     help: {
-      ar: 'خلية واحدة بالصيغة: المحافظة / المركز أو المدينة / القرية. المحافظة إلزامية والباقي اختياري (القرية تحتاج مركزًا).',
-      en: 'One cell in the format: Governorate / Center or City / Village. The governorate is required; the rest is optional (a village needs a center).',
+      ar: 'اكتب اسم القرية أو المنطقة فقط (نص حر). باقي العنوان (المحافظة والمركز وغيرهما) يؤخذ تلقائيًا من عنوان المدرسة.',
+      en: 'Write only the village or locality (free text). The rest of the address (governorate, district and so on) is taken from the school address automatically.',
     },
-    example: { ar: 'المنيا / سمالوط / برمشا', en: 'المنيا / سمالوط / برمشا' },
+    example: { ar: 'برمشا', en: 'Barmasha' },
     text: false,
   },
   {

@@ -23,6 +23,13 @@ export class InMemoryUserRepository implements UserRepository {
     return row ? User.rehydrate(row) : undefined;
   }
 
+  async findByIds(ids: readonly string[], _tx?: TransactionContext): Promise<User[]> {
+    return ids.flatMap((id) => {
+      const row = this.rows.get(id);
+      return row ? [User.rehydrate(row)] : [];
+    });
+  }
+
   async findByPhone(phone: string, _tx?: TransactionContext): Promise<User | undefined> {
     for (const row of this.rows.values()) if (row.phone === phone) return User.rehydrate(row);
     return undefined;

@@ -1,3 +1,4 @@
+import type { EntityContext } from '../../domain/services/active-entity';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { body, param } from 'express-validator';
 import { sendNoContent, sendSuccess, validate } from '../../../04-validation-api/public';
@@ -7,7 +8,7 @@ import { sessionError } from '../../domain/errors/session-errors';
 import { deviceLabelFromUserAgent } from '../../domain/services/device-label';
 
 export interface AuthRouterDeps {
-  readonly getService: () => Pick<SessionService, 'login' | 'refresh' | 'switchRole' | 'logout' | 'logoutAll' | 'changePassword' | 'listDevices' | 'revokeDevice'>;
+  readonly getService: () => Pick<SessionService, 'login' | 'refresh' | 'switchRole' | 'switchEntity' | 'logout' | 'logoutAll' | 'changePassword' | 'listDevices' | 'revokeDevice'>;
   /** Middleware that authenticates the access token (see `createRequireAuthentication`). */
   readonly requireAuthentication: RequestHandler;
   /**
@@ -42,6 +43,18 @@ function serialize(result: AuthResult) {
     roles: result.roles,
     activeRole: result.activeRole,
     schoolId: result.schoolId,
+    ...serializeEntity(result.entity),
+  };
+}
+
+/** The entity fields every authentication answer carries: the active entity, the valid ones, whether it was auto-selected and whether the client must choose. */
+function serializeEntity(entity: EntityContext) {
+  return {
+    entityKind: entity.entityKind,
+    activeEntity: entity.activeEntity,
+    availableEntities: entity.availableEntities,
+    autoSelected: entity.autoSelected,
+    selectionRequired: entity.selectionRequired,
   };
 }
 
@@ -87,7 +100,20 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       if (!req.auth) throw sessionError('AUTHENTICATION_REQUIRED');
       const result = await deps.getService().switchRole(req.auth.userId, req.auth.sessionId, req.body.role);
       noStore(res);
-      sendSuccess(res, { roles: result.roles, activeRole: result.activeRole, schoolId: result.schoolId });
+      sendSuccess(res, { roles: result.roles, activeRole: result.activeRole, schoolId: result.schoolId, ...serializeEntity(result.entity) });
+    }),
+  );
+
+  // The ENTITY this session acts in under its current active role. Authentication only; the id is validated against the account's CURRENT valid entities.
+  router.post(
+    '/switch-entity',
+    deps.requireAuthentication,
+    validate(body('entityId').isString().withMessage('INVALID_VALUE').bail().trim().notEmpty().withMessage('REQUIRED_FIELD').isLength({ max: 64 }).withMessage('INVALID_VALUE')),
+    handle(async (req, res) => {
+      if (!req.auth) throw sessionError('AUTHENTICATION_REQUIRED');
+      const result = await deps.getService().switchEntity(req.auth.userId, req.auth.sessionId, req.body.entityId);
+      noStore(res);
+      sendSuccess(res, { roles: result.roles, activeRole: result.activeRole, schoolId: result.schoolId, ...serializeEntity(result.entity) });
     }),
   );
 

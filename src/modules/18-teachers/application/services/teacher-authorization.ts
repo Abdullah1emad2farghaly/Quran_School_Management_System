@@ -1,5 +1,5 @@
 import type { AuthorizationPolicyRegistry, AuthorizationResolvers } from '../../../12-authorization-engine/public';
-import type { SchoolLookup } from '../../../16-schools/public';
+import type { SchoolManagementAccess } from '../../../16-schools/public';
 import type { TeacherService } from './teacher-service';
 
 /** Permissions of the Teacher resource (registered ONLY through the shared Authorization Engine). */
@@ -18,7 +18,8 @@ export interface TeacherAuthorizationDeps {
   readonly policies: Pick<AuthorizationPolicyRegistry, 'register'>;
   readonly resolvers: Pick<AuthorizationResolvers, 'registerScopeResolver'>;
   readonly teachers: Pick<TeacherService, 'listActiveSchoolIds'>;
-  readonly schools: Pick<SchoolLookup, 'isSchoolManager'>;
+  /** Role + entity + scope for SCHOOL_MANAGER and REGION_MANAGER (Module 16): the ONE answer to "may this user manage this school". */
+  readonly access: Pick<SchoolManagementAccess, 'canManage'>;
 }
 
 /**
@@ -35,7 +36,7 @@ export interface TeacherAuthorizationDeps {
  * Call once per process (a second registration is a configuration error by design).
  */
 export function registerTeacherAuthorization(deps: TeacherAuthorizationDeps): void {
-  const schoolManager = ['SCHOOL_MANAGER'] as const;
+  const schoolManager = ['SCHOOL_MANAGER', 'REGION_MANAGER'] as const;
   deps.policies.register({ code: TeacherPermissions.CREATE, roles: schoolManager, scope: 'MANAGEMENT' });
   deps.policies.register({ code: TeacherPermissions.LIST, roles: schoolManager, scope: 'MANAGEMENT' });
   deps.policies.register({ code: TeacherPermissions.READ, roles: schoolManager, scope: 'MANAGEMENT' });
@@ -43,10 +44,11 @@ export function registerTeacherAuthorization(deps: TeacherAuthorizationDeps): vo
   deps.policies.register({ code: TeacherPermissions.READ_OWN, roles: ['TEACHER'], scope: 'UNSCOPED' });
 
   deps.resolvers.registerScopeResolver('MANAGEMENT', TEACHER_TARGET_TYPE, {
-    covers: async ({ userId, role, kind, target }) => {
-      if (kind !== 'MANAGEMENT' || target.type !== TEACHER_TARGET_TYPE || role !== 'SCHOOL_MANAGER') return false;
+    covers: async ({ userId, role, kind, target, activeEntityId }) => {
+      if (kind !== 'MANAGEMENT' || target.type !== TEACHER_TARGET_TYPE || (role !== 'SCHOOL_MANAGER' && role !== 'REGION_MANAGER')) return false;
+      // A teacher is covered through a school they are actively linked to that the caller manages IN THE ENTITY the session acts in (school / region area).
       for (const schoolId of await deps.teachers.listActiveSchoolIds(target.id)) {
-        if (await deps.schools.isSchoolManager(userId, schoolId)) return true;
+        if (await deps.access.canManage({ userId, role, schoolId, ...(activeEntityId !== undefined ? { activeEntityId } : {}) })) return true;
       }
       return false;
     },

@@ -35,7 +35,7 @@ export async function createSchedulesHarness(options: { extraStores?: Parameters
   });
   t.useGroupGuard(groups);
   t.useGroupAccess(groups);
-  registerGroupAuthorization({ policies: t.policies, resolvers: t.resolvers, groups, schools: t.service, parents: t.parents, teachers: t.teachers });
+  registerGroupAuthorization({ policies: t.policies, resolvers: t.resolvers, groups, access: t.access, parents: t.parents, teachers: t.teachers });
   const archivedHandler = createStudentArchivedHandler(() => groups);
 
   schedules = new GroupScheduleService({ slots: slotRepo, groups, teachers: t.teachers, unitOfWork: t.unitOfWork, outbox: t.h.outbox, clock: t.h.clock });

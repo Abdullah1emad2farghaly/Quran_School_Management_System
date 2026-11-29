@@ -13,7 +13,7 @@ export const OrganizationErrorCodes = {
   ORGANIZATION_COUNTRY_INVALID: 'ORGANIZATION_COUNTRY_INVALID',
   /** Organization names are unique across the whole system (database unique index; case/accent-insensitive collation). */
   ORGANIZATION_NAME_ALREADY_EXISTS: 'ORGANIZATION_NAME_ALREADY_EXISTS',
-  /** The organization's own address is incomplete or inconsistent (governorate required; a village needs a center). */
+  /** The organization's own address is incomplete or inconsistent (the administrative unit is required). */
   INVALID_ORGANIZATION_ADDRESS: 'INVALID_ORGANIZATION_ADDRESS',
 } as const;
 export type OrganizationErrorCode = (typeof OrganizationErrorCodes)[keyof typeof OrganizationErrorCodes];

@@ -780,6 +780,8 @@ Do NOT implement Competition in V1.
 
 # 18\. ROLES
 
+**Amendment 0.65.0 (owner-approved):** the three level-specific roles Governorate Manager, Center Manager and Village Manager are replaced by ONE generic **Region Manager**; the organization and administrative area it manages are an assignment (see `docs/REGION-MANAGER.md`). Villages are never management entities. The list below is the original text.
+
 V1 roles are EXACTLY:
 
 ```plaintext

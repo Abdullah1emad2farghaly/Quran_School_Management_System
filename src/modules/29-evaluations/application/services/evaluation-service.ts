@@ -15,7 +15,7 @@ import {
   GRACE_MINUTES, MAX_BATCH_STUDENTS, assignmentRefsOf, availableCategories, isAcceptableScore, isEvaluationCategory, roundScore, type AssignmentContext, type EvaluationCategory,
 } from '../../domain/value-objects/evaluation-rules';
 import {
-  toEvaluationDto, type AttendanceView, type EvaluationBatchResultDto, type EvaluationChangeResultDto, type EvaluationDto, type SessionEvaluationStatusDto, type SessionEvaluationsDto, type StudentEvaluationStatusDto,
+  toEvaluationDto, withAssignments, type AttendanceView, type EvaluationBatchResultDto, type EvaluationChangeResultDto, type EvaluationDto, type SessionEvaluationStatusDto, type SessionEvaluationsDto, type StudentEvaluationStatusDto,
 } from '../dto/evaluation-dto';
 import type { EvaluationReportQuery, EvaluationReportRow, EvaluationRepository } from '../ports/evaluation-repository';
 
@@ -33,8 +33,8 @@ export interface EvaluationServiceDeps {
   /** Module 26: attendance statuses (ABSENT forbids an evaluation; UNMARKED is never ABSENT). */
   readonly attendance: Pick<AttendanceService, 'lockStudentStatuses' | 'listStudentStatuses'>;
   /** Module 27 / 28: the assignments scheduled for the session. Only their existence matters here; no execution record is needed. */
-  readonly memorization: Pick<MemorizationService, 'getScheduledMemorization'>;
-  readonly revision: Pick<RevisionService, 'getScheduledRevision'>;
+  readonly memorization: Pick<MemorizationService, 'getScheduledMemorization' | 'findAssignmentsByIds'>;
+  readonly revision: Pick<RevisionService, 'getScheduledRevision' | 'findAssignmentsByIds'>;
   readonly unitOfWork: UnitOfWork;
   readonly outbox: OutboxService;
   readonly clock?: Clock;
@@ -233,7 +233,7 @@ export class EvaluationService {
     const teacher = await this.teachers.findByUserId(userId, tx);
     const isSessionTeacher = teacher !== undefined && teacher.id === session.teacherId;
     if (!isSessionTeacher && !(await this.schools.isSchoolManager(userId, session.schoolId, tx))) throw evaluationError('EVALUATION_READ_NOT_ALLOWED');
-    return { sessionId, evaluations: (await this.repo.listBySession(sessionId, tx)).map(toEvaluationDto) };
+    return { sessionId, evaluations: await this.withAssignmentObjects((await this.repo.listBySession(sessionId, tx)).map(toEvaluationDto), tx) };
   }
 
   /**
@@ -247,7 +247,7 @@ export class EvaluationService {
   /** A student's evaluations over time (the route guard allows the School Manager of the school and the student's own Parent). Newest session first by default. */
   async listStudentEvaluations(studentId: string, input: EvaluationListInput, tx?: TransactionContext): Promise<PageResult<EvaluationDto>> {
     const { items, total } = await this.repo.listByStudent(studentId, input.direction ?? 'desc', input.page, tx);
-    return buildPageResult(items.map(toEvaluationDto), total, input.page);
+    return buildPageResult(await this.withAssignmentObjects(items.map(toEvaluationDto), tx), total, input.page);
   }
 
   /**
@@ -295,6 +295,22 @@ export class EvaluationService {
   }
 
   /** The Memorization and Revision assignment that applies to each student for the session (a shared GROUP assignment applies to everyone; an individual one to its student). */
+  /** Attaches the assignment objects to the scores of the DTOs: ONE read per module for the whole page (the ids are de-duplicated; no N+1). */
+  private async withAssignmentObjects(dtos: EvaluationDto[], tx?: TransactionContext): Promise<EvaluationDto[]> {
+    const memorizationIds = new Set<string>();
+    const revisionIds = new Set<string>();
+    for (const e of dtos) for (const s of e.scores) {
+      if (s.memorizationAssignmentId) memorizationIds.add(s.memorizationAssignmentId);
+      if (s.revisionAssignmentId) revisionIds.add(s.revisionAssignmentId);
+    }
+    if (memorizationIds.size === 0 && revisionIds.size === 0) return dtos;
+    const [memorization, revision] = await Promise.all([
+      memorizationIds.size > 0 ? this.memorization.findAssignmentsByIds([...memorizationIds], tx) : [],
+      revisionIds.size > 0 ? this.revision.findAssignmentsByIds([...revisionIds], tx) : [],
+    ]);
+    return withAssignments(dtos, new Map(memorization.map((a) => [a.id, a])), new Map(revision.map((a) => [a.id, a])));
+  }
+
   private async assignmentContexts(sessionId: string, studentIds: readonly string[], tx?: TransactionContext): Promise<Map<string, AssignmentContext>> {
     const memorization = (await this.memorization.getScheduledMemorization(sessionId, tx)).assignments;
     const revision = (await this.revision.getScheduledRevision(sessionId, tx)).assignments;

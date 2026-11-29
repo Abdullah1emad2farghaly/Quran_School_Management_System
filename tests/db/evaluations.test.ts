@@ -248,7 +248,7 @@ function createWorld() {
   });
   const evaluations = new EvaluationService({
     evaluations: evaluationRepo, sessions: sessionsFor(() => gates.evaluationAfterLock), smartGuard, teachers, groups, schools, attendance,
-    memorization: { getScheduledMemorization: async () => ({ assignments: [{ id: memId, studentId: null }] }) as never }, revision: { getScheduledRevision: async () => ({ assignments: [] }) as never }, unitOfWork: uow, outbox: outbox as never, clock,
+    memorization: { getScheduledMemorization: async () => ({ assignments: [{ id: memId, studentId: null }] }) as never, findAssignmentsByIds: async () => [] as never }, revision: { getScheduledRevision: async () => ({ assignments: [] }) as never, findAssignmentsByIds: async () => [] as never }, unitOfWork: uow, outbox: outbox as never, clock,
   });
   holder.evaluations = evaluations;
   const GPS = { latitude: 30.0444, longitude: 31.2357, accuracyMeters: 8 };

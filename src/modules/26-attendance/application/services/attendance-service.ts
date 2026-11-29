@@ -1,6 +1,6 @@
 import { SystemClock, buildPageResult, type Clock, type PageRequest, type PageResult, type TransactionContext, type UnitOfWork } from '../../../00-shared-kernel/public';
 import type { OutboxService } from '../../../06-domain-events-outbox/public';
-import type { SchoolLookup } from '../../../16-schools/public';
+import type { ActingContext, SchoolManagementAccess, SchoolLookup } from '../../../16-schools/public';
 import type { TeacherLookup } from '../../../18-teachers/public';
 import type { GroupService } from '../../../20-groups/public';
 import type { ClassSessionDto, ClassSessionService } from '../../../24-sessions/public';
@@ -24,6 +24,8 @@ export interface AttendanceServiceDeps {
   readonly groups: Pick<GroupService, 'listAssignmentHistoryOfStudent'>;
   /** Module 16: is this user the School Manager of the school (read access to a session's attendance). */
   readonly schools: Pick<SchoolLookup, 'isSchoolManager'>;
+  /** Module 16: role + entity + scope for a REGION_MANAGER reading a session's attendance (the active assignment decides; assignments are never merged). */
+  readonly access?: Pick<SchoolManagementAccess, 'canManage'>;
   readonly unitOfWork: UnitOfWork;
   readonly outbox: OutboxService;
   /**
@@ -104,6 +106,7 @@ export class AttendanceService {
   private readonly teachers: AttendanceServiceDeps['teachers'];
   private readonly groups: AttendanceServiceDeps['groups'];
   private readonly schools: AttendanceServiceDeps['schools'];
+  private readonly access: AttendanceServiceDeps['access'];
   private readonly unitOfWork: UnitOfWork;
   private readonly outbox: OutboxService;
   private readonly evaluationGuard: StudentEvaluationGuard | undefined;
@@ -116,6 +119,7 @@ export class AttendanceService {
     this.teachers = deps.teachers;
     this.groups = deps.groups;
     this.schools = deps.schools;
+    this.access = deps.access;
     this.unitOfWork = deps.unitOfWork;
     this.outbox = deps.outbox;
     this.evaluationGuard = deps.evaluationGuard;
@@ -206,11 +210,13 @@ export class AttendanceService {
    * A session's attendance: the Teacher's record and the students' records (unmarked students simply have no record). Only the Teacher assigned to the session
    * or the School Manager of its school (the route guard already checked the role and scope).
    */
-  async getSessionAttendance(sessionId: string, userId: string, tx?: TransactionContext): Promise<SessionAttendanceDto> {
+  async getSessionAttendance(sessionId: string, userId: string, tx?: TransactionContext, actor?: ActingContext): Promise<SessionAttendanceDto> {
     const session = await this.sessions.getSession(sessionId);
     const teacher = await this.teachers.findByUserId(userId, tx);
     const isSessionTeacher = teacher !== undefined && teacher.id === session.teacherId;
-    if (!isSessionTeacher && !(await this.schools.isSchoolManager(userId, session.schoolId, tx))) throw attendanceError('ATTENDANCE_READ_NOT_ALLOWED');
+    const isRegionManager =
+      actor?.role === 'REGION_MANAGER' && this.access !== undefined && (await this.access.canManage({ userId, role: 'REGION_MANAGER', schoolId: session.schoolId, activeEntityId: actor.activeEntityId }, tx));
+    if (!isSessionTeacher && !isRegionManager && !(await this.schools.isSchoolManager(userId, session.schoolId, tx))) throw attendanceError('ATTENDANCE_READ_NOT_ALLOWED');
     const records = (await this.attendance.listBySession(sessionId, tx)).map(toAttendanceDto);
     return { sessionId, teacher: records.find((r) => r.subjectType === 'TEACHER') ?? null, students: records.filter((r) => r.subjectType === 'STUDENT') };
   }

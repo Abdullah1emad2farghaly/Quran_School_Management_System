@@ -7,7 +7,7 @@ const USER_ID = '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10';
 const SCHOOL_ID = '9a4e7c21-6d03-4b58-8e1f-0c2d5b7a3f64';
 const OTHER_SCHOOL_ID = 'c47a19e0-3d58-4e6b-b2f1-90a7d5c3e812';
 const ORG_ID = '7c1d5e93-2b8a-4f60-a1d4-9e3b6c0f8a21';
-const GOVERNORATE_ID = '1e9d4c7b-0a62-4b8f-9c35-d7f1a2b6e840';
+const UNIT_ID = '1e9d4c7b-0a62-4b8f-9c35-d7f1a2b6e840';
 const LINK_ID = 'b81f3c60-2e94-4a75-8d06-f1e2a9c47b35';
 
 const REFERENCE = 'docs/AUTHORIZATION-MATRIX.md (Parents 17); docs/PARENTS.md';
@@ -28,20 +28,18 @@ const NOT_ALLOWED: ErrorDoc = { status: 403, codes: ['ACCESS_DENIED', 'PASSWORD_
 const notFound: ErrorDoc = { status: 404, codes: ['PARENT_NOT_FOUND'], description: 'The Parent does not exist.' };
 const addressErrors: ErrorDoc = {
   status: 400,
-  codes: ['INVALID_PARENT_NAME', 'PARENT_ADDRESS_REQUIRED', 'PARENT_UPDATE_EMPTY', 'INVALID_PARENT_ADDRESS', 'PARENT_ADDRESS_GOVERNORATE_NOT_FOUND', 'PARENT_ADDRESS_GOVERNORATE_INACTIVE', 'PARENT_ADDRESS_COUNTRY_MISMATCH', 'INVALID_PHONE_NUMBER'],
+  codes: ['INVALID_PARENT_NAME', 'PARENT_UPDATE_EMPTY', 'INVALID_PARENT_ADDRESS', 'INVALID_PHONE_NUMBER'],
   description:
-    'The name does not have exactly three parts, the phone is malformed, the address is missing/ambiguous (send `address` OR `addressFields`), an update carries no address (`PARENT_UPDATE_EMPTY`), or the address is invalid: the governorate must be a registered, ACTIVE governorate of the organization\'s country (exact name match for the raw text), a village needs a center/city.',
+    'The name does not have exactly three parts, the phone is malformed, an update carries no `villageName` (`PARENT_UPDATE_EMPTY`), or the free-text locality is invalid (not text, too long or containing control characters).',
 };
 
 const addressSchema = s.object(
   {
-    governorateId: s.uuid({ example: GOVERNORATE_ID }),
-    governorateName: s.string({ description: 'The governorate name as stored with this address (a snapshot: it keeps reading the same if the governorate is renamed).', example: 'المنيا' }),
-    centerName: s.string({ nullable: true, description: 'Free text (center or city).', example: 'سمالوط' }),
-    villageName: s.string({ nullable: true, description: 'Free text. Never present without a center/city.', example: 'برمشا' }),
+    administrativeUnitId: s.uuid({ nullable: true, example: UNIT_ID, description: 'The administrative unit (Module 41) of the school the Parent was registered through: a Parent\'s address follows the school\'s address. Null only for addresses stored before that rule. Read the unit and its path from `GET /api/v1/administrative-units/:id`.' }),
+    villageName: s.string({ nullable: true, description: 'Free text: the last section of the address (village / locality, whatever the country\'s last division is called). Typed per Parent.', example: 'برمشا' }),
     since: s.dateTime({ description: 'When this address became the current one.' }),
   },
-  ['governorateId', 'governorateName', 'centerName', 'villageName', 'since'],
+  ['administrativeUnitId', 'villageName', 'since'],
 );
 
 const parentSchema = s.object(
@@ -74,9 +72,7 @@ const linkSchema = s.object(
 );
 
 const addressExample = {
-  governorateId: GOVERNORATE_ID,
-  governorateName: 'المنيا',
-  centerName: 'سمالوط',
+  administrativeUnitId: UNIT_ID,
   villageName: 'برمشا',
   since: '2026-10-18T09:30:00.000Z',
 };
@@ -104,21 +100,12 @@ const linkExample = (overrides: Record<string, unknown> = {}): Record<string, un
   ...overrides,
 });
 
-const addressFieldsSchema = s.object(
-  {
-    governorateId: s.uuid({ example: GOVERNORATE_ID, description: 'A registered, ACTIVE governorate of the organization\'s country.' }),
-    centerName: s.string({ nullable: true, maxLength: 1000, description: 'Optional free text (center or city).', example: 'سمالوط' }),
-    villageName: s.string({ nullable: true, maxLength: 1000, description: 'Optional free text; needs a center/city.', example: 'برمشا' }),
-  },
-  ['governorateId'],
-);
-const ADDRESS_TEXT = s.string({
-  maxLength: 600,
-  description:
-    'The address as `Governorate / Center or City / Village` (only `/` separates; trailing parts may be omitted). The governorate must match a registered governorate of the organization\'s country EXACTLY (no Arabic letter folding). Send this OR `addressFields`.',
-  example: 'المنيا / سمالوط / برمشا',
+const VILLAGE_NAME = s.string({
+  nullable: true,
+  maxLength: 200,
+  description: 'Optional free text: the last section of the Parent\'s address (the village / locality). Everything above it (country down to the administrative unit) is taken from the school; it is never an input.',
+  example: 'برمشا',
 });
-const ADDRESS_FIELDS_DESCRIPTION = 'The same address as structured fields. Send this OR `address`, never both. The country is never an input: it is the country of the organization.';
 
 const parentIdParam = { id: { description: 'The Parent id.', example: PARENT_ID, schema: s.uuid() } };
 const schoolIdParam = { schoolId: { description: 'The school id.', example: SCHOOL_ID, schema: s.uuid() } };
@@ -139,33 +126,29 @@ export const parentApiDoc: ModuleApiDoc = {
       operationId: 'registerParent',
       summary: 'Register a Parent (or reuse the existing one) for a school',
       description:
-        'The School Manager registers a Parent of THEIR school with a three-part personal name, a phone number and an address (the country is the organization\'s). **New phone:** a new account is created with the last four digits of the phone as its initial password and the mandatory first-login password change (the Parent can use nothing but `POST /auth/change-password` and logout until it is changed); the PARENT role is assigned. **Existing phone:** the account is never merged, overwritten or given a new password. The account is matched by the canonical three-part name stored on the account: the same name reuses the account and links it to this school (the stored name, password and address are never changed; use `PATCH /parents/{id}` for the address) - for an existing Parent of the same organization, or for an account that holds another role such as ORGANIZATION_MANAGER or SCHOOL_MANAGER, which then also receives the PARENT role. A different name, an account with no stored name, or any other identity that cannot be matched is `PARENT_IDENTITY_CONFLICT`; a deactivated account is `PARENT_ACCOUNT_INACTIVE`. A matching name is the approved matching criterion, not independent proof of identity; a Parent of another organization is `PARENT_ORGANIZATION_CONFLICT`. Linking the same school twice is `PARENT_ALREADY_LINKED_TO_SCHOOL`. The password is never returned.',
+        'The School Manager registers a Parent of THEIR school with a three-part personal name, a phone number and an optional free-text village / locality. **The rest of the address follows the school:** the Parent\'s administrative unit (and so the country and every division above) is the unit of the school the Parent is registered through (`PARENT_SCHOOL_ADDRESS_MISSING` when the school has none). **New phone:** a new account is created with the last four digits of the phone as its initial password and the mandatory first-login password change (the Parent can use nothing but `POST /auth/change-password` and logout until it is changed); the PARENT role is assigned. **Existing phone:** the account is never merged, overwritten or given a new password. The account is matched by the canonical three-part name stored on the account: the same name reuses the account and links it to this school (the stored name, password and address are never changed; use `PATCH /parents/{id}` for the address) - for an existing Parent of the same organization, or for an account that holds another role such as ORGANIZATION_MANAGER or SCHOOL_MANAGER, which then also receives the PARENT role. A different name, an account with no stored name, or any other identity that cannot be matched is `PARENT_IDENTITY_CONFLICT`; a deactivated account is `PARENT_ACCOUNT_INACTIVE`. A matching name is the approved matching criterion, not independent proof of identity; a Parent of another organization is `PARENT_ORGANIZATION_CONFLICT`. Linking the same school twice is `PARENT_ALREADY_LINKED_TO_SCHOOL`. The password is never returned.',
       authorization: schoolManager(ParentPermissions.CREATE, 'The school named in the body (the caller must be its active manager).'),
       request: {
-        description: 'The school, the Parent\'s name and phone, and the address (as text OR as fields).',
+        description: 'The school, the Parent\'s name and phone, and the optional free-text village / locality.',
         schema: s.object(
           {
             schoolId: s.uuid({ example: SCHOOL_ID }),
             name: s.string({ maxLength: 200, description: 'The Parent\'s personal name: EXACTLY three parts (two or four parts are `INVALID_PARENT_NAME`).', example: 'أحمد محمد علي' }),
             phone: s.string({ maxLength: 40, description: 'Any accepted phone format; normalized to E.164.', example: '01001234567' }),
-            address: ADDRESS_TEXT,
-            addressFields: addressFieldsSchema,
+            villageName: VILLAGE_NAME,
           },
           ['schoolId', 'name', 'phone'],
         ),
         examples: {
-          addressAsText: { summary: 'Address as Governorate / Center / Village', value: { schoolId: SCHOOL_ID, name: 'أحمد محمد علي', phone: '01001234567', address: 'المنيا / سمالوط / برمشا' } },
-          addressAsFields: {
-            summary: 'Address as fields',
-            value: { schoolId: SCHOOL_ID, name: 'أحمد محمد علي', phone: '01001234567', addressFields: { governorateId: GOVERNORATE_ID, centerName: 'سمالوط', villageName: 'برمشا' } },
-          },
+          withVillage: { summary: 'With the village', value: { schoolId: SCHOOL_ID, name: 'أحمد محمد علي', phone: '01001234567', villageName: 'برمشا' } },
+          withoutVillage: { summary: 'Without a village (the school\'s address only)', value: { schoolId: SCHOOL_ID, name: 'أحمد محمد علي', phone: '01001234567' } },
         },
       },
       success: { status: 201, description: 'The Parent was registered (or reused) and linked to the school.', data: ref('ParentRegistration'), example: { parent: parentExample(), link: linkExample(), accountCreated: true } },
       errors: [
         addressErrors,
         NOT_ALLOWED,
-        { status: 409, codes: ['PARENT_IDENTITY_CONFLICT', 'PARENT_ORGANIZATION_CONFLICT', 'PARENT_ALREADY_LINKED_TO_SCHOOL', 'PARENT_CONCURRENT_MODIFICATION', 'USER_PHONE_ALREADY_EXISTS'], description: 'The phone belongs to an account that cannot be reused for this Parent, the Parent is already linked, or a concurrent registration could not be resolved (retry).' },
+        { status: 409, codes: ['PARENT_IDENTITY_CONFLICT', 'PARENT_ORGANIZATION_CONFLICT', 'PARENT_ALREADY_LINKED_TO_SCHOOL', 'PARENT_CONCURRENT_MODIFICATION', 'USER_PHONE_ALREADY_EXISTS', 'PARENT_SCHOOL_ADDRESS_MISSING'], description: 'The school has no administrative unit, the phone belongs to an account that cannot be reused for this Parent, the Parent is already linked, or a concurrent registration could not be resolved (retry).' },
         { status: 422, codes: ['PARENT_SCHOOL_NOT_ACTIVE', 'PARENT_ACCOUNT_INACTIVE'], description: 'The school does not exist or is not ACTIVE, or the existing account is deactivated.' },
       ],
     },
@@ -214,31 +197,17 @@ export const parentApiDoc: ModuleApiDoc = {
       method: 'patch',
       path: '/:id',
       operationId: 'updateParent',
-      summary: 'Correct a Parent\'s address',
+      summary: 'Correct a Parent\'s village / locality',
       description:
-        'Changes the Parent\'s address. A new address becomes the current one and the previous address stays in the history (with the governorate name as it was). An unchanged address changes nothing. The name (the account\'s canonical name, shared by every role of the account), the phone, the organization and the account (password, status, roles) are never changed here. `address` or `addressFields` is required (`PARENT_UPDATE_EMPTY`).',
+        'Changes the free-text village / locality of the Parent\'s address; the administrative unit stays the one that follows the school. A changed address becomes the current one and the previous address stays in the history. An unchanged address changes nothing. The name (the account\'s canonical name, shared by every role of the account), the phone, the organization and the account (password, status, roles) are never changed here. `villageName` is required (`PARENT_UPDATE_EMPTY`); `null` or a blank text clears it.',
       authorization: schoolManager(ParentPermissions.UPDATE, 'A school the Parent is actively linked to (loaded server-side).'),
       pathParams: parentIdParam,
       request: {
-        description: 'The corrected address (as text OR as fields).',
-        schema: s.object(
-          {
-            address: ADDRESS_TEXT,
-            addressFields: s.object(
-              {
-                governorateId: s.uuid({ example: GOVERNORATE_ID }),
-                centerName: s.string({ nullable: true, maxLength: 1000, example: 'سمالوط' }),
-                villageName: s.string({ nullable: true, maxLength: 1000, example: 'برمشا' }),
-              },
-              ['governorateId'],
-              { description: ADDRESS_FIELDS_DESCRIPTION },
-            ),
-          },
-          [],
-        ),
-        examples: { newAddress: { summary: 'Move the Parent to a new address', value: { address: 'المنيا / مطاي' } } },
+        description: 'The corrected free-text village / locality.',
+        schema: s.object({ villageName: VILLAGE_NAME }, []),
+        examples: { newVillage: { summary: 'Correct the village', value: { villageName: 'مطاي' } } },
       },
-      success: { status: 200, description: 'The Parent after the change.', data: ref('Parent'), example: parentExample({ address: { ...addressExample, centerName: 'مطاي', villageName: null } }) },
+      success: { status: 200, description: 'The Parent after the change.', data: ref('Parent'), example: parentExample({ address: { ...addressExample, villageName: 'مطاي' } }) },
       errors: [
         addressErrors,
         NOT_ALLOWED,

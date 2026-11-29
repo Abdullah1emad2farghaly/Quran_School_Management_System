@@ -15,8 +15,8 @@ import { OutboxService, SequelizeOutboxStore } from '../../src/modules/06-domain
 import { BcryptPasswordHasher, IdentityService, SequelizeUserRepository } from '../../src/modules/08-identity-core/public';
 import { PermissionRegistry, RoleService, SequelizeRoleAssignmentRepository } from '../../src/modules/09-roles-permissions/public';
 import { OrganizationService, SequelizeOrganizationAdminRepository, SequelizeOrganizationRepository } from '../../src/modules/13-organization-core/public';
-import { GeographyService, SequelizeGeographyRepository } from '../../src/modules/14-geography/public';
-import { UnifiedAddressService } from '../../src/modules/15-unified-address/public';
+import { AdministrativeGeographyService, SequelizeAdministrativeGeographyRepository } from '../../src/modules/41-administrative-geography/public';
+import { createAdministrativeUnitFixture, randomIso } from '../helpers/db-administrative-unit';
 import { SchoolService, SequelizeSchoolCodeSequence, SequelizeSchoolManagerRepository, SequelizeSchoolRepository } from '../../src/modules/16-schools/public';
 import { ParentService, SequelizeParentRepository, SequelizeParentSchoolLinkRepository } from '../../src/modules/17-parents/public';
 
@@ -26,7 +26,6 @@ const outbox = new OutboxService(new SequelizeOutboxStore(sequelize));
 const identity = new IdentityService({ repository: new SequelizeUserRepository(sequelize), hasher: new BcryptPasswordHasher(4), unitOfWork: uow, outbox });
 const roleService = new RoleService({ repository: new SequelizeRoleAssignmentRepository(sequelize), identity, permissions: new PermissionRegistry(), unitOfWork: uow, outbox });
 const organizations = new OrganizationService({ repository: new SequelizeOrganizationRepository(sequelize), admins: new SequelizeOrganizationAdminRepository(sequelize), unitOfWork: uow, outbox });
-const geography = new GeographyService(new SequelizeGeographyRepository(sequelize));
 
 class Rollback extends Error {}
 const swallowRollback = (error: unknown) => {
@@ -47,7 +46,6 @@ interface Fixture {
   school: { id: string };
   school2: { id: string };
   manager: string;
-  governorateName: string;
   newManagerOfSchool: (schoolId: string) => Promise<string>;
   studentCounts: Map<string, number>;
 }
@@ -70,12 +68,8 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failL
       };
 
       const stamp = String(Math.floor(Math.random() * 90000) + 10000);
-      const country = randomUUID();
-      const gov = randomUUID();
-      const governorateName = `محافظة آباء ${stamp}`;
-      await run(`INSERT INTO countries (id, code, name, status, created_at, updated_at) VALUES (:id, :code, :name, 'ACTIVE', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`, { id: country, code: `CNT-6${stamp}`, name: `دولة آباء ${stamp}` });
-      await run(`INSERT INTO governorates (id, code, name, status, country_id, created_at, updated_at) VALUES (:id, :code, :name, 'ACTIVE', :country, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`, { id: gov, code: `GOV-6${stamp}`, name: governorateName, country });
-      const organization = await organizations.createOrganization({ name: `Parents DB test organization ${stamp}`, countryId: country, governorateId: gov }, tx);
+      const adminFx = await createAdministrativeUnitFixture(run, { ...randomIso() }); // the organization's country and unit (Module 41); the parents' addresses follow the school's unit
+      const organization = await organizations.createOrganization({ name: `Parents DB test organization ${stamp}`, countryId: adminFx.countryId, administrativeUnitId: adminFx.unitId }, tx);
 
       let phone = Math.floor(Math.random() * 40000);
       const newUser = async (role?: string) => {
@@ -101,7 +95,6 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failL
           }
         },
       };
-      const address = new UnifiedAddressService({ geography, organizations });
       const schools = new SchoolService({
         repository: new SequelizeSchoolRepository(sequelize),
         managers: new SequelizeSchoolManagerRepository(sequelize),
@@ -109,13 +102,13 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failL
         unitOfWork: savepointUnitOfWork,
         outbox,
         organizations,
-        address,
+        administrativeUnits: new AdministrativeGeographyService({ repository: new SequelizeAdministrativeGeographyRepository(sequelize) }),
         identity,
         roles: roleService,
         generateApplicantPassword: () => 'Qx7mK2pL9vTn',
       });
       const newSchool = async (name: string) => {
-        const created = await schools.createSchool({ actorId: admin, organizationId: organization.id, name: `${name} ${stamp}`, governorateId: gov, gps }, tx);
+        const created = await schools.createSchool({ actorId: admin, organizationId: organization.id, name: `${name} ${stamp}`, administrativeUnitId: adminFx.unitId, gps }, tx);
         await schools.approveSchool(created.id, admin, tx);
         return created;
       };
@@ -141,14 +134,13 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failL
             })
           : links,
         schools,
-        address,
         identity,
         roles: roleService,
         studentDependencies: { countStudentsOfParentInSchool: async (parentId, schoolId) => studentCounts.get(`${parentId}:${schoolId}`) ?? 0 },
         unitOfWork: savepointUnitOfWork,
         outbox,
       });
-      await work({ tx, q, run, fails, parents, parentRepo, links, school, school2, manager, governorateName, newManagerOfSchool, studentCounts });
+      await work({ tx, q, run, fails, parents, parentRepo, links, school, school2, manager, newManagerOfSchool, studentCounts });
       throw new Rollback();
     });
   } catch (error) {
@@ -170,8 +162,8 @@ describe('parents schema (migration create-parents) and the users flag (migratio
         WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME IN ('parents','parent_addresses','parent_schools')`,
       { type: QueryTypes.SELECT },
     );
-    // no foreign key to another module's table (§14): only the module's own parent_id keys
-    expect(fks.map((f) => `${f.TABLE_NAME}->${f.REFERENCED_TABLE_NAME}:${f.DELETE_RULE}/${f.UPDATE_RULE}`).sort()).toEqual(['parent_addresses->parents:RESTRICT/RESTRICT', 'parent_schools->parents:RESTRICT/RESTRICT']);
+    // the module's own parent_id keys, plus the address's reference to the Module 41 administrative unit (the address follows the school's unit)
+    expect(fks.map((f) => `${f.TABLE_NAME}->${f.REFERENCED_TABLE_NAME}:${f.DELETE_RULE}/${f.UPDATE_RULE}`).sort()).toEqual(['parent_addresses->administrative_units:RESTRICT/RESTRICT', 'parent_addresses->parents:RESTRICT/RESTRICT', 'parent_schools->parents:RESTRICT/RESTRICT']);
     const idx = await sequelize.query<{ INDEX_NAME: string; NON_UNIQUE: number }>(
       `SELECT DISTINCT INDEX_NAME, NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('parents','parent_addresses','parent_schools')`,
       { type: QueryTypes.SELECT },
@@ -179,7 +171,7 @@ describe('parents schema (migration create-parents) and the users flag (migratio
     const unique = idx.filter((i) => Number(i.NON_UNIQUE) === 0).map((i) => i.INDEX_NAME);
     expect(unique).toEqual(expect.arrayContaining(['uq_parents_user', 'uq_parent_addresses_current', 'uq_parent_schools_active']));
     const checks = await sequelize.query<{ CONSTRAINT_NAME: string }>(`SELECT CONSTRAINT_NAME FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME LIKE 'ck_parent%'`, { type: QueryTypes.SELECT });
-    expect(checks.map((c) => c.CONSTRAINT_NAME).sort()).toEqual(['ck_parent_addresses_active', 'ck_parent_addresses_village', 'ck_parent_schools_active']);
+    expect(checks.map((c) => c.CONSTRAINT_NAME).sort()).toEqual(['ck_parent_addresses_active', 'ck_parent_schools_active']);
     const column = await sequelize.query<{ IS_NULLABLE: string; COLUMN_DEFAULT: string | null }>(
       `SELECT IS_NULLABLE, COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'must_change_password'`,
       { type: QueryTypes.SELECT },
@@ -203,7 +195,6 @@ describe('parents schema (migration create-parents) and the users flag (migratio
       await f.fails(`INSERT INTO parent_addresses (id, parent_id, governorate_id, governorate_name, created_by, created_at, ended_at, active) VALUES (:id, :p, :g, 'م', :by, UTC_TIMESTAMP(3), NULL, 1)`, { id: randomUUID(), p: id, g: randomUUID(), by: randomUUID() }); // a second CURRENT row
       await address('NULL', 'UTC_TIMESTAMP(3)', null, null); // many ended rows are fine
       await address('NULL', 'UTC_TIMESTAMP(3)', null, null);
-      await f.fails(`INSERT INTO parent_addresses (id, parent_id, governorate_id, governorate_name, village_name, created_by, created_at, ended_at, active) VALUES (:id, :p, :g, 'م', 'قرية', :by, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), NULL)`, { id: randomUUID(), p: id, g: randomUUID(), by: randomUUID() }); // village without center
       await f.fails(`INSERT INTO parent_addresses (id, parent_id, governorate_id, governorate_name, created_by, created_at, ended_at, active) VALUES (:id, :p, :g, 'م', :by, UTC_TIMESTAMP(3), NULL, NULL)`, { id: randomUUID(), p: id, g: randomUUID(), by: randomUUID() }); // not current and not ended
 
       const school = randomUUID();
@@ -255,9 +246,12 @@ describe('the real ParentService over the SQL repositories', () => {
   it('registers a new Parent: account with the initial password and the pending change, role, parent, address history row and link', async () => {
     await withFixture(async (f) => {
       const phone = phoneOf();
-      const result = await f.parents.registerParent({ schoolId: f.school.id, name: `  ${NAME} `, phone, address: { kind: 'raw', text: `${f.governorateName} / سمالوط / برمشا` } }, f.manager);
+      const result = await f.parents.registerParent({ schoolId: f.school.id, name: `  ${NAME} `, phone, villageName: 'برمشا' }, f.manager);
       expect(result.accountCreated).toBe(true);
-      expect(result.parent).toMatchObject({ name: NAME, schoolIds: [f.school.id], address: { governorateName: f.governorateName, centerName: 'سمالوط', villageName: 'برمشا' } });
+      expect(result.parent).toMatchObject({ name: NAME, schoolIds: [f.school.id], address: { administrativeUnitId: expect.any(String), villageName: 'برمشا' } });
+      const [storedAddress] = await f.q<{ administrative_unit_id: string; village_name: string }>('SELECT administrative_unit_id, village_name FROM parent_addresses WHERE parent_id = :id AND active = 1', { id: result.parent.id });
+      const [schoolRow] = await f.q<{ administrative_unit_id: string }>('SELECT administrative_unit_id FROM schools WHERE id = :id', { id: f.school.id });
+      expect(storedAddress).toEqual({ administrative_unit_id: schoolRow!.administrative_unit_id, village_name: 'برمشا' }); // the unit is the school\'s
 
       const user = (await identity.findByPhone(phone, f.tx))!;
       expect(user.mustChangePassword).toBe(true);
@@ -278,7 +272,7 @@ describe('the real ParentService over the SQL repositories', () => {
   it('clears the pending change only when the password is replaced (the flag is persisted)', async () => {
     await withFixture(async (f) => {
       const phone = phoneOf();
-      await f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone, address: { kind: 'raw', text: f.governorateName } }, f.manager);
+      await f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone, villageName: 'برمشا' }, f.manager);
       const user = (await identity.findByPhone(phone, f.tx))!;
       await identity.changePassword(user.id, 'brand-new1', f.tx);
       expect((await identity.findById(user.id, f.tx))!.mustChangePassword).toBe(false);
@@ -290,17 +284,17 @@ describe('the real ParentService over the SQL repositories', () => {
   it('reuses the parent for a second school of the same organization and never touches the account', async () => {
     await withFixture(async (f) => {
       const phone = phoneOf();
-      const first = await f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone, address: { kind: 'raw', text: f.governorateName } }, f.manager);
+      const first = await f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone, villageName: 'برمشا' }, f.manager);
       const manager2 = await f.newManagerOfSchool(f.school2.id);
-      const second = await f.parents.registerParent({ schoolId: f.school2.id, name: NAME, phone, address: { kind: 'raw', text: f.governorateName } }, manager2);
+      const second = await f.parents.registerParent({ schoolId: f.school2.id, name: NAME, phone, villageName: 'برمشا' }, manager2);
       expect(second.accountCreated).toBe(false);
       expect(second.parent.id).toBe(first.parent.id);
       expect([...second.parent.schoolIds].sort()).toEqual([f.school.id, f.school2.id].sort());
-      expect(await codeOf(f.parents.registerParent({ schoolId: f.school2.id, name: NAME, phone, address: { kind: 'raw', text: f.governorateName } }, manager2))).toBe('PARENT_ALREADY_LINKED_TO_SCHOOL');
-      expect(await codeOf(f.parents.registerParent({ schoolId: f.school2.id, name: 'محمود خالد سعيد', phone, address: { kind: 'raw', text: f.governorateName } }, manager2))).toBe('PARENT_IDENTITY_CONFLICT');
+      expect(await codeOf(f.parents.registerParent({ schoolId: f.school2.id, name: NAME, phone, villageName: 'برمشا' }, manager2))).toBe('PARENT_ALREADY_LINKED_TO_SCHOOL');
+      expect(await codeOf(f.parents.registerParent({ schoolId: f.school2.id, name: 'محمود خالد سعيد', phone, villageName: 'برمشا' }, manager2))).toBe('PARENT_IDENTITY_CONFLICT');
       // an existing account WITHOUT a Parent record (the school manager) is matched by its stored name: none stored -> identity conflict
       const managerPhone = (await identity.findById(f.manager, f.tx))!.phone;
-      const asManager = { schoolId: f.school.id, name: NAME, phone: managerPhone, address: { kind: 'raw' as const, text: f.governorateName } };
+      const asManager = { schoolId: f.school.id, name: NAME, phone: managerPhone, villageName: 'برمشا' };
       expect(await codeOf(f.parents.registerParent(asManager, f.manager))).toBe('PARENT_IDENTITY_CONFLICT');
       await identity.ensureFullName(f.manager, 'محمود خالد سعيد', f.tx);
       expect(await codeOf(f.parents.registerParent(asManager, f.manager))).toBe('PARENT_IDENTITY_CONFLICT'); // a different stored name
@@ -313,13 +307,13 @@ describe('the real ParentService over the SQL repositories', () => {
     });
   });
 
-  it('keeps the address history (with the governorate name as stored), lists by school, removes one link and keeps the rest', async () => {
+  it('keeps the address history (the unit stays the school\'s), lists by school, removes one link and keeps the rest', async () => {
     await withFixture(async (f) => {
       const phone = phoneOf();
-      const { parent } = await f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone, address: { kind: 'raw', text: `${f.governorateName} / سمالوط` } }, f.manager);
-      await f.parents.updateParent(parent.id, { address: { kind: 'raw', text: `${f.governorateName} / مطاي / قرية` } }, f.manager);
+      const { parent } = await f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone, villageName: 'برمشا' }, f.manager);
+      await f.parents.updateParent(parent.id, { villageName: 'مطاي' }, f.manager);
       const history = await f.parents.listAddressHistory(parent.id, f.tx);
-      expect(history.map((h) => h.centerName)).toEqual(['سمالوط', 'مطاي']);
+      expect(history.map((h) => h.villageName)).toEqual(['برمشا', 'مطاي']);
       expect(history[0]!.endedAt).not.toBeNull();
       expect(history[1]!.endedAt).toBeNull();
       const rows = await f.q<{ n: number }>('SELECT COUNT(*) AS n FROM parent_addresses WHERE parent_id = :id AND active = 1', { id: parent.id });
@@ -337,14 +331,14 @@ describe('the real ParentService over the SQL repositories', () => {
       expect((await f.parents.listParentsOfSchool({ schoolId: f.school.id, sort: 'createdAt', direction: 'asc', page: { page: 1, pageSize: 10 } }, f.tx)).total).toBe(0);
       expect(await codeOf(f.parents.removeSchoolLink(parent.id, f.school.id, f.manager))).toBe('PARENT_SCHOOL_LINK_NOT_FOUND');
       // re-linking after removal works and the history keeps both rows
-      await f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone, address: { kind: 'raw', text: f.governorateName } }, f.manager);
+      await f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone, villageName: 'برمشا' }, f.manager);
       expect((await f.parents.listSchoolLinkHistory(parent.id, f.tx)).map((l) => l.isActive).sort()).toEqual([false, true]);
     });
   });
 
   it('refuses to remove a school link while students depend on it (guard inside the transaction), and keeps every row', async () => {
     await withFixture(async (f) => {
-      const { parent } = await f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone: phoneOf(), address: { kind: 'raw', text: f.governorateName } }, f.manager);
+      const { parent } = await f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone: phoneOf(), villageName: 'برمشا' }, f.manager);
       f.studentCounts.set(`${parent.id}:${f.school.id}`, 3);
       expect(await codeOf(f.parents.removeSchoolLink(parent.id, f.school.id, f.manager))).toBe('PARENT_HAS_STUDENTS_IN_SCHOOL');
       const rows = await f.q<{ active: number | null; unlinked_at: string | null }>('SELECT active, unlinked_at FROM parent_schools WHERE parent_id = :id', { id: parent.id });
@@ -365,7 +359,7 @@ describe('the real ParentService over the SQL repositories', () => {
         };
         const before = await counts();
         const phone = phoneOf();
-        await expect(f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone, address: { kind: 'raw', text: f.governorateName } }, f.manager)).rejects.toThrow('injected failure');
+        await expect(f.parents.registerParent({ schoolId: f.school.id, name: NAME, phone, villageName: 'برمشا' }, f.manager)).rejects.toThrow('injected failure');
         expect(await identity.findByPhone(phone, f.tx)).toBeUndefined();
         expect(await counts()).toEqual(before);
       },

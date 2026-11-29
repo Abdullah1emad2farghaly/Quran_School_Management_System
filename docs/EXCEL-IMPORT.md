@@ -17,7 +17,7 @@ A School Manager imports students, parents, teachers, groups and group schedules
 | 2 | الرقم القومي للطالب / Student National ID | yes | 14 digits, globally unique (Arabic digits accepted). |
 | 3 | اسم ولي الأمر الكامل / Parent Full Name | yes | Exactly 3 parts (Module 17). |
 | 4 | هاتف ولي الأمر / Parent Phone | yes | Identity key of the parent account (Module 08 phone rules). |
-| 5 | عنوان ولي الأمر / Parent Address | yes | `Governorate / Center or City / Village`, validated by Module 15 for the school's organization. |
+| 5 | قرية / منطقة ولي الأمر / Parent Village / Locality | yes | ONLY the village / locality, free text (normalized like the API's `villageName`; at most 200 characters). The rest of the address comes from the school's administrative unit. Older templates (header `عنوان ولي الأمر` / `Parent Address` / `العنوان` / `Address`) are still accepted. |
 | 6 | اسم الحلقة / Group Name | yes | Unique per school (Module 20 rules). |
 | 7 | اسم المعلم / Teacher Name | yes | Exactly 3 parts (Module 18). |
 | 8 | هاتف المعلم / Teacher Phone | yes | Identity key of the teacher account. |
@@ -39,7 +39,7 @@ Headers of **either language are recognized in either template** (with or withou
 |---|---|
 | Invalid cell (name, ID, phone, address, option, surah, schedule) | ERROR with the owning module's own code and Arabic/English message |
 | Same National ID on two rows | CONFLICT on both rows |
-| Same phone with two names (or a parent phone and a teacher phone with different names), or one parent phone with two addresses | CONFLICT |
+| Same phone with two names (or a parent phone and a teacher phone with different names), or one parent phone with two different localities | CONFLICT |
 | One group name with different teacher / settings / schedule on its rows | CONFLICT |
 | Phone owned by an inactive account, another organization, or a person with a different name | CONFLICT (Modules 17/18 identity rules, read-only) |
 | Existing student: other school, other parent, not ACTIVE, or **already in another group** | CONFLICT (never moved) |

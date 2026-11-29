@@ -78,6 +78,11 @@ export class IdentityService {
     return user ? toUserDto(user) : undefined;
   }
 
+  /** Several users by id in few queries (a read for lists, e.g. the users of an organization); unknown ids are absent. */
+  async findManyByIds(ids: readonly string[], tx?: TransactionContext): Promise<UserDto[]> {
+    return (await this.repository.findByIds(ids, tx)).map(toUserDto);
+  }
+
   /** Throws USER_NOT_FOUND. Password-recovery flows must not turn this into an existence leak (§86). */
   async getById(id: string, tx?: TransactionContext): Promise<UserDto> {
     const user = await this.findById(id, tx);

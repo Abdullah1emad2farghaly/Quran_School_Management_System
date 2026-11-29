@@ -15,8 +15,8 @@ import { OutboxService, SequelizeOutboxStore } from '../../src/modules/06-domain
 import { BcryptPasswordHasher, IdentityService, SequelizeUserRepository } from '../../src/modules/08-identity-core/public';
 import { PermissionRegistry, RoleService, SequelizeRoleAssignmentRepository } from '../../src/modules/09-roles-permissions/public';
 import { OrganizationService, SequelizeOrganizationAdminRepository, SequelizeOrganizationRepository } from '../../src/modules/13-organization-core/public';
-import { GeographyService, SequelizeGeographyRepository } from '../../src/modules/14-geography/public';
-import { UnifiedAddressService } from '../../src/modules/15-unified-address/public';
+import { AdministrativeGeographyService, SequelizeAdministrativeGeographyRepository } from '../../src/modules/41-administrative-geography/public';
+import { createAdministrativeUnitFixture, randomIso } from '../helpers/db-administrative-unit';
 import { SchoolService, SequelizeSchoolCodeSequence, SequelizeSchoolManagerRepository, SequelizeSchoolRepository } from '../../src/modules/16-schools/public';
 import { ParentService, SequelizeParentRepository, SequelizeParentSchoolLinkRepository } from '../../src/modules/17-parents/public';
 
@@ -28,7 +28,6 @@ const outbox = new OutboxService(new SequelizeOutboxStore(sequelize));
 const identity = new IdentityService({ repository: new SequelizeUserRepository(sequelize), hasher: new BcryptPasswordHasher(4), unitOfWork: uow, outbox });
 const roleService = new RoleService({ repository: new SequelizeRoleAssignmentRepository(sequelize), identity, permissions: new PermissionRegistry(), unitOfWork: uow, outbox });
 const organizations = new OrganizationService({ repository: new SequelizeOrganizationRepository(sequelize), admins: new SequelizeOrganizationAdminRepository(sequelize), unitOfWork: uow, outbox });
-const geography = new GeographyService(new SequelizeGeographyRepository(sequelize));
 
 class Rollback extends Error {}
 const swallowRollback = (error: unknown) => {
@@ -71,12 +70,8 @@ async function withFixture(work: (f: Fixture) => Promise<void>): Promise<void> {
       };
 
       const stamp = String(Math.floor(Math.random() * 90000) + 10000);
-      const country = randomUUID();
-      const gov = randomUUID();
-      const governorateName = `محافظة آباء ${stamp}`;
-      await run(`INSERT INTO countries (id, code, name, status, created_at, updated_at) VALUES (:id, :code, :name, 'ACTIVE', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`, { id: country, code: `CNT-6${stamp}`, name: `دولة آباء ${stamp}` });
-      await run(`INSERT INTO governorates (id, code, name, status, country_id, created_at, updated_at) VALUES (:id, :code, :name, 'ACTIVE', :country, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`, { id: gov, code: `GOV-6${stamp}`, name: governorateName, country });
-      const organization = await organizations.createOrganization({ name: `Students DB test organization ${stamp}`, countryId: country, governorateId: gov }, tx);
+      const adminFx = await createAdministrativeUnitFixture(run, { ...randomIso() }); // the organization's country and unit (Module 41); the parents' addresses follow the school's unit
+      const organization = await organizations.createOrganization({ name: `Students DB test organization ${stamp}`, countryId: adminFx.countryId, administrativeUnitId: adminFx.unitId }, tx);
 
       let phone = Math.floor(Math.random() * 40000);
       const newUser = async (role?: string) => {
@@ -102,7 +97,6 @@ async function withFixture(work: (f: Fixture) => Promise<void>): Promise<void> {
           }
         },
       };
-      const address = new UnifiedAddressService({ geography, organizations });
       const schools = new SchoolService({
         repository: new SequelizeSchoolRepository(sequelize),
         managers: new SequelizeSchoolManagerRepository(sequelize),
@@ -110,13 +104,13 @@ async function withFixture(work: (f: Fixture) => Promise<void>): Promise<void> {
         unitOfWork: savepointUnitOfWork,
         outbox,
         organizations,
-        address,
+        administrativeUnits: new AdministrativeGeographyService({ repository: new SequelizeAdministrativeGeographyRepository(sequelize) }),
         identity,
         roles: roleService,
         generateApplicantPassword: () => 'Qx7mK2pL9vTn',
       });
       const newSchool = async (name: string) => {
-        const created = await schools.createSchool({ actorId: admin, organizationId: organization.id, name: `${name} ${stamp}`, governorateId: gov, gps }, tx);
+        const created = await schools.createSchool({ actorId: admin, organizationId: organization.id, name: `${name} ${stamp}`, administrativeUnitId: adminFx.unitId, gps }, tx);
         await schools.approveSchool(created.id, admin, tx);
         return created;
       };
@@ -131,7 +125,6 @@ async function withFixture(work: (f: Fixture) => Promise<void>): Promise<void> {
         parents: new SequelizeParentRepository(sequelize),
         links: new SequelizeParentSchoolLinkRepository(sequelize),
         schools,
-        address,
         identity,
         roles: roleService,
         studentDependencies: { countStudentsOfParentInSchool: (parentId, schoolId, t) => students!.countStudentsOfParentInSchool(parentId, schoolId, t) },
@@ -141,7 +134,7 @@ async function withFixture(work: (f: Fixture) => Promise<void>): Promise<void> {
       const studentRepo = new SequelizeStudentRepository(sequelize);
       students = new StudentService({ students: studentRepo, schools, parents, unitOfWork: savepointUnitOfWork, outbox });
       const newParent: Fixture['newParent'] = async (schoolId, name = 'أحمد محمد علي') => {
-        const result = await parents.registerParent({ schoolId, name, phone: phoneOf(), address: { kind: 'raw', text: `${governorateName} / سمالوط / برمشا` } }, manager, tx);
+        const result = await parents.registerParent({ schoolId, name, phone: phoneOf(), villageName: 'برمشا' }, manager, tx);
         return result.parent;
       };
       await work({ tx, q, run, fails, parents, students, studentRepo, school, school2, manager, organizationId: organization.id, newParent });
@@ -214,7 +207,7 @@ describe('StudentService against the real database', () => {
     await withFixture(async ({ q, students, newParent, school, manager, tx }) => {
       const parent = await newParent(school.id);
       const s = await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, nationalId: nationalIdOf(), joinDate: '2026-09-01' }, manager, tx);
-      expect(s).toMatchObject({ status: 'ACTIVE', joinDate: '2026-09-01', fullName: NAME, address: { centerName: 'سمالوط' } });
+      expect(s).toMatchObject({ status: 'ACTIVE', joinDate: '2026-09-01', fullName: NAME, address: { villageName: 'برمشا' } });
       expect((await students.getStudent(s.id, tx)).joinDate).toBe('2026-09-01');
       const events = await q<{ eventType: string }>(`SELECT event_type AS eventType FROM outbox_messages WHERE aggregate_id = :id`, { id: s.id });
       expect(events.map((e) => e.eventType)).toEqual(['StudentRegistered']);
