@@ -76,6 +76,15 @@ const addressExample = {
   villageName: 'برمشا',
   since: '2026-10-18T09:30:00.000Z',
 };
+/** 0.78.0: a Parent in the school list, with the number of their children in THAT school. */
+const parentWithChildrenCountSchema = s.object(
+  {
+    ...(parentSchema.properties ?? {}),
+    childrenCount: s.integer({ minimum: 0, description: 'How many students this Parent has in THIS school (every status: ACTIVE, INACTIVE, ARCHIVED). Children in other schools are not counted.', example: 2 }),
+  },
+  [...(parentSchema.required ?? []), 'childrenCount'],
+  { description: 'A Parent with their number of children in the listed school.' },
+);
 const parentExample = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: PARENT_ID,
   userId: USER_ID,
@@ -179,7 +188,7 @@ export const parentApiDoc: ModuleApiDoc = {
       authorization: schoolManager(ParentPermissions.LIST, 'The school in the path (the caller must be its active manager).'),
       pathParams: schoolIdParam,
       query: listQueryParameters(PARENT_LIST_SPEC),
-      success: { status: 200, description: 'A page of Parents.', paginated: true, data: ref('Parent'), example: parentExample() },
+      success: { status: 200, description: 'A page of Parents, each with `childrenCount`: how many students the Parent has in this school (every status).', paginated: true, data: ref('ParentWithChildrenCount'), example: parentExample({ childrenCount: 2 }) },
       errors: [NOT_ALLOWED],
     },
     {
@@ -236,6 +245,7 @@ export const parentApiDoc: ModuleApiDoc = {
   schemas: {
     ParentAddress: addressSchema,
     Parent: parentSchema,
+    ParentWithChildrenCount: parentWithChildrenCountSchema,
     ParentSchoolLink: linkSchema,
     ParentRegistration: s.object(
       {

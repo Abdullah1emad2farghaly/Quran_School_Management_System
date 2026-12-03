@@ -2,9 +2,10 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import { body, param, type ValidationChain } from 'express-validator';
 import { parseListQuery, sendCreated, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
 import type { RequirePermission } from '../../../12-authorization-engine/public';
+import { ORGANIZATION_TARGET_TYPE, OrganizationPermissions } from '../../../13-organization-core/public';
 import { SCHOOL_TARGET_TYPE } from '../../../16-schools/public';
 import { TEACHER_TARGET_TYPE, TeacherPermissions } from '../../application/services/teacher-authorization';
-import { createTeacherHandlers, type TeacherHandlerService } from './teacher-handlers';
+import { createTeacherHandlers, type TeacherViewer, type TeacherHandlerService } from './teacher-handlers';
 import { sessionAuthRequired } from './session-required';
 
 export interface TeacherRouterDeps {
@@ -26,6 +27,13 @@ const text = (field: string, max: number): ValidationChain =>
   body(field).isString().withMessage('INVALID_VALUE').bail().trim().notEmpty().withMessage('REQUIRED_FIELD').isLength({ max }).withMessage('INVALID_VALUE');
 const requiredUuid = (field: string): ValidationChain => body(field).isString().withMessage('INVALID_VALUE').bail().isUUID().withMessage('INVALID_VALUE');
 
+/** `GET /teachers/organizations/:organizationId` (0.72.0): newest first by default; `filter[schoolId]` narrows to Teachers with an ACTIVE link to that school of the organization. */
+export const ORGANIZATION_TEACHER_LIST_SPEC: ListQuerySpec = {
+  sortable: { createdAt: 'createdAt' },
+  defaultSort: [{ key: 'createdAt', direction: 'desc' }],
+  filters: { schoolId: { type: 'uuid' } },
+};
+
 export const TEACHER_LIST_SPEC: ListQuerySpec = {
   sortable: { createdAt: 'createdAt' },
   defaultSort: [{ key: 'createdAt', direction: 'desc' }],
@@ -37,11 +45,15 @@ export const TEACHER_LIST_SPEC: ListQuerySpec = {
  *   POST   /teachers                          teachers.teacher.create         SCHOOL_MANAGER of `schoolId`        register (or reuse) a Teacher and link it to the school
  *   GET    /teachers/me                       teachers.teacher.read-own       TEACHER                             the caller's own profile (no id accepted)
  *   GET    /teachers/schools/:schoolId        teachers.teacher.list           SCHOOL_MANAGER of the school        the Teachers linked to the school (paginated)
+ *   GET    /teachers/organizations/:organizationId  organizations.organization.read  ORGANIZATION_MANAGER acting in THAT organization  every Teacher of the organization (paginated, 0.72.0)
  *   GET    /teachers/:id                      teachers.teacher.read           SCHOOL_MANAGER of a linked school   one Teacher
  *   DELETE /teachers/:id/schools/:schoolId    teachers.school-link.remove     SCHOOL_MANAGER of that school       end the Teacher-to-School link (account and other links untouched)
  * There is deliberately no update (name and phone are the account's) and no deactivate/delete of a Teacher (decision D-3 is open).
- * ORGANIZATION_MANAGER and MAIN_ADMIN have no Teacher permission. The actor always comes from the verified token.
+ * ORGANIZATION_MANAGER and MAIN_ADMIN have no Teacher permission; the Organization Manager reads the Teacher LIST of their active organization through the organization read permission (0.72.0). The actor always comes from the verified token.
  */
+/** 0.78.1: the reading session's ACTIVE role and entity, from the verified token (never the request). */
+const viewerOf = (req: Request): TeacherViewer => ({ role: req.auth?.activeRole ?? undefined, ...(req.auth && req.auth.activeEntityId !== undefined ? { activeEntityId: req.auth.activeEntityId } : {}) });
+
 export function createTeacherRouter(deps: TeacherRouterDeps): Router {
   const router = Router();
   const h = createTeacherHandlers(deps.getService);
@@ -75,7 +87,23 @@ export function createTeacherRouter(deps: TeacherRouterDeps): Router {
     guard(TeacherPermissions.LIST, onSchoolParam),
     handle(async (req, res) => {
       const query = parseListQuery(req.query as Record<string, unknown>, TEACHER_LIST_SPEC);
-      sendPaginated(res, await h.listTeachersOfSchool({ schoolId: req.params.schoolId as string, sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' }, page: query.page }));
+      sendPaginated(res, await h.listTeachersOfSchool({ schoolId: req.params.schoolId as string, sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' }, page: query.page, viewer: viewerOf(req) }));
+    }),
+  );
+
+  // 0.72.0: the Teachers of ONE organization, for its Organization Manager acting in it (the organization read permission: Module 13 checks the manager link AND the
+  // session's active organization). The service checks again that the session acts as ORGANIZATION_MANAGER in exactly this organization: no entity, another organization
+  // or another role is 403 ACCESS_DENIED before anything is read (the service makes that check).
+  router.get(
+    '/organizations/:organizationId',
+    auth,
+    validate(param('organizationId').isUUID().withMessage('INVALID_VALUE')),
+    guard(OrganizationPermissions.READ, { target: (req: Request) => ({ type: ORGANIZATION_TARGET_TYPE, id: req.params.organizationId as string }) }),
+    handle(async (req, res) => {
+      const organizationId = req.params.organizationId as string;
+      const query = parseListQuery(req.query as Record<string, unknown>, ORGANIZATION_TEACHER_LIST_SPEC);
+      const schoolId = typeof query.filters.schoolId === 'string' ? query.filters.schoolId : undefined;
+      sendPaginated(res, await h.listTeachersOfOrganization({ organizationId, actor: req.auth ? { role: req.auth.activeRole, activeEntityId: req.auth.activeEntityId ?? null } : undefined, ...(schoolId !== undefined ? { schoolId } : {}), sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' }, page: query.page }));
     }),
   );
 
@@ -84,7 +112,7 @@ export function createTeacherRouter(deps: TeacherRouterDeps): Router {
     auth,
     validate(teacherId),
     guard(TeacherPermissions.READ, onTeacher),
-    handle(async (req, res) => sendSuccess(res, await h.getTeacher(req.params.id as string))),
+    handle(async (req, res) => sendSuccess(res, await h.getTeacher(req.params.id as string, viewerOf(req)))),
   );
 
   router.delete(

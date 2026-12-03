@@ -77,7 +77,7 @@ const handle =
 /** The verified caller and the role its session acts as (both from the access token's session, never from the request). */
 function viewerOf(req: Request): AuditViewer {
   if (!req.auth) throw new AppError('AUTHENTICATION_REQUIRED', 'UNAUTHENTICATED');
-  return { userId: req.auth.userId, activeRole: req.auth.activeRole };
+  return { userId: req.auth.userId, activeRole: req.auth.activeRole, activeEntityId: req.auth.activeEntityId ?? null };
 }
 
 /**

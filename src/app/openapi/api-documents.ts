@@ -20,7 +20,7 @@ import { notificationApiDoc } from '../../modules/31-notifications-core/public';
 import { auditApiDoc } from '../../modules/35-history-audit/public';
 import { subscriptionApiDoc } from '../../modules/33-subscriptions/public';
 import { paymentApiDoc } from '../../modules/34-payments-collection/public';
-import { reportApiDoc } from '../../modules/38-report-modules/public';
+import { reportApiDoc, reportSelectorApiDoc } from '../../modules/38-report-modules/public';
 import { revisionApiDoc } from '../../modules/28-revision/public';
 import { quranApiDoc } from '../../modules/21-quran-structure/public';
 import { healthApiDoc } from '../routes/health.openapi';
@@ -33,7 +33,7 @@ export const API_VERSION = 'v1';
  * EVERY module that exposes HTTP endpoints registers its contract here. The route-inventory test fails when a mounted route is
  * missing from (or an operation here is missing in) the real router, so a module cannot be completed without its documentation.
  */
-export const API_MODULE_DOCS: readonly ModuleApiDoc[] = [healthApiDoc, authApiDoc, recoveryApiDoc, geographyApiDoc, administrativeCountriesApiDoc, administrativeUnitsApiDoc, organizationApiDoc, schoolApiDoc, parentApiDoc, teacherApiDoc, studentApiDoc, groupApiDoc, quranApiDoc, scheduleApiDoc, classSessionApiDoc, attendanceApiDoc, memorizationApiDoc, revisionApiDoc, evaluationApiDoc, examApiDoc, notificationApiDoc, subscriptionApiDoc, paymentApiDoc, excelImportApiDoc, auditApiDoc, reportApiDoc];
+export const API_MODULE_DOCS: readonly ModuleApiDoc[] = [healthApiDoc, authApiDoc, recoveryApiDoc, geographyApiDoc, administrativeCountriesApiDoc, administrativeUnitsApiDoc, organizationApiDoc, schoolApiDoc, parentApiDoc, teacherApiDoc, studentApiDoc, groupApiDoc, quranApiDoc, scheduleApiDoc, classSessionApiDoc, attendanceApiDoc, memorizationApiDoc, revisionApiDoc, evaluationApiDoc, examApiDoc, notificationApiDoc, subscriptionApiDoc, paymentApiDoc, excelImportApiDoc, auditApiDoc, reportApiDoc, reportSelectorApiDoc];
 
 /** Assembles the served OpenAPI document. Error messages come from the real catalog (register the messages first). */
 export function buildApiDocument(messages: MessageLookup = defaultMessageCatalog): OpenApiDocument {

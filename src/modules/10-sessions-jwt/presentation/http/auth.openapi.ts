@@ -10,8 +10,13 @@ const availableEntity = s.object(
     kind: s.string({ enum: ['ORGANIZATION', 'SCHOOL', 'REGION_ASSIGNMENT'], description: 'What the id refers to; it follows from the active role.' }),
     organizationId: s.uuid({ nullable: true, description: 'The organization the entity belongs to.' }),
     administrativeUnitId: s.uuid({ nullable: true, description: 'Region assignments only: the Module 41 administrative unit the manager manages (the unit and its descendants, within the organization).' }),
+    name: s.string({
+      nullable: true,
+      description: 'Display name (0.72.1): the organization name (ORGANIZATION), the school name (SCHOOL) or the administrative unit name in the country\'s default language (REGION_ASSIGNMENT). Read from the current data on every answer; null only if it cannot be read. Display only.',
+      example: 'مدرسة النور',
+    }),
   },
-  ['id', 'kind', 'organizationId', 'administrativeUnitId'],
+  ['id', 'kind', 'organizationId', 'administrativeUnitId', 'name'],
 );
 /** The entity context shared by every authentication answer (login, refresh, switch-role, switch-entity). */
 const entityFields = {
@@ -31,7 +36,14 @@ const authTokens = s.object(
     accessTokenExpiresAt: s.dateTime(),
     refreshToken: s.string({ description: 'Opaque, single-use refresh token. Every refresh rotates it.' }),
     refreshTokenExpiresAt: s.dateTime(),
-    user: s.object({ id: s.uuid(), phone: s.string({ description: 'The normalized phone number (the login identifier).' }) }, ['id', 'phone']),
+    user: s.object(
+      {
+        id: s.uuid(),
+        phone: s.string({ description: 'The normalized phone number (the login identifier).' }),
+        fullName: s.string({ nullable: true, description: 'The account\'s canonical three-part name (0.72.1); null when the account has none yet.', example: 'محمد أحمد علي' }),
+      },
+      ['id', 'phone', 'fullName'],
+    ),
     mustChangePassword: s.boolean({ description: 'True while the account still has an initial password that must be changed. The backend then answers every protected request except `POST /auth/change-password`, `POST /auth/logout` and `POST /auth/logout-all` with 403 `PASSWORD_CHANGE_REQUIRED`.', example: false }),
     roles: s.array(s.string({ enum: ROLE_CODES }), { description: 'Informational, for the client UI. Authorization is always decided by the backend.' }),
     activeRole: s.string({ nullable: true, maxLength: 32, description: 'The role THIS session acts as. Set automatically when the account has exactly one role; NULL for an account with several roles until it chooses with `POST /auth/switch-role` (business endpoints answer 403 until then). Belongs to the session: the same account can act as different roles on different devices. Survives token refresh.', example: 'MAIN_ADMIN' }),
@@ -74,7 +86,7 @@ const tokensExample = {
   accessTokenExpiresAt: '2026-10-15T09:45:00.000Z',
   refreshToken: 'q7Zk2n0b6mXx3Yd8u5Vf1T4hLwEoPaRcGsJiKtNyMlA',
   refreshTokenExpiresAt: '2026-11-14T09:30:00.000Z',
-  user: { id: '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10', phone: '+201001234567' },
+  user: { id: '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10', phone: '+201001234567', fullName: 'محمد أحمد علي' },
   mustChangePassword: false,
   roles: ['MAIN_ADMIN'],
   activeRole: 'MAIN_ADMIN',
@@ -101,8 +113,8 @@ const switchEntityExample = {
   activeRole: 'REGION_MANAGER',
   schoolId: null,
   entityKind: 'REGION_ASSIGNMENT',
-  activeEntity: { id: ENTITY_ID_EXAMPLE, kind: 'REGION_ASSIGNMENT', organizationId: '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10', administrativeUnitId: '5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' },
-  availableEntities: [{ id: ENTITY_ID_EXAMPLE, kind: 'REGION_ASSIGNMENT', organizationId: '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10', administrativeUnitId: '5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' }],
+  activeEntity: { id: ENTITY_ID_EXAMPLE, kind: 'REGION_ASSIGNMENT', organizationId: '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10', administrativeUnitId: '5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', name: 'مركز المنيا' },
+  availableEntities: [{ id: ENTITY_ID_EXAMPLE, kind: 'REGION_ASSIGNMENT', organizationId: '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10', administrativeUnitId: '5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', name: 'مركز المنيا' }],
   autoSelected: false,
   selectionRequired: false,
 };

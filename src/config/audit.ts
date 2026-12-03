@@ -10,8 +10,14 @@ import {
 import { getAuthorizationPolicyRegistry } from './authorization';
 import { getSequelize } from './database';
 import { getOrganizationService } from './organization';
+import { getIdentityService } from './identity';
 import { getEventHandlerRegistry } from './outbox';
 import { getSchoolService } from './schools';
+import { createAuditNameDirectory } from './audit-names';
+import { getStudentService } from './students';
+import { getParentService } from './parents';
+import { getTeacherService } from './teachers';
+import { getGroupService } from './groups';
 
 let repository: SequelizeAuditRepository | undefined;
 const getRepository = () => (repository ??= new SequelizeAuditRepository(getSequelize()));
@@ -31,7 +37,21 @@ export function getAuditRecorder(): AuditRecorder {
 let query: AuditQueryService | undefined;
 /** Read-only access to the audit trail, restricted to what the caller manages. */
 export function getAuditQueryService(): AuditQueryService {
-  return (query ??= new AuditQueryService({ repository: getRepository(), scopes }));
+  return (query ??= new AuditQueryService({
+    repository: getRepository(),
+    scopes,
+    actors: getIdentityService(),
+    // 0.74.0: entity, organization and school names (lazy: the services are built on first use).
+    names: createAuditNameDirectory({
+      organizations: { findById: (id) => getOrganizationService().findById(id) },
+      schools: { findById: (id) => getSchoolService().findById(id) },
+      students: { findById: (id) => getStudentService().findById(id) },
+      parents: { findById: (id) => getParentService().findById(id) },
+      teachers: { findById: (id) => getTeacherService().findById(id) },
+      groups: { listNamesByIds: (ids) => getGroupService().listNamesByIds(ids) },
+      identity: { findManyByIds: (ids) => getIdentityService().findManyByIds(ids) },
+    }),
+  }));
 }
 
 let handlersRegistered = false;

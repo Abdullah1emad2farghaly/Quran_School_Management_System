@@ -8,6 +8,7 @@ import {
   authorizeRequestedIds,
   isReportAvailableTo,
   restrictToScope,
+  type ReportRegionSources,
   type ReportScopeSources,
 } from '../../../src/modules/37-reports-core/public';
 
@@ -36,13 +37,41 @@ function sources(over: Partial<ReportScopeSources> = {}): ReportScopeSources {
 }
 
 describe('ReportScopeResolver: every role reports only inside its own scope (deny by default)', () => {
-  it('maps each approved role to its own scope', async () => {
+  it('maps each approved role to its own scope (the entity-bound roles to their ACTIVE entity only)', async () => {
     const r = new ReportScopeResolver(sources());
-    expect(await r.resolve({ userId: U, activeRole: 'ORGANIZATION_MANAGER' })).toEqual({ kind: 'ORGANIZATIONS', organizationIds: ['org1'] });
-    expect(await r.resolve({ userId: U, activeRole: 'SCHOOL_MANAGER' })).toEqual({ kind: 'SCHOOLS', schoolIds: ['s1', 's2'] });
+    expect(await r.resolve({ userId: U, activeRole: 'ORGANIZATION_MANAGER', activeEntityId: 'org1' })).toEqual({ kind: 'ORGANIZATIONS', organizationIds: ['org1'] });
+    expect(await r.resolve({ userId: U, activeRole: 'SCHOOL_MANAGER', activeEntityId: 's1' })).toEqual({ kind: 'SCHOOLS', schoolIds: ['s1'] });
     expect(await r.resolve({ userId: U, activeRole: 'SUBSCRIPTION_COLLECTOR' })).toEqual({ kind: 'SCHOOLS', schoolIds: ['s1'] });
-    expect(await r.resolve({ userId: U, activeRole: 'TEACHER' })).toEqual({ kind: 'GROUPS', groupIds: ['g1', 'g2'] });
+    expect(await r.resolve({ userId: U, activeRole: 'TEACHER', activeEntityId: 's1' })).toEqual({ kind: 'GROUPS', groupIds: ['g1'] });
     expect(await r.resolve({ userId: U, activeRole: 'PARENT' })).toEqual({ kind: 'STUDENTS', studentIds: ['st1', 'st2'] });
+  });
+
+  it('0.71.1: an ABSENT, null or empty active entity is NO scope for every entity-bound role (no fallback to all organizations, schools or groups of the account)', async () => {
+    const asked: string[] = [];
+    const r = new ReportScopeResolver(sources({
+      organizationIdsOfAdmin: async () => (asked.push('organizations'), ['org1', 'org2']),
+      schoolIdsOfManager: async () => (asked.push('schools'), ['s1', 's2']),
+      groupIdsOfTeacher: async () => (asked.push('teacher-groups'), ['g1', 'g2']),
+      groupIdsOfTeacherInSchool: async () => (asked.push('teacher-groups-in-school'), ['g1']),
+      schoolIdsOfRegionAssignment: async () => (asked.push('region'), ['s1']),
+    }));
+    for (const role of ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER', 'REGION_MANAGER']) {
+      for (const requester of [{ userId: U, activeRole: role }, { userId: U, activeRole: role, activeEntityId: null }, { userId: U, activeRole: role, activeEntityId: '' }]) {
+        expect(await r.resolve(requester), JSON.stringify(requester)).toEqual({ kind: 'NONE', reason: 'NO_ACTIVE_ENTITY' });
+        for (const type of REPORT_TYPES) expect(await codeOfAsync(r.authorize(requester, type)), `${role} ${type}`).toBe('REPORT_NOT_ALLOWED');
+      }
+    }
+    expect(asked).toEqual([]); // nothing is even looked up
+  });
+
+  it('0.71.1: an active entity the user does not hold (invalid, another organization, a revoked one) is NO scope', async () => {
+    const r = new ReportScopeResolver(sources({ organizationIdsOfAdmin: async () => ['org1', 'org2'], schoolIdsOfManager: async () => ['s1'], groupIdsOfTeacherInSchool: async () => [] }));
+    for (const entity of ['org3', 'not-a-uuid', 's1']) {
+      expect(await r.resolve({ userId: U, activeRole: 'ORGANIZATION_MANAGER', activeEntityId: entity }), entity).toEqual({ kind: 'NONE', reason: 'NO_CURRENT_ASSIGNMENT' });
+      for (const type of REPORT_TYPES) expect(await codeOfAsync(r.authorize({ userId: U, activeRole: 'ORGANIZATION_MANAGER', activeEntityId: entity }, type))).toBe('REPORT_NOT_ALLOWED');
+    }
+    expect(await r.resolve({ userId: U, activeRole: 'SCHOOL_MANAGER', activeEntityId: 's9' })).toEqual({ kind: 'NONE', reason: 'NO_CURRENT_ASSIGNMENT' });
+    expect(await r.resolve({ userId: U, activeRole: 'TEACHER', activeEntityId: 's9' })).toEqual({ kind: 'NONE', reason: 'NO_CURRENT_ASSIGNMENT' });
   });
 
   it('MAIN_ADMIN has NO reporting access and is never treated as an Organization Manager (even when it administers an organization)', async () => {
@@ -97,28 +126,31 @@ describe('ReportScopeResolver: every role reports only inside its own scope (den
   });
 
   it('a role with no current assignment gets NO scope (never "everything")', async () => {
-    const r = new ReportScopeResolver(sources({
-      organizationIdsOfAdmin: async () => [], schoolIdsOfManager: async () => [], schoolIdsOfCollector: async () => [], groupIdsOfTeacher: async () => [], studentIdsOfParent: async () => [],
+    // groupIdsOfTeacherInSchool (the source a Teacher's scope uses) is empty too.
+    const none = new ReportScopeResolver(sources({
+      organizationIdsOfAdmin: async () => [], schoolIdsOfManager: async () => [], schoolIdsOfCollector: async () => [], groupIdsOfTeacher: async () => [], studentIdsOfParent: async () => [], groupIdsOfTeacherInSchool: async () => [],
     }));
+    const entityOf: Record<string, string | undefined> = { ORGANIZATION_MANAGER: 'org1', SCHOOL_MANAGER: 's1', TEACHER: 's1' };
     for (const role of ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER', 'SUBSCRIPTION_COLLECTOR', 'TEACHER', 'PARENT']) {
-      expect(await r.resolve({ userId: U, activeRole: role })).toEqual({ kind: 'NONE', reason: 'NO_CURRENT_ASSIGNMENT' });
-      expect(await codeOfAsync(r.authorize({ userId: U, activeRole: role }, isReportAvailableTo(role, 'PAYMENT') ? 'PAYMENT' : 'STUDENT'))).toBe('REPORT_NOT_ALLOWED');
+      const requester = { userId: U, activeRole: role, ...(entityOf[role] ? { activeEntityId: entityOf[role] } : {}) };
+      expect(await none.resolve(requester)).toEqual({ kind: 'NONE', reason: 'NO_CURRENT_ASSIGNMENT' });
+      expect(await codeOfAsync(none.authorize(requester, isReportAvailableTo(role, 'PAYMENT') ? 'PAYMENT' : 'STUDENT'))).toBe('REPORT_NOT_ALLOWED');
     }
   });
 
   it('uses the ACTIVE role only: a user who is a School Manager and a Teacher gets the scope of the role being used, never the union', async () => {
     const r = new ReportScopeResolver(sources());
-    expect((await r.resolve({ userId: U, activeRole: 'TEACHER' })).kind).toBe('GROUPS');
-    expect((await r.resolve({ userId: U, activeRole: 'SCHOOL_MANAGER' })).kind).toBe('SCHOOLS');
+    expect((await r.resolve({ userId: U, activeRole: 'TEACHER', activeEntityId: 's1' })).kind).toBe('GROUPS');
+    expect((await r.resolve({ userId: U, activeRole: 'SCHOOL_MANAGER', activeEntityId: 's1' })).kind).toBe('SCHOOLS');
   });
 
   it('authorize needs BOTH the report type for the role AND a non-empty scope', async () => {
     const r = new ReportScopeResolver(sources());
     expect(await r.authorize({ userId: U, activeRole: 'SUBSCRIPTION_COLLECTOR' }, 'PAYMENT')).toEqual({ kind: 'SCHOOLS', schoolIds: ['s1'] });
     expect(await codeOfAsync(r.authorize({ userId: U, activeRole: 'SUBSCRIPTION_COLLECTOR' }, 'ATTENDANCE'))).toBe('REPORT_NOT_ALLOWED');
-    expect(await codeOfAsync(r.authorize({ userId: U, activeRole: 'TEACHER' }, 'PAYMENT'))).toBe('REPORT_NOT_ALLOWED');
+    expect(await codeOfAsync(r.authorize({ userId: U, activeRole: 'TEACHER', activeEntityId: 's1' }, 'PAYMENT'))).toBe('REPORT_NOT_ALLOWED');
     expect(await codeOfAsync(r.authorize({ userId: U, activeRole: 'PARENT' }, 'GROUP'))).toBe('REPORT_NOT_ALLOWED');
-    expect(await codeOfAsync(r.authorize({ userId: U, activeRole: 'SCHOOL_MANAGER' }, 'GEOGRAPHIC'))).toBe('REPORT_NOT_ALLOWED');
+    expect(await codeOfAsync(r.authorize({ userId: U, activeRole: 'SCHOOL_MANAGER', activeEntityId: 's1' }, 'GEOGRAPHIC'))).toBe('REPORT_NOT_ALLOWED');
   });
 });
 
@@ -198,3 +230,65 @@ describe('PublicReportScopeSources reads through the owning modules only', () =>
     expect(await sourcesFromPublic.schoolIdsOfRegionAssignment('x', 'revoked')).toEqual([]);
   });
 });
+
+describe('0.73.0: the administrativeUnitId filter only NARROWS the session\'s scope', () => {
+  // Units: P1 > D1 > V1, and X1 in another country. Schools of org1: s1 (D1), s2 (V1), s4 (P2); org2: s9 (D1). Region assignment a1 = org1 / P1 (schools s1, s2).
+  const UNIT_COUNTRY: Record<string, string> = { P1: 'EG', D1: 'EG', V1: 'EG', P2: 'EG', X1: 'FR' };
+  const SUBTREE: Record<string, string[]> = { P1: ['P1', 'D1', 'V1'], D1: ['D1', 'V1'], V1: ['V1'], P2: ['P2'], X1: ['X1'] };
+  const SCHOOL_UNIT: Record<string, [string, string]> = { s1: ['org1', 'D1'], s2: ['org1', 'V1'], s4: ['org1', 'P2'], s9: ['org2', 'D1'] };
+  const calls: string[] = [];
+  const regions: ReportRegionSources = {
+    countryOfAdministrativeUnit: async (u) => UNIT_COUNTRY[u],
+    countryOfOrganization: async (o) => (o === 'org1' || o === 'org2' ? 'EG' : undefined),
+    isUnitInRegionAssignment: async (_u, a, unit) => a === 'a1' && SUBTREE.P1!.includes(unit),
+    organizationOfRegionAssignment: async (_u, a) => (a === 'a1' ? 'org1' : undefined),
+    schoolIdsOfOrganizationInAdministrativeUnit: async (o, u) => (calls.push(`${o}:${u}`), Object.entries(SCHOOL_UNIT).filter(([, [org, unit]]) => org === o && (SUBTREE[u] ?? []).includes(unit)).map(([id]) => id)),
+  };
+  const resolver = () =>
+    new ReportScopeResolver(sources({ organizationIdsOfAdmin: async () => ['org1', 'org2'], schoolIdsOfRegionAssignment: async (_u, a) => (a === 'a1' ? ['s1', 's2'] : []) }), regions);
+  const om = (unit?: string, entity = 'org1') => ({ userId: U, activeRole: 'ORGANIZATION_MANAGER', activeEntityId: entity, ...(unit !== undefined ? { administrativeUnitId: unit } : {}) });
+
+  it('Organization Manager: active organization INTERSECT the unit subtree; never another organization\'s school in the same unit', async () => {
+    const r = resolver();
+    expect(await r.authorize(om(), 'PAYMENT')).toEqual({ kind: 'ORGANIZATIONS', organizationIds: ['org1'] });
+    expect(await r.authorize(om('P1'), 'PAYMENT')).toEqual({ kind: 'SCHOOLS', schoolIds: ['s1', 's2'] });
+    expect(await r.authorize(om('D1'), 'PAYMENT')).toEqual({ kind: 'SCHOOLS', schoolIds: ['s1', 's2'] });
+    expect(await r.authorize(om('V1'), 'PAYMENT')).toEqual({ kind: 'SCHOOLS', schoolIds: ['s2'] });
+    expect(await r.authorize(om('D1', 'org2'), 'PAYMENT')).toEqual({ kind: 'SCHOOLS', schoolIds: ['s9'] });
+    for (const type of REPORT_TYPES) expect((await r.authorize(om('D1'), type)).kind, type).toBe('SCHOOLS'); // every report type gets the same narrowed scope
+  });
+
+  it('an unknown unit, a unit of another country, an empty value or a role without a geographic scope: REPORT_SCOPE_FORBIDDEN; nothing is listed', async () => {
+    const r = resolver();
+    calls.length = 0;
+    for (const unit of ['nope', 'X1', '']) expect(await codeOfAsync(r.authorize(om(unit), 'PAYMENT')), unit).toBe('REPORT_SCOPE_FORBIDDEN');
+    for (const [requester, type] of [
+      [{ userId: U, activeRole: 'SCHOOL_MANAGER', activeEntityId: 's1', administrativeUnitId: 'D1' }, 'ATTENDANCE'],
+      [{ userId: U, activeRole: 'SUBSCRIPTION_COLLECTOR', administrativeUnitId: 'D1' }, 'PAYMENT'],
+      [{ userId: U, activeRole: 'TEACHER', activeEntityId: 's1', administrativeUnitId: 'D1' }, 'ATTENDANCE'],
+      [{ userId: U, activeRole: 'PARENT', administrativeUnitId: 'D1' }, 'ATTENDANCE'],
+    ] as const) expect(await codeOfAsync(r.authorize(requester, type)), requester.activeRole).toBe('REPORT_SCOPE_FORBIDDEN');
+    expect(calls).toEqual([]);
+    // without an active entity the filter changes nothing: still REPORT_NOT_ALLOWED
+    expect(await codeOfAsync(r.authorize({ userId: U, activeRole: 'ORGANIZATION_MANAGER', administrativeUnitId: 'D1' }, 'PAYMENT'))).toBe('REPORT_NOT_ALLOWED');
+  });
+
+  it('a unit of the organization with no school narrows to an EMPTY school scope (not a denial, never "everything")', async () => {
+    expect(await resolver().authorize(om('P2', 'org2'), 'PAYMENT')).toEqual({ kind: 'SCHOOLS', schoolIds: [] });
+  });
+
+  it('Region Manager: only inside the ACTIVE assignment; a unit outside it is refused; the result never exceeds the assignment\'s schools', async () => {
+    const r = resolver();
+    const rm = (unit?: string, entity = 'a1') => ({ userId: U, activeRole: 'REGION_MANAGER', activeEntityId: entity, ...(unit !== undefined ? { administrativeUnitId: unit } : {}) });
+    expect(await r.authorize(rm(), 'PAYMENT')).toEqual({ kind: 'SCHOOLS', schoolIds: ['s1', 's2'] });
+    expect(await r.authorize(rm('V1'), 'PAYMENT')).toEqual({ kind: 'SCHOOLS', schoolIds: ['s2'] });
+    expect(await codeOfAsync(r.authorize(rm('P2'), 'PAYMENT'))).toBe('REPORT_SCOPE_FORBIDDEN');
+    expect(await codeOfAsync(r.authorize(rm('V1', 'a2'), 'PAYMENT'))).toBe('REPORT_NOT_ALLOWED'); // not an assignment of the user: no scope at all
+  });
+
+  it('the filter without the region sources wired is a configuration error, never an unfiltered answer', async () => {
+    const r = new ReportScopeResolver(sources());
+    await expect(r.authorize(om('D1'), 'PAYMENT')).rejects.toThrow('REPORT_REGION_SOURCES_NOT_CONFIGURED');
+  });
+});
+

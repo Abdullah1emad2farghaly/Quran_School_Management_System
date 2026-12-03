@@ -1,7 +1,8 @@
 import { QueryTypes, UniqueConstraintError, type Sequelize } from 'sequelize';
 import type { PageRequest, TransactionContext } from '../../../../../00-shared-kernel/public';
 import { sequelizeTransactionOf } from '../../../../../02-database/public';
-import type { GroupListQuery, GroupRepository, GroupRosterReportQuery, GroupRosterReportRow, GroupTeacherTimelineEvent, TeacherGroupListQuery, GroupTeacherTimelineQuery, GroupTeacherTimelineRow } from '../../../../application/ports/group-repository';
+import { coveringPeriods } from '../../../../application/services/assignment-coverage';
+import type { GroupListQuery, GroupRepository, GroupRosterReportQuery, GroupRosterReportRow, GroupTeacherTimelineEvent, TeacherGroupListQuery, GroupTeacherTimelineQuery, GroupTeacherTimelineRow, StudentCurrentGroupRow, GroupInstant, GroupInstantStudentRow } from '../../../../application/ports/group-repository';
 import { Group } from '../../../../domain/entities/group';
 import { GroupAssignment, type AssignmentEndReason } from '../../../../domain/entities/group-assignment';
 import type { GroupHistoryEntry } from '../../../../domain/entities/group-history-entry';
@@ -39,6 +40,9 @@ const HISTORY_SELECT = `
     FROM group_history`;
 /** Whitelisted: the public sort key is mapped here, never interpolated from the client. */
 const SORT_COLUMN = { createdAt: 'g.created_at', name: 'g.name' } as const;
+
+/** LIKE metacharacters in a client's search text are matched literally (MariaDB's default escape character is the backslash). */
+const escapeLike = (value: string): string => value.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 const asDate = (v: D): Date => (v instanceof Date ? v : new Date(v));
 const asDateOrNull = (v: D | null): Date | null => (v === null ? null : asDate(v));
@@ -107,9 +111,17 @@ export class SequelizeGroupRepository implements GroupRepository {
 
   async listBySchool(schoolId: string, query: GroupListQuery, tx?: TransactionContext): Promise<{ items: Group[]; total: number }> {
     const statusClause = query.status && query.status.length > 0 ? ' AND g.status IN (:statuses)' : '';
-    const replacements = { schoolId, ...(statusClause ? { statuses: [...query.status!] } : {}) };
+    // Optional narrowing, all inside the SAME WHERE that COUNT(*) and the page use, so the total and the page can never include another organization's group or a non-matching name.
+    const organizationClause = query.organizationId !== undefined ? ' AND g.organization_id = :organizationId' : '';
+    const searchClause = query.search !== undefined && query.search !== '' ? ' AND g.name LIKE :q' : '';
+    const replacements = {
+      schoolId,
+      ...(statusClause ? { statuses: [...query.status!] } : {}),
+      ...(organizationClause ? { organizationId: query.organizationId } : {}),
+      ...(searchClause ? { q: `%${escapeLike(query.search!)}%` } : {}),
+    };
     const direction = query.direction === 'asc' ? 'ASC' : 'DESC';
-    return this.page(`g.school_id = :schoolId${statusClause}`, replacements, `ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, g.id ASC`, query.page, tx);
+    return this.page(`g.school_id = :schoolId${organizationClause}${statusClause}${searchClause}`, replacements, `ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, g.id ASC`, query.page, tx);
   }
   listActiveByTeacher(teacherId: string, page: PageRequest, direction: 'asc' | 'desc', tx?: TransactionContext, schoolId?: string): Promise<{ items: Group[]; total: number }> {
     return this.page(`g.teacher_id = :teacherId AND g.active = 1${schoolId === undefined ? '' : ' AND g.school_id = :schoolId'}`, schoolId === undefined ? { teacherId } : { teacherId, schoolId }, `ORDER BY g.name ${direction === 'asc' ? 'ASC' : 'DESC'}, g.id ASC`, page, tx);
@@ -146,6 +158,27 @@ export class SequelizeGroupRepository implements GroupRepository {
       { replacements: { schoolId, teacherIds: [...teacherIds] }, type: QueryTypes.SELECT, transaction: this.t(tx) },
     );
     return new Map(rows.map((r) => [r.teacherId, Number(r.total)]));
+  }
+
+  async listCurrentGroupsOfStudents(studentIds: readonly string[], schoolId: string, tx?: TransactionContext): Promise<StudentCurrentGroupRow[]> {
+    if (studentIds.length === 0) return [];
+    // Module 20 tables only. `active = 1` is the single open period of a student; the school is required on BOTH rows (the period and the group), so nothing of another school can match.
+    const rows = await this.db.query<StudentCurrentGroupRow>(
+      `SELECT gs.student_id AS studentId, g.id AS groupId, g.name AS groupName, g.school_id AS schoolId
+         FROM group_students gs JOIN school_groups g ON g.id = gs.group_id
+        WHERE gs.active = 1 AND gs.student_id IN (:studentIds) AND gs.school_id = :schoolId AND g.school_id = :schoolId`,
+      { replacements: { studentIds: [...studentIds], schoolId }, type: QueryTypes.SELECT, transaction: this.t(tx) },
+    );
+    return rows.map((r) => ({ studentId: r.studentId, groupId: r.groupId, groupName: r.groupName, schoolId: r.schoolId }));
+  }
+
+  async countActiveByOrganizationSchools(organizationId: string, schoolIds: readonly string[], tx?: TransactionContext): Promise<number> {
+    if (schoolIds.length === 0) return 0;
+    const rows = await this.db.query<{ total: number | string }>(
+      "SELECT COUNT(*) AS total FROM school_groups WHERE organization_id = :organizationId AND school_id IN (:schoolIds) AND status = 'ACTIVE'",
+      { replacements: { organizationId, schoolIds: [...schoolIds] }, type: QueryTypes.SELECT, transaction: this.t(tx) },
+    );
+    return Number(rows[0]?.total ?? 0);
   }
 
   async countCurrentStudentsByGroupIds(groupIds: readonly string[], tx?: TransactionContext): Promise<Map<string, number>> {
@@ -221,6 +254,27 @@ export class SequelizeGroupRepository implements GroupRepository {
     const assignments = await this.assignmentsWhere(`group_id = :value${bounds}`, replacements, 'ORDER BY assigned_at ASC, id ASC', '', tx);
     return assignments.map((a) => ({ studentId: a.snapshot.studentId, assignedAt: a.snapshot.assignedAt, unassignedAt: a.snapshot.unassignedAt }));
   }
+  /**
+   * One read over `group_students` for every requested group (`ix_group_students_group` by `group_id`), narrowed to the periods that can cover ANY of the instants; the exact
+   * per-instant coverage is then checked here, so the number of SQL parameters does not grow with the number of instants.
+   */
+  async listStudentsAssignedAt(points: readonly GroupInstant[], tx?: TransactionContext): Promise<GroupInstantStudentRow[]> {
+    if (points.length === 0) return [];
+    const times = points.map((p) => p.at.getTime());
+    const rows = await this.db.query<{ groupId: string; studentId: string; assignedAt: Date | string; unassignedAt: Date | string | null }>(
+      `SELECT group_id AS groupId, student_id AS studentId, assigned_at AS assignedAt, unassigned_at AS unassignedAt
+         FROM group_students
+        WHERE group_id IN (:groupIds) AND assigned_at <= :latest AND (unassigned_at IS NULL OR unassigned_at > :earliest)`,
+      {
+        replacements: { groupIds: [...new Set(points.map((p) => p.groupId))], latest: new Date(Math.max(...times)), earliest: new Date(Math.min(...times)) },
+        type: QueryTypes.SELECT,
+        transaction: this.t(tx),
+      },
+    );
+    const periods = rows.map((r) => ({ groupId: r.groupId, studentId: r.studentId, from: new Date(r.assignedAt).getTime(), to: r.unassignedAt === null ? null : new Date(r.unassignedAt).getTime() }));
+    return coveringPeriods(points, periods);
+  }
+
   async listTeacherTimelinesForReport(query: GroupTeacherTimelineQuery, tx?: TransactionContext): Promise<GroupTeacherTimelineRow[]> {
     if (query.schoolIds.length === 0) return [];
     const rows = await this.db.query<{ groupId: string; schoolId: string; groupName: string; learningMode: string; action: 'CREATED' | 'TEACHER_CHANGED' | 'ARCHIVED'; occurredAt: Date | string; newTeacherId: string | null }>(

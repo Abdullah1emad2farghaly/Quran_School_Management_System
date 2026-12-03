@@ -3,6 +3,10 @@ import { InMemoryMemorizationRepository, type MemorizationReportQuery, type Memo
 import { ReportPeriodService, ReportScopeResolver, type ReportScopeSources } from '../../../src/modules/37-reports-core/public';
 import { ReportService, type MemorizationReportSources } from '../../../src/modules/38-report-modules/public';
 
+/** 0.71.1: the reporting scope of an entity-bound role is ALWAYS the session's active entity, so every requester carries it (the organization, or the school of a School Manager / Teacher). */
+const entityOf = (role: string): { activeEntityId?: string } => (role === 'ORGANIZATION_MANAGER' ? { activeEntityId: ORG } : role === 'SCHOOL_MANAGER' || role === 'TEACHER' ? { activeEntityId: S1 } : {});
+
+
 const ORG = 'org-1';
 const S1 = 'school-1';
 const S2 = 'school-2';
@@ -76,7 +80,7 @@ function fixture() {
     schoolIdsOfCollector: async () => [S1],
     groupIdsOfTeacher: async () => [G1],
     studentIdsOfParent: async () => [ST1],
-    groupIdsOfTeacherInSchool: async () => [],
+    groupIdsOfTeacherInSchool: async () => [G1], // the Teacher's groups are all in the selected school S1
     schoolIdsOfRegionAssignment: async () => [],
   };
   const service = new ReportService({
@@ -92,7 +96,7 @@ function fixture() {
   return { service, reads, add };
 }
 
-const as = (activeRole: string) => ({ userId: activeRole === 'TEACHER' ? TEACHER_USER : 'user-1', activeRole });
+const as = (activeRole: string) => ({ userId: activeRole === 'TEACHER' ? TEACHER_USER : 'user-1', activeRole, ...entityOf(activeRole) });
 const ACROSS = { kind: 'ACROSS_TIME' };
 type Row = { studentId: string; groupId: string; records: number; fulfilled: number; notFulfilled: number; unscheduled: number };
 const row = (report: { rows: readonly Row[] }, studentId: string, groupId: string) => report.rows.find((r) => r.studentId === studentId && r.groupId === groupId);

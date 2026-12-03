@@ -9,7 +9,10 @@ import { AuditQueryService, AuditRecorder, InMemoryAuditRepository, createAuditR
 const ORG1 = '11111111-1111-4111-8111-111111111111';
 const S1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
-/** The audit router over in-memory services. Authentication and the permission guard are test stand-ins (the real engine is covered by its own tests): the "token" is `<userId>:<role>`. */
+/**
+ * The audit router over in-memory services. Authentication and the permission guard are test stand-ins (the real engine is covered by its own tests): the "token" is
+ * `<userId>:<role>[:<activeEntityId>]` (0.72.0: the session's active entity, as `req.auth.activeEntityId`; absent = the session has none).
+ */
 async function build() {
   registerAllErrorMessages();
   const repository = new InMemoryAuditRepository();
@@ -20,8 +23,8 @@ async function build() {
   const authenticate: RequestHandler = (req, res, next) => {
     const header = req.header('authorization');
     if (!header) { res.status(401).json({ success: false }); return; }
-    const [userId, activeRole] = header.replace('Bearer ', '').split(':');
-    (req as unknown as { auth: unknown }).auth = { userId, activeRole: activeRole === 'none' ? null : activeRole };
+    const [userId, activeRole, activeEntityId] = header.replace('Bearer ', '').split(':');
+    (req as unknown as { auth: unknown }).auth = { userId, activeRole: activeRole === 'none' ? null : activeRole, activeEntityId: activeEntityId ?? null };
     next();
   };
   const allowAuditRoles: RequestHandler = (req, res, next) => {
@@ -36,7 +39,7 @@ async function build() {
   app.use(errorHandler);
   return { app, repository };
 }
-const as = (userId: string, role: string) => ({ Authorization: `Bearer ${userId}:${role}` });
+const as = (userId: string, role: string, entity?: string) => ({ Authorization: `Bearer ${userId}:${role}${entity !== undefined ? `:${entity}` : ''}` });
 
 describe('GET /audit-logs', () => {
   it('needs authentication', async () => {
@@ -54,10 +57,14 @@ describe('GET /audit-logs', () => {
   });
   it('an Organization Manager only sees their organization; a Teacher is refused', async () => {
     const { app } = await build();
-    const res = await request(app).get('/api/v1/audit-logs').set(as('orgmgr', 'ORGANIZATION_MANAGER')).expect(200);
+    const res = await request(app).get('/api/v1/audit-logs').set(as('orgmgr', 'ORGANIZATION_MANAGER', ORG1)).expect(200);
     expect(res.body.data).toHaveLength(1);
     expect(res.body.data[0].organizationId).toBe(ORG1);
     await request(app).get('/api/v1/audit-logs').set(as('t1', 'TEACHER')).expect(403);
+    // 0.72.0: no active entity, or an organization the account does not administer: an empty page, never the union
+    expect((await request(app).get('/api/v1/audit-logs').set(as('orgmgr', 'ORGANIZATION_MANAGER')).expect(200)).body.data).toHaveLength(0);
+    expect((await request(app).get('/api/v1/audit-logs').set(as('orgmgr', 'ORGANIZATION_MANAGER', S1)).expect(200)).body.data).toHaveLength(0);
+    expect((await request(app).get(`/api/v1/audit-logs?filter[organizationId]=${S1}`).set(as('orgmgr', 'ORGANIZATION_MANAGER', ORG1)).expect(200)).body.data).toHaveLength(0);
   });
   it('filters narrow, and a bad filter is a 400', async () => {
     const { app } = await build();
@@ -72,9 +79,9 @@ describe('GET /audit-logs/:id and the write verbs', () => {
   it('reads one record; a record outside the scope and an unknown one answer the same 404; a malformed id is a 400', async () => {
     const { app, repository } = await build();
     const [paid, created] = [...repository.records.values()];
-    await request(app).get(`/api/v1/audit-logs/${paid!.id}`).set(as('orgmgr', 'ORGANIZATION_MANAGER')).expect(200);
-    const hidden = await request(app).get(`/api/v1/audit-logs/${created!.id}`).set(as('orgmgr', 'ORGANIZATION_MANAGER')).expect(404);
-    const unknown = await request(app).get('/api/v1/audit-logs/00000000-0000-4000-8000-000000000000').set(as('orgmgr', 'ORGANIZATION_MANAGER')).expect(404);
+    await request(app).get(`/api/v1/audit-logs/${paid!.id}`).set(as('orgmgr', 'ORGANIZATION_MANAGER', ORG1)).expect(200);
+    const hidden = await request(app).get(`/api/v1/audit-logs/${created!.id}`).set(as('orgmgr', 'ORGANIZATION_MANAGER', ORG1)).expect(404);
+    const unknown = await request(app).get('/api/v1/audit-logs/00000000-0000-4000-8000-000000000000').set(as('orgmgr', 'ORGANIZATION_MANAGER', ORG1)).expect(404);
     expect(hidden.body.error.code).toBe('AUDIT_RECORD_NOT_FOUND');
     expect(unknown.body.error.code).toBe('AUDIT_RECORD_NOT_FOUND');
     await request(app).get('/api/v1/audit-logs/not-a-uuid').set(as('admin', 'MAIN_ADMIN')).expect(400);

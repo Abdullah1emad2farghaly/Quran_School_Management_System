@@ -3,7 +3,7 @@
 // slot is retired before the start; the assigned Teacher may cancel with a mandatory reason. Sessions are never deleted. Other modules depend on `ClassSessionService`
 // (reads) and on the events (ClassSessionCreated / Started / Completed / Cancelled); permissions go through the Authorization Engine (`registerSessionAuthorization`).
 export { ClassSessionService, type ClassSessionServiceDeps, type SessionListInput, type CycleResult } from '../application/services/class-session-service';
-export type { ClassSessionRepository, SessionListFilter } from '../application/ports/session-repository';
+export type { ClassSessionRepository, SessionListFilter, StartedSessionRow } from '../application/ports/session-repository';
 export type { ClassSessionDto } from '../application/dto/session-dto';
 export { SessionPermissions, registerSessionAuthorization, type SessionAuthorizationDeps } from '../application/services/session-authorization';
 export { CLASS_SESSION_ERROR_MESSAGES } from '../application/services/session-error-messages';

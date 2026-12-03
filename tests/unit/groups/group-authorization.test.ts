@@ -111,7 +111,7 @@ describe('PARENT: only the ACTIVE group of their own child, minimal view', () =>
 
   it('follows the child: a move changes which group the Parent may read; unassigning or archiving the group removes it', async () => {
     const { t, managerA, parent, group, otherGroup, student, allowed, onGroup } = await setup();
-    await t.groups.moveStudent(group.id, student.id, otherGroup.id, managerA.id);
+    await t.groups.moveStudent(group.id, student.id, otherGroup.id, managerA.id, 'نقل لمستوى مناسب');
     expect(await allowed(parent.userId, GroupPermissions.READ, onGroup(group))).toBe(false);
     expect(await allowed(parent.userId, GroupPermissions.READ, onGroup(otherGroup))).toBe(true);
     await t.groups.unassignStudent(otherGroup.id, student.id, managerA.id);
@@ -131,9 +131,9 @@ describe('Module 19 integration: a Teacher reads a STUDENT only through a real g
   it('allowed while the student is in an ACTIVE group of the Teacher; denied after a move to another Teacher, an unassignment or an archive', async () => {
     const { t, managerA, teacher, group, otherGroup, student, allowed, onStudent } = await setup();
     expect(await allowed(teacher.userId, StudentPermissions.READ, onStudent(student))).toBe(true); // real Groups access, not the stand-in
-    await t.groups.moveStudent(group.id, student.id, otherGroup.id, managerA.id);
+    await t.groups.moveStudent(group.id, student.id, otherGroup.id, managerA.id, 'نقل لمستوى مناسب');
     expect(await allowed(teacher.userId, StudentPermissions.READ, onStudent(student))).toBe(false);
-    await t.groups.moveStudent(otherGroup.id, student.id, group.id, managerA.id);
+    await t.groups.moveStudent(otherGroup.id, student.id, group.id, managerA.id, 'نقل لمستوى مناسب');
     expect(await allowed(teacher.userId, StudentPermissions.READ, onStudent(student))).toBe(true);
     await t.groups.archiveGroup(group.id, null, managerA.id);
     expect(await allowed(teacher.userId, StudentPermissions.READ, onStudent(student))).toBe(false);

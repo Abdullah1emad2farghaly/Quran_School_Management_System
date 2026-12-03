@@ -38,11 +38,29 @@ export class InMemoryStudentRepository implements StudentRepository {
   async listBySchool(schoolId: string, query: StudentListQuery, _tx?: TransactionContext): Promise<{ items: Student[]; total: number }> {
     return this.list((r) => r.schoolId === schoolId, query);
   }
+  async countActiveByOrganizationSchools(organizationId: string, schoolIds: readonly string[], _tx?: TransactionContext): Promise<number> {
+    return [...this.rows.values()].filter((r) => r.organizationId === organizationId && schoolIds.includes(r.schoolId) && r.status === 'ACTIVE').length;
+  }
+  async listActiveIdsInSchool(schoolId: string, studentIds: readonly string[], _tx?: TransactionContext): Promise<string[]> {
+    return [...new Set(studentIds)].filter((id) => {
+      const r = this.rows.get(id);
+      return r !== undefined && r.schoolId === schoolId && r.status === 'ACTIVE';
+    });
+  }
   async listByParent(parentId: string, query: StudentListQuery, _tx?: TransactionContext): Promise<{ items: Student[]; total: number }> {
     return this.list((r) => r.parentId === parentId, query);
   }
   async listByParentInSchools(parentId: string, schoolIds: readonly string[], query: StudentListQuery, _tx?: TransactionContext): Promise<{ items: Student[]; total: number }> {
     return this.list((r) => r.parentId === parentId && schoolIds.includes(r.schoolId), query);
+  }
+  async listByParentsInSchools(parentIds: readonly string[], schoolIds: readonly string[], query: StudentListQuery, _tx?: TransactionContext): Promise<{ items: Student[]; total: number }> {
+    return this.list((r) => r.parentId !== null && parentIds.includes(r.parentId) && schoolIds.includes(r.schoolId), query);
+  }
+  async countByParentsInSchool(parentIds: readonly string[], schoolId: string, _tx?: TransactionContext): Promise<Array<{ parentId: string; total: number }>> {
+    const counts = new Map<string, number>();
+    const wanted = new Set(parentIds);
+    for (const r of this.rows.values()) if (wanted.has(r.parentId) && r.schoolId === schoolId) counts.set(r.parentId, (counts.get(r.parentId) ?? 0) + 1);
+    return [...counts].map(([parentId, total]) => ({ parentId, total }));
   }
   async countByParentInSchool(parentId: string, schoolId: string, _tx: TransactionContext): Promise<number> {
     return [...this.rows.values()].filter((r) => r.parentId === parentId && r.schoolId === schoolId).length;
@@ -56,6 +74,10 @@ export class InMemoryStudentRepository implements StudentRepository {
     const key = (r: StudentSnapshot): string | number => (query.sort === 'createdAt' ? r.createdAt.getTime() : query.sort === 'joinDate' ? r.joinDate : r.fullName);
     const all = [...this.rows.values()]
       .filter((r) => match(r) && (!query.status || query.status.length === 0 || query.status.includes(r.status)))
+      // Same optional narrowing as the SQL query (organization, case-insensitive name substring, id list), applied before counting and paging.
+      .filter((r) => query.organizationId === undefined || r.organizationId === query.organizationId)
+      .filter((r) => !query.search || r.fullName.toLocaleLowerCase().includes(query.search.toLocaleLowerCase()))
+      .filter((r) => query.ids === undefined || query.ids.includes(r.id))
       .sort((a, b) => {
         const ka = key(a);
         const kb = key(b);

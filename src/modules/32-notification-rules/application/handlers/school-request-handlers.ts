@@ -1,6 +1,6 @@
 import type { DomainEvent } from '../../../00-shared-kernel/public';
 import type { EventHandler } from '../../../06-domain-events-outbox/public';
-import { SchoolEventTypes, type SchoolEventPayload } from '../../../16-schools/public';
+import { SchoolEventTypes, type SchoolEventPayload, type SchoolManagerEventPayload } from '../../../16-schools/public';
 import { dedupKeys } from '../../domain/value-objects/dedup-keys';
 import { cleanText } from '../../domain/value-objects/message-format';
 import { TEMPLATE_KEYS } from '../services/rule-templates';
@@ -11,6 +11,7 @@ import { idOf, notifyUser, payloadOf, type RuleDeps } from '../services/rule-sup
  *  - a school creation request is SUBMITTED (a public submission, so the school has an applicant) -> the Organization Manager(s) of the organization.
  *  - the Organization Manager APPROVES or REJECTS it -> the ORIGINAL REQUESTER only (the applicant), with the rejection reason when rejected. The resulting School Manager is the
  *    same person as the applicant, but nobody else is told; a school an organization manager created directly (no applicant) is not a request and notifies nobody.
+ *  - 0.75.0: a School Manager is REMOVED from a school (SchoolManagerRevoked) -> that manager's account only, with the school's name.
  * The events carry identifiers only (no name, no reason), so the school is read through Module 16's `SchoolLookup`.
  */
 export function createSchoolRequestHandlers(deps: RuleDeps): EventHandler[] {
@@ -51,6 +52,18 @@ export function createSchoolRequestHandlers(deps: RuleDeps): EventHandler[] {
         }
       },
     },
+    {
+      name: 'notification-rules.school-manager-revoked',
+      eventTypes: [SchoolEventTypes.SCHOOL_MANAGER_REVOKED],
+      async handle(event: DomainEvent): Promise<void> {
+        const p = payloadOf<SchoolManagerEventPayload>(event);
+        const schoolId = idOf(p.schoolId);
+        const userId = idOf(p.userId);
+        if (!schoolId || !userId) return;
+        const school = await deps.schools.find(schoolId);
+        if (!school) return;
+        await notifyUser(deps, userId, TEMPLATE_KEYS.schoolManagerRevoked, { school: school.name }, { schoolId: school.id }, dedupKeys.schoolManagerRevoked(event.eventId));
+      },
+    },
   ];
 }
-

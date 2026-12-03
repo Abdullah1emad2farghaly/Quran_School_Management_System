@@ -7,7 +7,8 @@ export interface AuthResult {
   readonly accessTokenExpiresAt: Date;
   readonly refreshToken: string;
   readonly refreshTokenExpiresAt: Date;
-  readonly user: { readonly id: string; readonly phone: string };
+  /** The account (0.72.1: with its canonical three-part `fullName`, or null when the account has none). */
+  readonly user: { readonly id: string; readonly phone: string; readonly fullName: string | null };
   /** True while the account still has an initial password that must be changed (the backend blocks everything else until then). */
   readonly mustChangePassword: boolean;
   /** Informational (for the client UI). Authorization is always decided on the backend. */

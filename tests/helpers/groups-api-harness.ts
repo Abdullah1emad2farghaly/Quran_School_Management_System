@@ -7,6 +7,7 @@ import { createAuthRouter, createRequireAuthentication } from '../../src/modules
 import { createParentRouter } from '../../src/modules/17-parents/public';
 import { createStudentRouter } from '../../src/modules/19-students/public';
 import { createGroupRouter } from '../../src/modules/20-groups/public';
+import { InMemoryClassSessionRepository } from '../../src/modules/24-sessions/public';
 import { createGroupsHarness } from './groups-harness';
 
 export const GROUPS = '/api/v1/groups';
@@ -19,12 +20,18 @@ export async function createGroupsApi() {
   registerAllErrorMessages();
   const t = await createGroupsHarness();
   const requireAuthentication = createRequireAuthentication(() => t.h.service);
+  // 0.77.0: `sessionState` of the group read endpoints, answered (like `src/config/group-session-state.ts`) by Module 24's read over its in-memory repository (rows seeded by tests).
+  const classSessionRepo = new InMemoryClassSessionRepository();
+  const getSessionState = () => ({ listGroupIdsWithOpenSession: (ids: readonly string[]) => classSessionRepo.listGroupIdsWithOpenSession(ids) });
   const app = express();
   app.use(requestContextMiddleware);
   app.use(express.json());
-  app.use(GROUPS, createGroupRouter({ getService: () => t.groups, requireAuthentication, requirePermission: t.requirePermission }));
-  app.use(STUDENTS, createStudentRouter({ getService: () => t.students, requireAuthentication, requirePermission: t.requirePermission }));
-  app.use(PARENTS, createParentRouter({ getService: () => t.parents, requireAuthentication, requirePermission: t.requirePermission }));
+  app.use(GROUPS, createGroupRouter({ getService: () => t.groups, requireAuthentication, requirePermission: t.requirePermission, getSessionState }));
+  // 0.78.0: wired like `src/config/student-group-lookup.ts` and `src/config/parent-children-counter.ts` (real Modules 19 and 20 of this harness).
+  const getGroupLookup = () => ({ listCurrentGroupsOfStudents: async (ids: readonly string[], schoolId: string) => [...(await t.groups.listCurrentGroupsOfStudents(ids, schoolId)).values()] });
+  const getChildrenCounter = () => ({ countChildrenInSchool: (parentIds: readonly string[], schoolId: string) => t.students.countStudentsOfParentsInSchool(parentIds, schoolId) });
+  app.use(STUDENTS, createStudentRouter({ getService: () => t.students, requireAuthentication, requirePermission: t.requirePermission, getGroupLookup }));
+  app.use(PARENTS, createParentRouter({ getService: () => t.parents, requireAuthentication, requirePermission: t.requirePermission, getChildrenCounter }));
   app.use(
     AUTH,
     createAuthRouter({
@@ -48,5 +55,5 @@ export async function createGroupsApi() {
     await request(app).post(`${AUTH}/change-password`).set(auth).send({ currentPassword: phone.slice(-4), newPassword: 'my-pass-1' });
     return login({ phone, password: 'my-pass-1' });
   };
-  return { app, t, login, loginInitial, loginParent: loginInitial };
+  return { app, t, login, loginInitial, loginParent: loginInitial, classSessionRepo };
 }

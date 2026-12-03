@@ -11,9 +11,11 @@ export const TEMPLATE_KEYS = {
   schoolRequestSubmitted: 'school.request-submitted',
   schoolRequestApproved: 'school.request-approved',
   schoolRequestRejected: 'school.request-rejected',
+  schoolManagerRevoked: 'school.manager-revoked',
   groupStudentAssignedParent: 'group.student-assigned.parent',
   groupStudentUnassignedParent: 'group.student-unassigned.parent',
   groupStudentUnassignedArchivedParent: 'group.student-unassigned-archived.parent',
+  groupStudentMovedParent: 'group.student-moved.parent',
   groupStudentAssignedTeacher: 'group.student-assigned.teacher',
   groupStudentUnassignedTeacher: 'group.student-unassigned.teacher',
   groupTeacherAssigned: 'group.teacher-assigned',
@@ -102,6 +104,11 @@ export const RULE_TEMPLATES: readonly NotificationTemplate[] = [
     ar: 'تم رفض طلب إنشاء المدرسة «{school}». السبب: {reason}',
     en: 'Your request to create the school “{school}” was rejected. Reason: {reason}',
   }),
+  // 0.75.0 (owner request 2026-11-30): the removed School Manager is told.
+  t(TEMPLATE_KEYS.schoolManagerRevoked, 'SCHOOL_MANAGER_REVOKED', { ar: 'إنهاء إدارة مدرسة', en: 'School management ended' }, {
+    ar: 'تمت إزالتك من إدارة المدرسة «{school}».',
+    en: 'You were removed from managing the school “{school}”.',
+  }),
 
   t(TEMPLATE_KEYS.groupStudentAssignedParent, 'GROUP_STUDENT_ASSIGNED', { ar: 'تسجيل في مجموعة', en: 'Added to a group' }, {
     ar: 'تم تسجيل {student} في المجموعة «{group}».',
@@ -114,6 +121,11 @@ export const RULE_TEMPLATES: readonly NotificationTemplate[] = [
   t(TEMPLATE_KEYS.groupStudentUnassignedArchivedParent, 'GROUP_STUDENT_UNASSIGNED', { ar: 'إزالة من مجموعة', en: 'Removed from a group' }, {
     ar: 'تمت إزالة {student} من المجموعة «{group}» بسبب أرشفة المجموعة.',
     en: '{student} was removed from the group “{group}” because the group was archived.',
+  }),
+  // 0.75.0 (owner request 2026-11-30): ONE notification for a move, with both groups and the reason the School Manager gave.
+  t(TEMPLATE_KEYS.groupStudentMovedParent, 'GROUP_STUDENT_MOVED', { ar: 'نقل إلى مجموعة أخرى', en: 'Moved to another group' }, {
+    ar: 'تم نقل ابنكم {student} من المجموعة «{fromGroup}» إلى المجموعة «{toGroup}». سبب النقل: {reason}',
+    en: 'Your child {student} was moved from the group “{fromGroup}” to the group “{toGroup}”. Reason: {reason}',
   }),
   t(TEMPLATE_KEYS.groupStudentAssignedTeacher, 'GROUP_STUDENT_ASSIGNED', { ar: 'طالب جديد في مجموعتك', en: 'A student joined your group' }, {
     ar: 'تمت إضافة الطالب {student} إلى مجموعتك «{group}».',

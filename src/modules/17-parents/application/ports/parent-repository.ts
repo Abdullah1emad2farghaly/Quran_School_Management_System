@@ -28,6 +28,14 @@ export interface ParentListQuery {
   readonly page: PageRequest;
 }
 
+/** 0.74.0 (Parent list report): the Parents with an ACTIVE link to ANY of the schools, one row per Parent (never one per link). */
+export interface ParentSchoolsListQuery {
+  readonly schoolIds: readonly string[];
+  readonly sort: ParentSortKey;
+  readonly direction: 'asc' | 'desc';
+  readonly page: PageRequest;
+}
+
 export interface ParentRepository {
   /** Inserts a new Parent. The unique index on `user_id` is the final guard: one Parent record per account. */
   insert(parent: Parent, tx: TransactionContext): Promise<void>;
@@ -42,6 +50,8 @@ export interface ParentRepository {
   lockById(id: string, tx: TransactionContext): Promise<Parent | undefined>;
   /** Parents with an ACTIVE link to the school. */
   listBySchool(query: ParentListQuery, tx?: TransactionContext): Promise<{ items: Parent[]; total: number }>;
+  /** 0.74.0: Parents with an ACTIVE link to at least one of `schoolIds` (an EXISTS condition in SQL, so a Parent linked to several of them is ONE row and counted once). Counted and paged by the database. */
+  listBySchools(query: ParentSchoolsListQuery, tx?: TransactionContext): Promise<{ items: Parent[]; total: number }>;
 
   /** Stores the FIRST address of a new Parent. */
   insertAddress(entry: ParentAddressEntry, tx: TransactionContext): Promise<void>;

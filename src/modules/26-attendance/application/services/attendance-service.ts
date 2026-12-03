@@ -10,7 +10,7 @@ import type { AttendanceCorrection } from '../../domain/entities/attendance-reco
 import { attendanceError } from '../../domain/errors/attendance-errors';
 import { MAX_BATCH_RECORDS, SYSTEM_ACTOR_ID, SYSTEM_CANCELLATION_REASON, isAttendanceStatus, type ActorRole, type AttendanceStatus, type SubjectType } from '../../domain/value-objects/attendance-status';
 import { toAttendanceDto, type AttendanceBatchResultDto, type AttendanceChangeResultDto, type AttendanceRecordDto, type SessionAttendanceDto } from '../dto/attendance-dto';
-import type { AttendanceReportQuery, AttendanceReportRow, AttendanceRepository } from '../ports/attendance-repository';
+import type { AttendanceReportQuery, AttendanceReportRow, AttendanceRepository, SessionAttendanceStatusRow } from '../ports/attendance-repository';
 import type { StudentEvaluationGuard } from '../ports/student-evaluation-guard';
 
 export interface AttendanceServiceDeps {
@@ -225,6 +225,14 @@ export class AttendanceService {
   /** Read-only aggregate for reports (Module 38). The caller (the report) has already proven every id lies inside the requester's scope and applies the student join date (§67). */
   summarizeForReport(query: AttendanceReportQuery): Promise<AttendanceReportRow[]> {
     return this.attendance.summarizeForReport(query);
+  }
+
+  /**
+   * Read-only, for the School Manager dashboard (Module 16, 0.76.0): the current status of every PERSISTED record (Teacher and students) of the given sessions. A missing
+   * record is simply not returned (unmarked); this never infers an absence. The caller has already authorized the school the sessions belong to.
+   */
+  listStatusesOfSessions(sessionIds: readonly string[], tx?: TransactionContext): Promise<SessionAttendanceStatusRow[]> {
+    return this.attendance.listStatusesOfSessions(sessionIds, tx);
   }
 
   async listStudentAttendance(studentId: string, input: AttendanceListInput, tx?: TransactionContext): Promise<PageResult<AttendanceRecordDto>> {

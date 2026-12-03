@@ -166,6 +166,8 @@ describe('school route registration (the endpoint inventory and its protection b
         'DELETE /:id/manager',
         'GET /',
         'GET /:id',
+        'GET /:id/manager', // 0.72.0: the current manager
+        'GET /:id/manager/history', // 0.72.0: the assignment history
         'PATCH /:id/gps',
         'POST /',
         'POST /:id/approve',
@@ -200,6 +202,8 @@ describe('school route registration (the endpoint inventory and its protection b
       'PUT /:id/administrative-unit': SchoolPermissions.SET_ADMINISTRATIVE_UNIT,
       'PUT /:id/manager': SchoolPermissions.ASSIGN_MANAGER,
       'DELETE /:id/manager': SchoolPermissions.REVOKE_MANAGER,
+      'GET /:id/manager': SchoolPermissions.READ_MANAGER,
+      'GET /:id/manager/history': SchoolPermissions.READ_MANAGER,
     };
     for (const [key, permission] of Object.entries(expected)) expect([key, permissionOf(key)?.permission]).toEqual([key, permission]);
     expect(permissionOf('POST /submissions')).toBeUndefined();
@@ -210,6 +214,7 @@ describe('school route registration (the endpoint inventory and its protection b
     expect(permissionOf('POST /:id/approve')!.target!(req({ id: 's9' }, { schoolId: 'EVIL' }))).toEqual({ type: 'SCHOOL', id: 's9' });
     expect(permissionOf('POST /')!.target!(req({}, { organizationId: 'org-7' }))).toEqual({ type: 'ORGANIZATION', id: 'org-7' });
     expect(permissionOf('GET /')!.target).toBeUndefined(); // the list is UNSCOPED: its rows come from the caller's own links
+    for (const key of ['GET /:id/manager', 'GET /:id/manager/history']) expect(permissionOf(key)!.target!(req({ id: 's9' }, { schoolId: 'EVIL' }))).toEqual({ type: 'SCHOOL', id: 's9' });
   });
 
   it('puts the abuse limit first on the public submission, which allows (but does not require) a login', () => {

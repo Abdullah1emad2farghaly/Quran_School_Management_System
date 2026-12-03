@@ -29,7 +29,7 @@ export class GroupAssignment extends AggregateRoot<string> {
     super(state.id);
   }
 
-  static start(input: { groupId: string; studentId: string; schoolId: string; organizationId: string; assignedBy: string; clock: Clock }): GroupAssignment {
+  static start(input: { groupId: string; studentId: string; schoolId: string; organizationId: string; assignedBy: string; clock: Clock; movedFrom?: { groupId: string; reason: string } }): GroupAssignment {
     const a = new GroupAssignment({
       id: newUuid(),
       groupId: input.groupId,
@@ -42,7 +42,7 @@ export class GroupAssignment extends AggregateRoot<string> {
       unassignedBy: null,
       endReason: null,
     });
-    a.recordEvent(GroupEventTypes.GROUP_STUDENT_ASSIGNED, input.assignedBy, input.clock);
+    a.recordEvent(GroupEventTypes.GROUP_STUDENT_ASSIGNED, input.assignedBy, input.clock, input.movedFrom ? { fromGroupId: input.movedFrom.groupId, moveReason: input.movedFrom.reason } : {});
     return a;
   }
 
@@ -58,10 +58,10 @@ export class GroupAssignment extends AggregateRoot<string> {
   }
 
   /** Ends the period. `actorId` is null when the system ends it (the student was archived). Ending an ended period is a no-op returning false. */
-  end(reason: AssignmentEndReason, actorId: string | null, clock: Clock): boolean {
+  end(reason: AssignmentEndReason, actorId: string | null, clock: Clock, movedTo?: { groupId: string; reason: string }): boolean {
     if (!this.isCurrent) return false;
     this.state = { ...this.state, unassignedAt: clock.now(), unassignedBy: actorId, endReason: reason };
-    this.recordEvent(GroupEventTypes.GROUP_STUDENT_UNASSIGNED, actorId, clock, { reason });
+    this.recordEvent(GroupEventTypes.GROUP_STUDENT_UNASSIGNED, actorId, clock, movedTo ? { reason, toGroupId: movedTo.groupId, moveReason: movedTo.reason } : { reason });
     return true;
   }
 

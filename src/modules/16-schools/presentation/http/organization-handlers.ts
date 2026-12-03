@@ -1,5 +1,6 @@
 import type { PageResult } from '../../../00-shared-kernel/public';
 import type { OrganizationRegistrationService } from '../../application/services/organization-registration-service';
+import type { ActingContext } from '../../application/services/school-management-access';
 import { serializeOrganization, serializeOrganizationRegistration } from './school-serializer';
 
 export type OrganizationHandlerService = Pick<OrganizationRegistrationService, 'registerOrganization' | 'listOrganizationsForActor' | 'getOrganization' | 'listRegistrationOrganizations'>;
@@ -25,8 +26,9 @@ export function createOrganizationHandlers(getService: () => OrganizationHandler
       );
     },
 
-    list: async (actorId: string, page: { page: number; pageSize: number }): Promise<PageResult<ReturnType<typeof serializeOrganization>>> => {
-      const result = await getService().listOrganizationsForActor(actorId, page);
+    /** `actor` is the role and ENTITY of the verified session: an Organization Manager lists ONLY the organization the session acts in. */
+    list: async (actorId: string, page: { page: number; pageSize: number }, actor?: ActingContext): Promise<PageResult<ReturnType<typeof serializeOrganization>>> => {
+      const result = actor === undefined ? await getService().listOrganizationsForActor(actorId, page) : await getService().listOrganizationsForActor(actorId, page, undefined, actor);
       return { ...result, items: result.items.map(serializeOrganization) };
     },
 

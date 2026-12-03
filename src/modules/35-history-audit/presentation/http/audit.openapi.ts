@@ -28,34 +28,52 @@ const auditRecordSchema = s.object(
   {
     id: s.uuid(),
     actorUserId: s.uuid({ nullable: true, description: 'The authenticated caller who caused the action; null for a system-originated event.' }),
+    actorName: s.string({ nullable: true, description: 'The actor\'s CURRENT name (0.72.0); null for a system event, an account without a name, or an account that no longer exists. Never invented.' }),
     action: s.string({ enum: AUDIT_ACTIONS, description: 'The kind of change.' }),
     module: s.string({ description: 'The area of the system, for example `subscriptions`, `schools`, `students`.' }),
-    entityType: s.string({ description: 'The kind of record that changed (the event\'s aggregate), for example `Subscription`.' }),
+    entityType: s.string({ description: 'The kind of record that changed (the event\'s aggregate), a STABLE machine value (never translated), for example `Subscription`. Labels: `entityTypeName`.' }),
+    entityTypeName: {
+      ...s.object({ ar: s.string({ description: 'Arabic label.', example: 'اشتراك' }), en: s.string({ description: 'English label.', example: 'Subscription' }) }, ['ar', 'en'], {
+        description: '0.74.0: Arabic and English labels of `entityType` (every entity type of the system has both); null only for a type this version does not know. Both languages are always returned (not chosen by `Accept-Language`), so the client picks without hard-coded translations.',
+      }),
+      nullable: true,
+    },
     entityId: s.string({ description: 'The id of the record that changed.' }),
+    entityName: s.string({
+      nullable: true,
+      description: '0.74.0: the CURRENT name of the record that changed, for the types that have one: Organization, School, Student, Parent, Teacher, Group, User (account). null for the other types (assignments, links, records, sessions, payments...) and for an entity that no longer exists or cannot be read. Never the id. Only records the caller may already see are named, so no name outside the caller\'s scope appears.',
+    }),
     before: free('What the event carried about the PREVIOUS state (for example `status` of a correction), or null. Only what the event carries: no other module was changed to supply more.'),
     after: free('What the event carried about the new state (identifiers, statuses, reasons), or null. Secrets and contact data are never copied.'),
     ipAddress: s.string({ nullable: true, description: 'Client address of the request, as seen by the server (trusted-proxy aware); null for a system-originated event.' }),
     userAgent: s.string({ nullable: true, description: 'The request\'s User-Agent (sanitized, at most 255 characters); null for a system-originated event.' }),
     organizationId: s.uuid({ nullable: true }),
+    organizationName: s.string({ nullable: true, description: '0.74.0: the current name of `organizationId`; null when there is none or it cannot be read.' }),
     schoolId: s.uuid({ nullable: true }),
+    schoolName: s.string({ nullable: true, description: '0.74.0: the current name of `schoolId`; null when there is none or it cannot be read.' }),
     timestamp: s.dateTime({ description: 'When the audited action happened.' }),
   },
-  ['id', 'actorUserId', 'action', 'module', 'entityType', 'entityId', 'before', 'after', 'ipAddress', 'userAgent', 'organizationId', 'schoolId', 'timestamp'],
+  ['id', 'actorUserId', 'actorName', 'action', 'module', 'entityType', 'entityTypeName', 'entityId', 'entityName', 'before', 'after', 'ipAddress', 'userAgent', 'organizationId', 'organizationName', 'schoolId', 'schoolName', 'timestamp'],
 );
 
 const example = {
   id: AUDIT_ID,
   actorUserId: USER_ID,
+  actorName: 'محمد أحمد علي',
   action: 'PAYMENT',
   module: 'subscriptions',
   entityType: 'Subscription',
+  entityTypeName: { ar: 'اشتراك', en: 'Subscription' },
   entityId: SUBSCRIPTION_ID,
+  entityName: null,
   before: null,
   after: { subscriptionId: SUBSCRIPTION_ID, schoolId: SCHOOL_ID, status: 'PAID' },
   ipAddress: '203.0.113.7',
   userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
   organizationId: ORG_ID,
+  organizationName: 'مؤسسة النور',
   schoolId: SCHOOL_ID,
+  schoolName: 'مدرسة النور',
   timestamp: '2026-11-16T09:30:00.000Z',
 };
 
@@ -74,7 +92,7 @@ export const auditApiDoc: ModuleApiDoc = {
       operationId: 'listAuditLogs',
       summary: 'List audit records',
       description:
-        'A paginated list, newest first by default (`sort=timestamp` or `-timestamp`). Filters only narrow what the caller may already see: `filter[module]`, `filter[action]=PAYMENT,WAIVER`, `filter[entityType]`, `filter[entityId]`, `filter[actorUserId]`, `filter[organizationId]`, `filter[schoolId]`, `filter[from]` / `filter[to]` (inclusive calendar days, UTC). A caller with no visible records gets an empty page.',
+        'A paginated list, newest first by default (`sort=timestamp` or `-timestamp`). Filters only narrow what the caller may already see: `filter[module]`, `filter[action]=PAYMENT,WAIVER`, `filter[entityType]`, `filter[entityId]`, `filter[actorUserId]`, `filter[organizationId]`, `filter[schoolId]`, `filter[from]` / `filter[to]` (inclusive calendar days, UTC). **Scope (0.72.0):** an ORGANIZATION_MANAGER sees only the records of the session\'s ACTIVE organization and a SCHOOL_MANAGER only those of the ACTIVE school (re-checked against the server\'s links on every request); with no active entity, or a filter naming another organization or school, the page is empty. MAIN_ADMIN sees everything. Records that carry no organization or school (identity, roles...) are MAIN_ADMIN only. A caller with no visible records gets an empty page. **Names (0.74.0):** every record also carries `actorName`, `entityName`, `organizationName`, `schoolName` (current names, null when missing; never an id) and `entityTypeName` `{ ar, en }`, resolved once per page and only for records the caller may see.',
       authorization: authorization(AuditPermissions.LIST),
       query: listQueryParameters(AUDIT_LIST_SPEC),
       success: { status: 200, description: 'A page of audit records.', paginated: true, data: ref('AuditRecord'), example },

@@ -10,7 +10,7 @@ import { groupError } from '../../domain/errors/group-errors';
 import { groupNameKey, normalizeGroupName, normalizeGroupReason, requireLearningMode, requireProgression, requireStartingSurah, type GroupStatus } from '../../domain/value-objects/group-settings';
 import { toAssignmentDto, toGroupDto, type GroupDto, type GroupHistoryDto, type GroupScopeDto, type GroupStudentDto, type StudentAssignmentDto } from '../dto/group-dto';
 import { clipStint, teachingStints } from '../../domain/services/teaching-stints';
-import type { GroupRepository, GroupRosterReportQuery, GroupSortKey } from '../ports/group-repository';
+import type { GroupInstant, GroupInstantStudentRow, GroupRepository, GroupRosterReportQuery, GroupSortKey } from '../ports/group-repository';
 import type { GroupSchedulePort } from '../ports/group-schedule-port';
 
 export interface CreateGroupInput {
@@ -32,7 +32,18 @@ export interface ListGroupsInput {
   readonly sort?: GroupSortKey;
   readonly direction?: 'asc' | 'desc';
   readonly status?: readonly GroupStatus[];
+  /** Optional query-level guard (`listGroupsOfSchool`): only groups of THIS organization match, so a caller acting in one organization can never receive another's group. */
+  readonly organizationId?: string;
+  /** Optional free-text search on the group name (`listGroupsOfSchool`), applied in the query before counting and paging. */
+  readonly search?: string;
   readonly page: PageRequest;
+}
+
+/** The CURRENT group of a student (open assignment period) inside one school (read-only). */
+export interface StudentCurrentGroupDto {
+  readonly studentId: string;
+  readonly groupId: string;
+  readonly groupName: string;
 }
 
 /** Who asks (from the verified session): the role and entity decide which schools of a Teacher the viewer may see. */
@@ -124,10 +135,36 @@ export class GroupService {
   async listGroupsOfSchool(schoolId: string, input: ListGroupsInput, tx?: TransactionContext): Promise<PageResult<GroupDto>> {
     const { items, total } = await this.groups.listBySchool(
       schoolId,
-      { sort: input.sort ?? 'createdAt', direction: input.direction ?? 'desc', ...(input.status && input.status.length > 0 ? { status: input.status } : {}), page: input.page },
+      {
+        sort: input.sort ?? 'createdAt',
+        direction: input.direction ?? 'desc',
+        ...(input.status && input.status.length > 0 ? { status: input.status } : {}),
+        ...(input.organizationId !== undefined ? { organizationId: input.organizationId } : {}),
+        ...(input.search !== undefined && input.search !== '' ? { search: input.search } : {}),
+        page: input.page,
+      },
       tx,
     );
     return buildPageResult(await this.toDtos(items, tx), total, input.page);
+  }
+
+  /** Read-only, ONE `COUNT(*)`: the ACTIVE groups of the organization inside the given schools (organization statistics). An empty list of schools counts nothing. */
+  async countActiveGroupsOfSchools(organizationId: string, schoolIds: readonly string[], tx?: TransactionContext): Promise<number> {
+    return this.groups.countActiveByOrganizationSchools(organizationId, [...new Set(schoolIds)], tx);
+  }
+
+  /** Read-only: the ids of the students CURRENTLY in the group (open assignment periods), oldest assignment first. An unknown group has none. The caller has already proven the group is in its scope. */
+  async listCurrentStudentIdsOfGroup(groupId: string, tx?: TransactionContext): Promise<string[]> {
+    return (await this.groups.listCurrentAssignments(groupId, tx)).map((a) => a.snapshot.studentId);
+  }
+
+  /**
+   * Read-only, ONE query: the CURRENT group of each of the given students inside `schoolId` (a period or a group of another school never matches). A student without a current group in that school is
+   * absent from the map. The caller has already proven the school is in its scope.
+   */
+  async listCurrentGroupsOfStudents(studentIds: readonly string[], schoolId: string, tx?: TransactionContext): Promise<Map<string, StudentCurrentGroupDto>> {
+    const rows = await this.groups.listCurrentGroupsOfStudents([...new Set(studentIds)], schoolId, tx);
+    return new Map(rows.map((r) => [r.studentId, { studentId: r.studentId, groupId: r.groupId, groupName: r.groupName }]));
   }
 
   /**
@@ -276,8 +313,14 @@ export class GroupService {
     });
   }
 
-  /** Moves the student from `sourceGroupId` to another ACTIVE group of the SAME school: one period ends (MOVED) and another starts. */
-  async moveStudent(sourceGroupId: string, studentId: string, targetGroupId: string, actorId: string, tx?: TransactionContext): Promise<GroupStudentDto> {
+  /**
+   * Moves the student from `sourceGroupId` to another ACTIVE group of the SAME school: one period ends (MOVED) and another starts.
+   * 0.75.0: a REASON is required (free text, at most 500 characters; GROUP_MOVE_REASON_REQUIRED when missing or blank). It travels in the move's events, so the student's
+   * Parent is told (one notification: from, to and the reason) and the audit trail keeps it.
+   */
+  async moveStudent(sourceGroupId: string, studentId: string, targetGroupId: string, actorId: string, reasonInput: string, tx?: TransactionContext): Promise<GroupStudentDto> {
+    const reason = normalizeGroupReason(reasonInput);
+    if (reason === null) throw groupError('GROUP_MOVE_REASON_REQUIRED');
     return this.inTransaction(tx, async (t) => {
       if (sourceGroupId === targetGroupId) throw groupError('GROUP_MOVE_TARGET_INVALID');
       // Both groups are locked in a fixed (id) order so two moves in opposite directions can never deadlock.
@@ -293,10 +336,10 @@ export class GroupService {
       const current = await this.groups.lockCurrentAssignmentOfStudent(studentId, t);
       if (!current || current.snapshot.groupId !== source.id) throw groupError('GROUP_STUDENT_NOT_ASSIGNED');
       const student = await this.requireAssignableStudent(studentId, target, t);
-      current.end('MOVED', actorId, this.clock);
+      current.end('MOVED', actorId, this.clock, { groupId: target.id, reason });
       await this.groups.updateAssignment(current, t);
       await this.outbox.publishFrom(current, t);
-      const assignment = await this.startAssignment(target, studentId, actorId, t);
+      const assignment = await this.startAssignment(target, studentId, actorId, t, { groupId: source.id, reason });
       return { studentId, fullName: student.fullName, status: student.status, assignedAt: assignment.snapshot.assignedAt };
     });
   }
@@ -314,6 +357,15 @@ export class GroupService {
       if (student && student.status !== 'ARCHIVED') rows.push({ studentId: student.id, fullName: student.fullName, status: student.status, assignedAt: a.snapshot.assignedAt });
     }
     return buildPageResult(rows, total, page);
+  }
+
+  /**
+   * Read-only, for the School Manager dashboard (Module 16, 0.76.0): for each (group, instant) pair, the students who were IN that group at that instant according to the
+   * authoritative assignment history (assigned at or before it, not unassigned at or before it). A student moved, unassigned or archived later still counts for an earlier
+   * instant; one assigned after the instant does not. Nothing is rebuilt from the current roster and nothing is written. The caller has already authorized the groups' school.
+   */
+  listStudentsAssignedAt(points: readonly GroupInstant[], tx?: TransactionContext): Promise<GroupInstantStudentRow[]> {
+    return this.groups.listStudentsAssignedAt(points, tx);
   }
 
   /** Every group period of a student, oldest first (the old periods keep the group they were in). */
@@ -461,8 +513,8 @@ export class GroupService {
     return student;
   }
 
-  private async startAssignment(group: Group, studentId: string, actorId: string, t: TransactionContext): Promise<GroupAssignment> {
-    const assignment = GroupAssignment.start({ groupId: group.id, studentId, schoolId: group.snapshot.schoolId, organizationId: group.snapshot.organizationId, assignedBy: actorId, clock: this.clock });
+  private async startAssignment(group: Group, studentId: string, actorId: string, t: TransactionContext, movedFrom?: { groupId: string; reason: string }): Promise<GroupAssignment> {
+    const assignment = GroupAssignment.start({ groupId: group.id, studentId, schoolId: group.snapshot.schoolId, organizationId: group.snapshot.organizationId, assignedBy: actorId, clock: this.clock, ...(movedFrom ? { movedFrom } : {}) });
     await this.groups.insertAssignment(assignment, t);
     await this.outbox.publishFrom(assignment, t);
     return assignment;

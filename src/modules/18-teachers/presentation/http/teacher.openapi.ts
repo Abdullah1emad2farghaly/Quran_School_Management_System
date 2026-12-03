@@ -1,6 +1,6 @@
 import { listQueryParameters, ref, schema as s, type AuthorizationDoc, type ErrorDoc, type ModuleApiDoc } from '../../../04-validation-api/public';
 import { TeacherPermissions } from '../../application/services/teacher-authorization';
-import { TEACHER_LIST_SPEC } from './teacher-routes';
+import { ORGANIZATION_TEACHER_LIST_SPEC, TEACHER_LIST_SPEC } from './teacher-routes';
 
 const TEACHER_ID = '6e2f9a40-1c57-4d83-b0a6-3f7d8c1e5b92';
 const USER_ID = '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10';
@@ -151,7 +151,28 @@ export const teacherApiDoc: ModuleApiDoc = {
       authorization: schoolManager(TeacherPermissions.LIST, 'The school in the path (the caller must be its active manager).'),
       pathParams: schoolIdParam,
       query: listQueryParameters(TEACHER_LIST_SPEC),
-      success: { status: 200, description: 'A page of Teachers, each with `groupsCount`.', paginated: true, data: ref('TeacherListItem'), example: teacherExample({ groupsCount: 3 }) },
+      success: { status: 200, description: 'A page of Teachers, each with `groupsCount`. For a SCHOOL_MANAGER, `schoolIds` holds only the session\'s ACTIVE school (the Teacher\'s other schools are not revealed, 0.78.1); other roles see all the Teacher\'s schools.', paginated: true, data: ref('TeacherListItem'), example: teacherExample({ groupsCount: 3 }) },
+      errors: [NOT_ALLOWED],
+    },
+    {
+      method: 'get',
+      path: '/organizations/:organizationId',
+      operationId: 'listOrganizationTeachers',
+      summary: 'List every Teacher of the active organization',
+      description:
+        '0.72.0. A paginated list of the Teachers whose record belongs to the organization, newest first by default (`sort=createdAt` or `-createdAt`). Each Teacher appears ONCE, however many schools or groups they have; Teachers with no current school link are included (`schoolIds` is then empty). `schoolIds` lists only ACTIVE school links (never inferred from groups). `filter[schoolId]` narrows to Teachers with an ACTIVE link to that school, which must belong to the organization (another organization\'s school is 403). The organization in the path must be EXACTLY the session\'s ACTIVE organization and the session must act as ORGANIZATION_MANAGER: another organization (even one the account also administers), no selected organization or another role is 403 ACCESS_DENIED. No search: the names live on the accounts (another module\'s data) and cannot be filtered or sorted by the database here.',
+      authorization: {
+        authentication: 'required',
+        roles: ['ORGANIZATION_MANAGER'],
+        scope: "The organization named in the path, only for its own manager AND only while it is the session's active entity.",
+        enforcement: 'Authorization Engine permission `organizations.organization.read` with the ORGANIZATION management scope (manager link + active entity), and a second check of the active role and entity by the route before anything is read.',
+        permissionId: 'organizations.organization.read',
+        decision: 'APPROVED',
+        reference: REFERENCE,
+      },
+      pathParams: { organizationId: { description: 'The organization id: the session\'s active organization.', example: ORG_ID, schema: s.uuid() } },
+      query: listQueryParameters(ORGANIZATION_TEACHER_LIST_SPEC),
+      success: { status: 200, description: 'A page of Teachers (an empty page when none).', paginated: true, data: ref('Teacher'), example: teacherExample() },
       errors: [NOT_ALLOWED],
     },
     {
@@ -159,7 +180,7 @@ export const teacherApiDoc: ModuleApiDoc = {
       path: '/:id',
       operationId: 'getTeacher',
       summary: 'Get one Teacher',
-      description: 'Returns the Teacher to a School Manager of any school the Teacher is actively linked to. A Teacher linked only to other schools is `403 ACCESS_DENIED`.',
+      description: 'Returns the Teacher to a School Manager whose ACTIVE school the Teacher is linked to. A Teacher linked only to other schools is `403 ACCESS_DENIED`. For a SCHOOL_MANAGER, `schoolIds` holds only that active school (the Teacher\'s other schools are not revealed, 0.78.1); other roles see all the Teacher\'s schools.',
       authorization: schoolManager(TeacherPermissions.READ, 'A school the Teacher is actively linked to (loaded server-side).'),
       pathParams: teacherIdParam,
       success: { status: 200, description: 'The Teacher.', data: ref('Teacher'), example: teacherExample() },

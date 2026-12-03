@@ -1,6 +1,6 @@
 import type { PageRequest, TransactionContext } from '../../../00-shared-kernel/public';
 import { pageOffset } from '../../../00-shared-kernel/public';
-import type { ClassSessionRepository, SessionListFilter } from '../../application/ports/session-repository';
+import type { ClassSessionRepository, SessionListFilter, StartedSessionRow } from '../../application/ports/session-repository';
 import { ClassSession, type ClassSessionSnapshot } from '../../domain/entities/class-session';
 
 /** In-memory ClassSessionRepository with the same uniqueness and ordering as the SQL one. For tests of this and other modules. */
@@ -53,6 +53,22 @@ export class InMemoryClassSessionRepository implements ClassSessionRepository {
 
   async listByTeacher(teacherId: string, filter: SessionListFilter, page: PageRequest, _tx?: TransactionContext) {
     return this.list((r) => r.teacherId === teacherId, filter, page);
+  }
+
+  async listStartedOfSchoolOnDate(schoolId: string, occurrenceDate: string, now: Date, _tx?: TransactionContext): Promise<StartedSessionRow[]> {
+    return [...this.rows.values()]
+      .filter((r) => r.schoolId === schoolId && r.occurrenceDate === occurrenceDate && r.scheduledStart.getTime() <= now.getTime())
+      .sort((a, b) => a.scheduledStart.getTime() - b.scheduledStart.getTime() || a.id.localeCompare(b.id))
+      .map((r) => ({ id: r.id, groupId: r.groupId, teacherId: r.teacherId, scheduledStart: new Date(r.scheduledStart.getTime()), status: r.status }));
+  }
+
+  async listGroupIdsWithOpenSession(groupIds: readonly string[], _tx?: TransactionContext): Promise<string[]> {
+    const wanted = new Set(groupIds);
+    return [...new Set([...this.rows.values()].filter((r) => wanted.has(r.groupId) && (r.status === 'OPEN' || r.status === 'IN_PROGRESS')).map((r) => r.groupId))];
+  }
+
+  async countGroupsWithSessionInProgressOfSchool(schoolId: string, _tx?: TransactionContext): Promise<number> {
+    return new Set([...this.rows.values()].filter((r) => r.schoolId === schoolId && r.status === 'IN_PROGRESS').map((r) => r.groupId)).size;
   }
 
   private list(match: (r: ClassSessionSnapshot) => boolean, filter: SessionListFilter, page: PageRequest) {

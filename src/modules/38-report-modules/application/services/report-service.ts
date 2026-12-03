@@ -27,6 +27,8 @@ import type { TeacherReportSources } from '../ports/teacher-report-sources';
 import { buildTeacherReport } from './teacher-report-builder';
 import { buildGroupReport } from './group-report-builder';
 import { buildParentReport } from './parent-report-builder';
+import { buildParentListReport } from './parent-list-report-builder';
+import type { ParentListReport, ParentListReportRequest } from '../dto/parent-list-report';
 import { buildStudentReport, type StudentReportPageMeta } from './student-report-builder';
 
 export interface ReportServiceDeps {
@@ -49,6 +51,18 @@ export interface ReportServiceDeps {
 }
 
 const monthOf = (date: string | null): string | undefined => (date === null ? undefined : date.slice(0, 7));
+const periodOf = <K extends string>(p: { kind: K; startDate: string | null; endDate: string | null }) => ({ kind: p.kind, startDate: p.startDate, endDate: p.endDate });
+
+/**
+ * 0.73.0: the `administrativeUnitId` filter can narrow a scope to NO school (a region of the organization without schools). The aggregated reports then answer with no rows and
+ * zero totals without reading anything, and any school, group or student requested together with it is necessarily outside the scope: REPORT_SCOPE_FORBIDDEN.
+ */
+function isEmptyNarrowedScope(scope: { kind: string; schoolIds?: readonly string[] }): boolean {
+  return scope.kind === 'SCHOOLS' && (scope.schoolIds?.length ?? 0) === 0;
+}
+function rejectTargetsOfEmptyScope(request: { schoolId?: string | undefined; groupId?: string | undefined; studentId?: string | undefined }): void {
+  if (request.schoolId !== undefined || request.groupId !== undefined || request.studentId !== undefined) throw reportError('REPORT_SCOPE_FORBIDDEN');
+}
 
 /**
  * The report catalog (Master Specification §68). Slices 1-4 hold the PAYMENT, ATTENDANCE, MEMORIZATION, REVISION and EVALUATION reports. Every report follows the same chain, in this order, with NOTHING read before it succeeds:
@@ -73,6 +87,10 @@ export class ReportService {
   async paymentReport(requester: ReportRequester, request: PaymentReportRequest): Promise<PaymentReport> {
     const scope = await this.deps.scopes.authorize(requester, 'PAYMENT');
     const period = this.deps.periods.resolvePeriod(request.period);
+    if (isEmptyNarrowedScope(scope)) {
+      rejectTargetsOfEmptyScope(request);
+      return { type: 'PAYMENT', period: periodOf(period), generatedAt: this.clock.now().toISOString(), rows: [], totals: { paid: 0, unpaid: 0, waived: 0, subscriptions: 0, paymentsRecorded: 0, paymentsReversed: 0 } };
+    }
     const targets = restrictToScope(scope, request.schoolId !== undefined ? { schoolIds: [request.schoolId] } : {});
 
     let schoolIds: string[];
@@ -157,6 +175,11 @@ export class ReportService {
     const sources = this.deps.attendance;
     const scope = await this.deps.scopes.authorize(requester, 'ATTENDANCE');
     const period = this.deps.periods.resolvePeriod(request.period);
+    if (isEmptyNarrowedScope(scope)) {
+      rejectTargetsOfEmptyScope(request);
+      const none = { present: 0, absent: 0, total: 0 };
+      return { type: 'ATTENDANCE', period: periodOf(period), generatedAt: this.clock.now().toISOString(), rows: [], totals: { students: none, teachers: none } };
+    }
     const targets = restrictToScope(scope, {
       ...(request.schoolId !== undefined ? { schoolIds: [request.schoolId] } : {}),
       ...(request.groupId !== undefined ? { groupIds: [request.groupId] } : {}),
@@ -300,6 +323,10 @@ export class ReportService {
     const sources = this.deps.memorization;
     const scope = await this.deps.scopes.authorize(requester, 'MEMORIZATION');
     const period = this.deps.periods.resolvePeriod(request.period);
+    if (isEmptyNarrowedScope(scope)) {
+      rejectTargetsOfEmptyScope(request);
+      return { type: 'MEMORIZATION', period: periodOf(period), generatedAt: this.clock.now().toISOString(), rows: [], totals: { records: 0, fulfilled: 0, notFulfilled: 0, unscheduled: 0 } };
+    }
     const targets = restrictToScope(scope, {
       ...(request.schoolId !== undefined ? { schoolIds: [request.schoolId] } : {}),
       ...(request.groupId !== undefined ? { groupIds: [request.groupId] } : {}),
@@ -445,6 +472,10 @@ export class ReportService {
     const sources = this.deps.revision;
     const scope = await this.deps.scopes.authorize(requester, 'REVISION');
     const period = this.deps.periods.resolvePeriod(request.period);
+    if (isEmptyNarrowedScope(scope)) {
+      rejectTargetsOfEmptyScope(request);
+      return { type: 'REVISION', period: periodOf(period), generatedAt: this.clock.now().toISOString(), rows: [], totals: { records: 0, fulfilled: 0, notFulfilled: 0, unscheduled: 0 } };
+    }
     const targets = restrictToScope(scope, {
       ...(request.schoolId !== undefined ? { schoolIds: [request.schoolId] } : {}),
       ...(request.groupId !== undefined ? { groupIds: [request.groupId] } : {}),
@@ -592,6 +623,10 @@ export class ReportService {
     const sources = this.deps.evaluation;
     const scope = await this.deps.scopes.authorize(requester, 'EVALUATION');
     const period = this.deps.periods.resolvePeriod(request.period);
+    if (isEmptyNarrowedScope(scope)) {
+      rejectTargetsOfEmptyScope(request);
+      return { type: 'EVALUATION', period: periodOf(period), generatedAt: this.clock.now().toISOString(), rows: [], totals: { evaluations: 0, scores: scoresOf(emptyCategoryTotals()) } };
+    }
     const targets = restrictToScope(scope, {
       ...(request.schoolId !== undefined ? { schoolIds: [request.schoolId] } : {}),
       ...(request.groupId !== undefined ? { groupIds: [request.groupId] } : {}),
@@ -751,6 +786,25 @@ export class ReportService {
   /** The PARENT report with the children cut to ONE page (standard pagination: default 20, maximum 100). `parent.children` always lists every authorized child; each returned child has its full report. */
   async parentReportPage(requester: ReportRequester, request: ParentReportRequest, page: PageRequest): Promise<{ report: ParentReport; meta: StudentReportPageMeta }> {
     return this.runParentReport(requester, request, page);
+  }
+
+  /**
+   * Parent LIST report (0.74.0): every Parent linked to the scope of an Organization Manager (ACTIVE organization) or a Region Manager (ACTIVE assignment), one row per Parent,
+   * with their links and children inside the scope. Authorized through `authorize(requester, 'PARENT')` like the PARENT report. This is the COMPLETE list; the files use it.
+   */
+  async parentListReport(requester: ReportRequester, request: ParentListReportRequest): Promise<ParentListReport> {
+    return (await this.runParentListReport(requester, request)).report;
+  }
+
+  /** The Parent LIST report, one page of Parents (standard pagination: default 20, maximum 100); `totals.parents` and `meta.total` count every Parent of the scope once. */
+  async parentListReportPage(requester: ReportRequester, request: ParentListReportRequest, page: PageRequest): Promise<{ report: ParentListReport; meta: StudentReportPageMeta }> {
+    return this.runParentListReport(requester, request, page);
+  }
+
+  private async runParentListReport(requester: ReportRequester, request: ParentListReportRequest, page?: PageRequest): Promise<{ report: ParentListReport; meta: StudentReportPageMeta }> {
+    const sources = this.deps.parent;
+    if (!sources) throw new Error('PARENT_REPORT_SOURCES_NOT_CONFIGURED');
+    return buildParentListReport({ scopes: this.deps.scopes, sources, clock: this.clock }, requester, request, page);
   }
 
   private async runParentReport(requester: ReportRequester, request: ParentReportRequest, page?: PageRequest): Promise<{ report: ParentReport; meta: StudentReportPageMeta }> {

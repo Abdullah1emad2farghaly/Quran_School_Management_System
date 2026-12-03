@@ -4,10 +4,15 @@ import { auditError } from '../../domain/errors/audit-errors';
 import { toAuditRecordDto, type AuditRecordDto, type AuditViewer } from '../dto/audit-dto';
 import type { AuditFilter, AuditRepository, AuditVisibility } from '../ports/audit-repository';
 import type { AuditScopeDirectory } from '../ports/audit-scope-directory';
+import type { AuditNameDirectory } from '../ports/audit-name-directory';
 
 export interface AuditQueryServiceDeps {
   readonly repository: AuditRepository;
   readonly scopes: Pick<AuditScopeDirectory, 'organizationIdsOf' | 'schoolIdsOf'>;
+  /** The CURRENT names of actors (Module 08 `IdentityService.findManyByIds`, wired by the composition root), read once per page. Optional: without it `actorName` is null. */
+  readonly actors?: { findManyByIds(ids: readonly string[]): Promise<ReadonlyArray<{ readonly id: string; readonly fullName: string | null }>> };
+  /** 0.74.0: names of the target entities and of the records' organizations / schools, asked once per page (optional: without it those names are null). */
+  readonly names?: AuditNameDirectory;
 }
 
 const NOTHING: AuditVisibility = { all: false, organizationIds: [], schoolIds: [] };
@@ -17,6 +22,8 @@ const NOTHING: AuditVisibility = { all: false, organizationIds: [], schoolIds: [
  * administer; a School Manager reads the records of the schools they manage. Any other role, and any record without a scope (identity, roles...), is Main Admin only.
  * The route guard (Authorization Engine) decides who may call at all; THIS decides what a permitted caller can see, from the server's own links and the session's
  * active role, never from anything the client sends. Every query is restricted by the visibility, so a filter can narrow results but never widen them.
+ * 0.72.0: an Organization Manager / School Manager sees ONLY the session's ACTIVE organization / school (still checked against the server's links); no entity, or one the account
+ * does not hold, sees nothing. `filter[organizationId]` / `filter[schoolId]` of anything else therefore give an empty page, never another organization's records.
  */
 export class AuditQueryService {
   constructor(private readonly deps: AuditQueryServiceDeps) {}
@@ -27,24 +34,59 @@ export class AuditQueryService {
       newestFirst: (query.sort[0]?.direction ?? 'desc') === 'desc',
       page: query.page,
     });
-    return buildPageResult(items.map(toAuditRecordDto), total, query.page);
+    return buildPageResult(await this.withActorNames(items.map(toAuditRecordDto)), total, query.page);
   }
 
   /** A record that does not exist and one outside the caller's scope answer the same 404. */
   async get(viewer: AuditViewer, id: string): Promise<AuditRecordDto> {
     const record = await this.deps.repository.findVisibleById(await this.visibilityOf(viewer), id);
     if (!record) throw auditError('AUDIT_RECORD_NOT_FOUND');
-    return toAuditRecordDto(record);
+    return (await this.withActorNames([toAuditRecordDto(record)]))[0]!;
+  }
+
+  /**
+   * One batch lookup per page for the actors and one for the other names; a deleted or unnamed actor or entity keeps null (its id is still shown). Only the ids of records the
+   * caller may ALREADY see are asked, so no name from outside the caller's scope can appear (0.74.0).
+   */
+  private async withActorNames(records: AuditRecordDto[]): Promise<AuditRecordDto[]> {
+    if (records.length === 0) return records;
+    let out = records;
+    const ids = [...new Set(records.map((r) => r.actorUserId).filter((id): id is string => typeof id === 'string'))];
+    if (this.deps.actors && ids.length > 0) {
+      const names = new Map((await this.deps.actors.findManyByIds(ids)).map((u) => [u.id, u.fullName]));
+      out = out.map((r) => (r.actorUserId !== null && names.get(r.actorUserId) ? { ...r, actorName: names.get(r.actorUserId) ?? null } : r));
+    }
+    if (this.deps.names) {
+      const distinct = <T>(values: T[], key: (v: T) => string) => [...new Map(values.map((v) => [key(v), v])).values()];
+      const names = await this.deps.names.namesOf({
+        organizationIds: [...new Set(out.map((r) => r.organizationId).filter((id): id is string => id !== null))],
+        schoolIds: [...new Set(out.map((r) => r.schoolId).filter((id): id is string => id !== null))],
+        entities: distinct(out.map((r) => ({ type: r.entityType, id: r.entityId })), (e) => `${e.type}:${e.id}`),
+      });
+      out = out.map((r) => ({
+        ...r,
+        entityName: names.entities.get(`${r.entityType}:${r.entityId}`) ?? null,
+        organizationName: r.organizationId !== null ? (names.organizations.get(r.organizationId) ?? null) : null,
+        schoolName: r.schoolId !== null ? (names.schools.get(r.schoolId) ?? null) : null,
+      }));
+    }
+    return out;
   }
 
   private async visibilityOf(viewer: AuditViewer): Promise<AuditVisibility> {
     switch (viewer.activeRole) {
       case 'MAIN_ADMIN':
         return { all: true };
-      case 'ORGANIZATION_MANAGER':
-        return { all: false, organizationIds: await this.deps.scopes.organizationIdsOf(viewer.userId), schoolIds: [] };
-      case 'SCHOOL_MANAGER':
-        return { all: false, organizationIds: [], schoolIds: await this.deps.scopes.schoolIdsOf(viewer.userId) };
+      case 'ORGANIZATION_MANAGER': {
+        const entity = viewer.activeEntityId;
+        if (typeof entity !== 'string' || entity === '') return NOTHING;
+        return (await this.deps.scopes.organizationIdsOf(viewer.userId)).includes(entity) ? { all: false, organizationIds: [entity], schoolIds: [] } : NOTHING;
+      }
+      case 'SCHOOL_MANAGER': {
+        const entity = viewer.activeEntityId;
+        if (typeof entity !== 'string' || entity === '') return NOTHING;
+        return (await this.deps.scopes.schoolIdsOf(viewer.userId)).includes(entity) ? { all: false, organizationIds: [], schoolIds: [entity] } : NOTHING;
+      }
       default:
         return NOTHING;
     }

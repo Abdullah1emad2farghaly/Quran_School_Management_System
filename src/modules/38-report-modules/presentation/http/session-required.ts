@@ -9,5 +9,13 @@ import type { ReportRequester } from '../../../37-reports-core/public';
  */
 export function reportRequesterOf(req: Request): ReportRequester {
   if (!req.auth) throw new AppError('AUTHENTICATION_REQUIRED', 'UNAUTHENTICATED');
-  return { userId: req.auth.userId, activeRole: req.auth.activeRole ?? '', activeEntityId: req.auth.activeEntityId };
+  // 0.73.0: the optional `administrativeUnitId` query (validated as a UUID by the route) travels WITH the requester, so Module 37 narrows the scope once for the report and
+  // for every report nested in it (detailed reports, exports): no endpoint can apply it differently.
+  const unit = req.query.administrativeUnitId;
+  return {
+    userId: req.auth.userId,
+    activeRole: req.auth.activeRole ?? '',
+    activeEntityId: req.auth.activeEntityId,
+    ...(typeof unit === 'string' && unit !== '' ? { administrativeUnitId: unit } : {}),
+  };
 }

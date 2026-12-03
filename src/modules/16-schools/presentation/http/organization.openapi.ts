@@ -153,10 +153,10 @@ export const organizationApiDoc: ModuleApiDoc = {
       method: 'get',
       path: '/',
       operationId: 'listOrganizations',
-      summary: 'List the organizations the caller administers',
+      summary: 'List the organization the session acts in',
       description:
-        'A paginated list of the organizations the caller administers. `sort` is validated against the whitelist but the endpoint currently applies no client-chosen ordering; the order is the service default. No filters or search are supported.',
-      authorization: organizationManager(OrganizationPermissions.LIST, 'The organizations the caller manages (derived from the caller\'s own links).'),
+        'A paginated list limited to the session\'s ACTIVE ENTITY: an Organization Manager receives ONLY the organization currently selected for the session (`POST /auth/switch-entity`), and only while they still administer it, never every organization the account administers. The active entity is read from the verified session and re-validated on every request; no request parameter can change it. A session with no selected organization receives an empty page (the Authorization Engine already refuses an entity-bound role without an entity). `total` counts only that organization. `sort` is validated against the whitelist but the endpoint currently applies no client-chosen ordering; the order is the service default. No filters or search are supported.',
+      authorization: organizationManager(OrganizationPermissions.LIST, 'The organization the session acts in (its active entity), when the caller administers it (derived server-side from the session and the caller\'s own links).'),
       query: listQueryParameters(ORGANIZATION_LIST_SPEC),
       errors: [{ status: 403, codes: ['ACCESS_DENIED'], description: 'The caller is not an ORGANIZATION_MANAGER.' }],
       success: {
@@ -228,6 +228,35 @@ export const organizationApiDoc: ModuleApiDoc = {
         { status: 403, codes: ['ACCESS_DENIED'], description: 'The caller does not manage this organization (no reason is given).' },
         { status: 404, codes: ['ORGANIZATION_NOT_FOUND'], description: 'The organization does not exist.' },
       ],
+    },
+    {
+      method: 'get',
+      path: '/:id/statistics',
+      operationId: 'getOrganizationStatistics',
+      summary: 'Dashboard counts of the active organization',
+      description:
+        "Organization-wide counts computed by the database (`COUNT(*)` over the whole organization, never from a page of a list). Included statuses: `schoolsCount` = ACTIVE schools (PENDING, INACTIVE and REJECTED are not counted); `groupsCount` = ACTIVE groups of those ACTIVE schools (ARCHIVED groups are not counted); `studentsCount` = ACTIVE students of those ACTIVE schools (INACTIVE and ARCHIVED students are not counted). The organization in the path must be EXACTLY the session's ACTIVE organization (`POST /auth/switch-entity`): another organization, even one the account also administers, or a session without a selected organization gets 403 ACCESS_DENIED. Not paginated.",
+      authorization: organizationManager(OrganizationPermissions.READ, "The organization named in the path, only for its own manager AND only while it is the session's active entity."),
+      pathParams: { id: { description: 'The organization id: the session\'s active organization.', example: ORG_ID, schema: s.uuid() } },
+      success: { status: 200, description: 'The counts.', data: ref('OrganizationStatistics'), example: { organizationId: ORG_ID, schoolsCount: 25, groupsCount: 80, studentsCount: 1200 } },
+      errors: [{ status: 403, codes: ['ACCESS_DENIED'], description: 'The caller does not manage this organization, or it is not the organization the session acts in (no reason is given).' }],
+    },
+    {
+      method: 'get',
+      path: '/:id/dashboard',
+      operationId: 'getOrganizationDashboard',
+      summary: 'School counts per status of the active organization',
+      description:
+        "0.72.0. Database counts (`COUNT(*)` per status, filtered by `organization_id`; no school is loaded) over EVERY school of the organization: `schools.active`, `schools.pending`, `schools.inactive`, `schools.rejected` (the four statuses of the school lifecycle) and `schools.total` (their sum). A school request is not a separate record: a created or submitted school IS the request while it is PENDING (approve -> ACTIVE, reject -> REJECTED), so `schoolRequests.pending` equals `schools.pending`. Nothing else (no trends, percentages or activity) is computed. The organization in the path must be EXACTLY the session's ACTIVE organization: another organization (even one the account also administers), no selected organization or another role gets 403 ACCESS_DENIED. Not paginated.",
+      authorization: organizationManager(OrganizationPermissions.READ, "The organization named in the path, only for its own manager AND only while it is the session's active entity."),
+      pathParams: { id: { description: 'The organization id: the session\'s active organization.', example: ORG_ID, schema: s.uuid() } },
+      success: {
+        status: 200,
+        description: 'The counts.',
+        data: ref('OrganizationDashboard'),
+        example: { organizationId: ORG_ID, schools: { total: 31, active: 25, pending: 3, inactive: 2, rejected: 1 }, schoolRequests: { pending: 3 } },
+      },
+      errors: [{ status: 403, codes: ['ACCESS_DENIED'], description: 'The caller does not manage this organization, or it is not the organization the session acts in (no reason is given).' }],
     },
     {
       method: 'post',
@@ -305,6 +334,33 @@ export const organizationApiDoc: ModuleApiDoc = {
     },
   ],
   schemas: {
+    OrganizationStatistics: s.object(
+      {
+        organizationId: s.uuid({ description: 'The organization (always the active one).' }),
+        schoolsCount: s.integer({ minimum: 0, description: 'ACTIVE schools of the organization.' }),
+        groupsCount: s.integer({ minimum: 0, description: 'ACTIVE groups of the ACTIVE schools.' }),
+        studentsCount: s.integer({ minimum: 0, description: 'ACTIVE students of the ACTIVE schools.' }),
+      },
+      ['organizationId', 'schoolsCount', 'groupsCount', 'studentsCount'],
+      { description: 'Organization-wide counts computed by the database.' },
+    ),
+    OrganizationDashboard: s.object(
+      {
+        organizationId: s.uuid({ description: 'The organization (always the active one).' }),
+        schools: s.object(
+          {
+            total: s.integer({ minimum: 0, description: 'Every school of the organization (= active + pending + inactive + rejected).' }),
+            active: s.integer({ minimum: 0, description: 'ACTIVE schools.' }),
+            pending: s.integer({ minimum: 0, description: 'PENDING schools (created or submitted, awaiting approval).' }),
+            inactive: s.integer({ minimum: 0, description: 'INACTIVE (deactivated) schools.' }),
+            rejected: s.integer({ minimum: 0, description: 'REJECTED requests.' }),
+          },
+          ['total', 'active', 'pending', 'inactive', 'rejected'],
+        ),
+        schoolRequests: s.object({ pending: s.integer({ minimum: 0, description: 'School requests awaiting a decision (= PENDING schools).' }) }, ['pending']),
+      },
+      ['organizationId', 'schools', 'schoolRequests'],
+    ),
     OrganizationUser: s.object(
       {
         id: s.uuid({ description: 'The account id: send it as `userId` when appointing a manager.' }),

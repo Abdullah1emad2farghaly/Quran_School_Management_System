@@ -10,7 +10,7 @@ export { addDays, firstDayOfMonth, firstDayOfPreviousMonth, startOfBusinessDay }
 export { REPORT_PERIOD_KINDS, isReportPeriodKind, type ReportPeriodKind, type ReportPeriodRequest, type ResolvedReportPeriod } from '../domain/value-objects/report-period';
 export { ReportErrorCodes, reportError, type ReportErrorCode } from '../domain/errors/report-errors';
 export { ReportScopeResolver, authorizeRequestedIds, restrictToScope, type ReportRequester, type RequestedReportTargets, type ScopedReportTargets } from '../application/services/report-scope-resolver';
-export type { ReportScopeSources } from '../application/ports/report-scope-sources';
+export type { ReportRegionSources, ReportScopeSources } from '../application/ports/report-scope-sources';
 export { GEOGRAPHIC_LEVELS, isEmptyScope, type GeographicLevel, type ReportScope, type ReportScopeDenialReason } from '../domain/value-objects/report-scope';
 export { REPORT_TYPES, REPORT_AVAILABILITY, isReportType, isReportAvailableTo, type ReportType } from '../domain/value-objects/report-types';
 export { PublicReportScopeSources, type PublicReportScopeSourcesDeps } from '../infrastructure/services/public-report-scope-sources';

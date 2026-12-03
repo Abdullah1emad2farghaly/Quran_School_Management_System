@@ -4,7 +4,7 @@ import type { SchoolSortKey } from '../../application/ports/school-repository';
 import type { AdministrativeUnitDescriber, AdministrativeUnitReference } from '../../application/ports/administrative-unit-port';
 import type { SchoolStatus } from '../../domain/value-objects/school-status';
 import type { ActingContext } from '../../application/services/school-management-access';
-import { serializeApproval, serializeManager, serializeSchool, serializeSubmission } from './school-serializer';
+import { serializeApproval, serializeManager, serializeSchool, serializeSubmission, serializeManagerView } from './school-serializer';
 
 export type SchoolHandlerService = Pick<
   SchoolService,
@@ -20,6 +20,8 @@ export type SchoolHandlerService = Pick<
   | 'setAdministrativeUnit'
   | 'assignSchoolManager'
   | 'revokeSchoolManager'
+  | 'getCurrentManager'
+  | 'getManagerHistory'
 >;
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -83,6 +85,7 @@ export function createSchoolHandlers(getService: () => SchoolHandlerService, get
         statuses?: readonly string[];
         countryId?: string;
         administrativeUnit?: { id: string; includeDescendants: boolean };
+        search?: string;
         sort: { key: string; direction: 'asc' | 'desc' };
         page: { page: number; pageSize: number };
       },
@@ -95,6 +98,7 @@ export function createSchoolHandlers(getService: () => SchoolHandlerService, get
         ...(query.statuses ? { statuses: query.statuses as SchoolStatus[] } : {}),
         ...(query.countryId ? { countryId: query.countryId } : {}),
         ...(query.administrativeUnit ? { administrativeUnit: query.administrativeUnit } : {}),
+        ...(query.search !== undefined ? { search: query.search } : {}),
         sort: query.sort.key as SchoolSortKey,
         direction: query.sort.direction,
         page: query.page,
@@ -121,5 +125,13 @@ export function createSchoolHandlers(getService: () => SchoolHandlerService, get
       serializeManager(await getService().assignSchoolManager({ schoolId, userId: obj(body).userId, actorId })),
 
     revokeManager: async (actorId: string, schoolId: string) => serializeManager(await getService().revokeSchoolManager({ schoolId, actorId })),
+
+    /** 0.72.0: `{ schoolId, manager }`, `manager` null when the school has no ACTIVE assignment. */
+    currentManager: async (schoolId: string) => {
+      const current = await getService().getCurrentManager(schoolId);
+      return { schoolId: current.schoolId, manager: current.manager ? serializeManagerView(current.manager) : null };
+    },
+
+    managerHistory: async (schoolId: string) => (await getService().getManagerHistory(schoolId)).map(serializeManagerView),
   };
 }

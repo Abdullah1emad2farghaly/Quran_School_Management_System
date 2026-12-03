@@ -125,6 +125,13 @@ export async function createSchoolsApiHarness(options: { extraStores?: readonly 
     const countryId = [...unitRepo.countries.values()].find((c) => c.iso2 === iso2)!.id;
     return [...unitRepo.units.values()].find((u) => u.name === name && u.countryId === countryId)!.id;
   };
+  // 0.73.0: the in-memory school list resolves `includeDescendants` through this hook (the SQL repository uses a recursive query over the Module 41 tree); without it only the
+  // exact unit matched. Same walk as `schools-harness.ts`. A test may still replace it.
+  schools.unitAncestors = (unitId) => {
+    const out: string[] = [];
+    for (let cur = unitRepo.units.get(unitId)?.parentId ?? null; cur; cur = unitRepo.units.get(cur)?.parentId ?? null) out.push(cur);
+    return out;
+  };
   // Parents, students and teachers still use Module 14 governorates: their address contract sees the Module 14 country linked to the organization's Module 41 country.
   const address = new UnifiedAddressService({
     geography,
@@ -182,5 +189,5 @@ export async function createSchoolsApiHarness(options: { extraStores?: readonly 
     await organizations.assignOrganizationAdmin({ organizationId, userId: user.id, assignedBy: null });
     return user;
   };
-  return { regions, regionRepo, access, administrativeUnits, unitIdOf, adminCountry, adminFrance, defaultUnitId, h, service, registration, organizations, orgRepo, schools, managers, engine, requirePermission, country, france, gov, paris, center, org, newOrgAdmin, policies, resolvers, unitOfWork, address };
+  return { regions, regionRepo, access, administrativeUnits, unitIdOf, adminCountry, adminFrance, defaultUnitId, h, service, registration, organizations, orgRepo, schools, managers, engine, requirePermission, permissions, country, france, gov, paris, center, org, newOrgAdmin, policies, resolvers, unitOfWork, address };
 }

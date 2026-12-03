@@ -90,12 +90,14 @@ function fixture() {
     schoolIdsOfCollector: async () => [SA],
     groupIdsOfTeacher: async () => ['ga'],
     studentIdsOfParent: async () => ['student-1'],
-    groupIdsOfTeacherInSchool: async () => [],
+    groupIdsOfTeacherInSchool: async () => ['ga'],
     schoolIdsOfRegionAssignment: async () => [],
   };
   const deps = { scopes: new ReportScopeResolver(scopeSources), periods: new ReportPeriodService({ clock }), sources, clock };
-  const run = (userId: string, role: string, request: { period: { kind: string; startDate?: string; endDate?: string }; teacherId: string }, page?: { page: number; pageSize: number }) =>
-    buildTeacherReport(deps, delegates, { userId, activeRole: role }, request, page);
+  // 0.71.1: the requester always carries the session's active entity (by default the user's first organization / school; `entity` selects another one).
+  const DEFAULT_ENTITY: Record<string, string> = { 'org1-admin': ORG1, 'org2-admin': ORG2, 'mgr-a': SA, 'mgr-ab': SA, 'mgr-b': SB, 'mgr-c': SC, 'mgr-d': SD };
+  const run = (userId: string, role: string, request: { period: { kind: string; startDate?: string; endDate?: string }; teacherId: string }, page?: { page: number; pageSize: number }, entity = DEFAULT_ENTITY[userId]) =>
+    buildTeacherReport(deps, delegates, { userId, activeRole: role, ...(entity !== undefined ? { activeEntityId: entity } : {}) }, request, page);
   return { run, reads };
 }
 
@@ -161,12 +163,18 @@ describe('TEACHER report: a teacher working in several schools (multi-school iso
     expect(b.report.teacher.schools).toEqual([{ id: SB, name: 'مدرسة الهدى' }]);
   });
 
-  it('a manager of several schools gets every school in their scope (never an arbitrary one)', async () => {
-    const f = fixture();
-    const { report } = await asSchoolManager(f, 'mgr-ab');
-    expect(report.teacher.schools.map((s) => s.id)).toEqual([SB, SA].sort((a, b) => SCHOOL_NAMES[a]!.localeCompare(SCHOOL_NAMES[b]!)));
-    expect([...new Set(report.groups.map((g) => g.schoolId))].sort()).toEqual([SA, SB]);
-    expect(leaks(report, SC, SX, 'مدرسة الأمل')).toEqual([]);
+  it('a manager of several schools gets ONLY the school the session acts in, and switching the entity switches it (0.71.1: never the union)', async () => {
+    const inA = await fixture().run('mgr-ab', 'SCHOOL_MANAGER', { period: ACROSS, teacherId: T }, undefined, SA);
+    expect(inA.report.teacher.schools.map((s) => s.id)).toEqual([SA]);
+    expect([...new Set(inA.report.groups.map((g) => g.schoolId))]).toEqual([SA]);
+    expect(leaks(inA.report, SB, SC, SX, 'مدرسة الهدى', 'مدرسة الأمل')).toEqual([]);
+    const inB = await fixture().run('mgr-ab', 'SCHOOL_MANAGER', { period: ACROSS, teacherId: T }, undefined, SB);
+    expect(inB.report.teacher.schools.map((s) => s.id)).toEqual([SB]);
+    expect([...new Set(inB.report.groups.map((g) => g.schoolId))]).toEqual([SB]);
+    expect(leaks(inB.report, SA, SC, SX, 'مدرسة النور', 'مدرسة الأمل')).toEqual([]);
+    // No entity, or a school the manager does not manage: nothing.
+    await expect(fixture().run('mgr-ab', 'SCHOOL_MANAGER', { period: ACROSS, teacherId: T }, undefined, '')).rejects.toMatchObject({ code: 'REPORT_NOT_ALLOWED' });
+    await expect(fixture().run('mgr-ab', 'SCHOOL_MANAGER', { period: ACROSS, teacherId: T }, undefined, SC)).rejects.toMatchObject({ code: 'REPORT_NOT_ALLOWED' });
   });
 
   it('an Organization Manager sees every school of their organization the Teacher worked in, each entry carrying its own school; another organization stays out', async () => {

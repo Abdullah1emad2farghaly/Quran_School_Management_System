@@ -1,3 +1,4 @@
+import type { GroupSessionStateLookup } from '../../application/ports/group-session-state';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { body, param, type ValidationChain } from 'express-validator';
 import { parseListQuery, sendCreated, sendNoContent, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
@@ -16,6 +17,8 @@ export interface GroupRouterDeps {
   readonly requireAuthentication: RequestHandler;
   /** Authorization Engine route guard (Module 12): roles -> permissions -> scope. */
   readonly requirePermission: RequirePermission;
+  /** 0.77.0: whether groups have a session running now (Module 24, wired by the composition root). Without it every group is reported CLOSED. */
+  readonly getSessionState?: () => GroupSessionStateLookup;
 }
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
@@ -83,7 +86,7 @@ function pagedRequest(req: Request, spec: ListQuerySpec): PagedRequest {
  */
 export function createGroupRouter(deps: GroupRouterDeps): Router {
   const router = Router();
-  const h = createGroupHandlers(deps.getService);
+  const h = createGroupHandlers(deps.getService, deps.getSessionState);
   const auth = deps.requireAuthentication;
   const guard = deps.requirePermission;
   const onGroup = { target: (req: Request) => ({ type: GROUP_TARGET_TYPE, id: req.params.id as string }) };
@@ -140,7 +143,7 @@ export function createGroupRouter(deps: GroupRouterDeps): Router {
     await h.unassignStudent(req.params.id as string, req.params.studentId as string, sessionAuthRequired(req));
     sendNoContent(res);
   }));
-  router.post('/:id/students/:studentId/move', auth, validate(groupId, studentIdParam, requiredUuid('targetGroupId')), guard(GroupPermissions.MOVE_STUDENT, onGroup), handle(async (req, res) => sendSuccess(res, await h.moveStudent(req.params.id as string, req.params.studentId as string, sessionAuthRequired(req), req.body))));
+  router.post('/:id/students/:studentId/move', auth, validate(groupId, studentIdParam, requiredUuid('targetGroupId'), requiredText('reason', 500)), guard(GroupPermissions.MOVE_STUDENT, onGroup), handle(async (req, res) => sendSuccess(res, await h.moveStudent(req.params.id as string, req.params.studentId as string, sessionAuthRequired(req), req.body))));
 
   return router;
 }

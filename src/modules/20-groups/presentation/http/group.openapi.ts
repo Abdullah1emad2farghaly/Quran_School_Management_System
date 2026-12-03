@@ -48,6 +48,20 @@ const groupSchema = s.object(
   },
   ['id', 'schoolId', 'organizationId', 'name', 'teacher', 'learningMode', 'progression', 'startingSurah', 'status', 'studentsCount', 'createdAt', 'updatedAt'],
 );
+/** 0.77.0: the full view returned by the READ endpoints (`GET /groups/{id}`, `/schools/{schoolId}`, `/teacher/{id}`, `/mine`): the Group plus `sessionState`. */
+const groupWithSessionStateSchema = s.object(
+  {
+    ...(groupSchema.properties ?? {}),
+    sessionState: s.string({
+      enum: ['OPEN', 'CLOSED'],
+      description:
+        'OPEN while the group has a class session whose status is OPEN (from 15 minutes before its scheduled start) or IN_PROGRESS (until its scheduled end); CLOSED otherwise (no session now, or it is COMPLETED or CANCELLED). Read from Module 24 at request time.',
+      example: 'OPEN',
+    }),
+  },
+  [...(groupSchema.required ?? []), 'sessionState'],
+  { description: 'A group with whether it has a session running now.' },
+);
 const parentGroupSchema = s.object({ id: s.uuid(), schoolId: s.uuid(), name: s.string({ example: 'حلقة الفجر' }), teacherName: s.string({ nullable: true, example: 'خالد أحمد حسن' }) }, ['id', 'schoolId', 'name', 'teacherName'], {
   description: 'What the PARENT of a student in the group receives: the name and the Teacher\'s name only.',
 });
@@ -93,6 +107,7 @@ const historySchema = s.object(
 const groupExample = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: GROUP_ID, schoolId: SCHOOL_ID, organizationId: ORG_ID, name: 'حلقة الفجر', teacher: { id: TEACHER_ID, name: 'خالد أحمد حسن' }, learningMode: 'GROUP', progression: 'FORWARD', startingSurah: 78, status: 'ACTIVE', studentsCount: 18, createdAt: WHEN, updatedAt: WHEN, ...over,
 });
+const groupReadExample = (over: Record<string, unknown> = {}): Record<string, unknown> => groupExample({ sessionState: 'OPEN', ...over });
 const studentRowExample = { studentId: STUDENT_ID, fullName: 'عمر أحمد محمد', status: 'ACTIVE', assignedAt: WHEN };
 
 const groupIdParam = { id: { description: 'The group id.', example: GROUP_ID, schema: s.uuid() } };
@@ -143,7 +158,7 @@ export const groupApiDoc: ModuleApiDoc = {
       description: 'A Teacher lists the ACTIVE groups they teach (across their schools). No id is accepted: the Teacher record is the one of the verified token.',
       authorization: { authentication: 'required', roles: ['TEACHER'], scope: 'The caller\'s own Teacher record (derived from the access token).', enforcement: 'Authorization Engine permission (unscoped); the Teacher record is looked up by the verified user id.', permissionId: GroupPermissions.LIST_OWN, decision: 'APPROVED', reference: REFERENCE },
       query: listQueryParameters(OWN_GROUPS_SPEC),
-      success: { status: 200, description: 'A page of the caller\'s groups.', paginated: true, data: ref('Group'), example: groupExample() },
+      success: { status: 200, description: 'A page of the caller\'s groups, each with `sessionState` (OPEN while it has an OPEN or IN_PROGRESS session).', paginated: true, data: ref('GroupWithSessionState'), example: groupReadExample() },
       errors: [NOT_ALLOWED],
     }),
     op({
@@ -151,7 +166,7 @@ export const groupApiDoc: ModuleApiDoc = {
       description: 'A paginated list of the groups assigned to the Teacher, in the same shape as the school list (`studentsCount` included). The caller must manage at least one school of the Teacher, and only the groups of the schools THEY manage are returned (another school\'s groups are never revealed). ACTIVE groups by default; `filter[status]=ARCHIVED` (or both) shows the others. Sorted by `name` by default (`sort=createdAt` or `name`, `-` for descending). A Teacher without groups gets an empty page (200); a Teacher that does not exist, or one the caller cannot reach, is answered 403 like every other Teacher resource (no enumeration).',
       authorization: schoolManager(GroupPermissions.LIST_BY_TEACHER, 'The Teacher in the path (the caller must be the active manager of at least one school the Teacher is linked to; resolved server-side by Module 18).'),
       pathParams: { id: { description: 'The Teacher id.', example: TEACHER_ID, schema: s.uuid() } }, query: listQueryParameters(TEACHER_GROUPS_SPEC),
-      success: { status: 200, description: 'A page of the Teacher\'s groups (empty when none).', paginated: true, data: ref('Group'), example: groupExample() },
+      success: { status: 200, description: 'A page of the Teacher\'s groups (empty when none), each with `sessionState`.', paginated: true, data: ref('GroupWithSessionState'), example: groupReadExample() },
       errors: [validationErrors, NOT_ALLOWED],
     }),
     op({
@@ -159,7 +174,7 @@ export const groupApiDoc: ModuleApiDoc = {
       description: 'A paginated list of the groups of the school (filter with `filter[status]`, e.g. `ACTIVE`), newest first by default (`sort=createdAt` or `name`, `-` for descending).',
       authorization: schoolManager(GroupPermissions.LIST, 'The school in the path (the caller must be its active manager).'),
       pathParams: schoolIdParam, query: listQueryParameters(GROUP_LIST_SPEC),
-      success: { status: 200, description: 'A page of groups.', paginated: true, data: ref('Group'), example: groupExample() },
+      success: { status: 200, description: 'A page of groups, each with `sessionState`: OPEN while the group has a session whose status is OPEN or IN_PROGRESS, otherwise CLOSED.', paginated: true, data: ref('GroupWithSessionState'), example: groupReadExample() },
       errors: [NOT_ALLOWED],
     }),
     op({
@@ -181,7 +196,7 @@ export const groupApiDoc: ModuleApiDoc = {
       },
       pathParams: groupIdParam,
       // The body is the full group (School Manager, Teacher) or the minimal view (Parent): documented as `anyOf` both.
-      success: { status: 200, description: 'The group: the full view (School Manager, Teacher of the group) or the minimal Parent view.', data: { anyOf: [ref('Group'), ref('GroupParentView')] }, example: groupExample() },
+      success: { status: 200, description: 'The group: the full view with `sessionState` (School Manager, Teacher of the group) or the minimal Parent view (no `sessionState`).', data: { anyOf: [ref('GroupWithSessionState'), ref('GroupParentView')] }, example: groupReadExample() },
       errors: [NOT_ALLOWED, notFound],
     }),
     op({
@@ -254,13 +269,13 @@ export const groupApiDoc: ModuleApiDoc = {
     }),
     op({
       method: 'post', path: '/:id/students/:studentId/move', operationId: 'moveStudentToGroup', summary: 'Move a student to another group of the same school',
-      description: 'Ends the student\'s period in this group (reason MOVED) and starts one in the target group, in one transaction. The target must be ANOTHER ACTIVE group of the SAME school. Old periods keep their group.',
+      description: 'Ends the student\'s period in this group (reason MOVED) and starts one in the target group, in one transaction. The target must be ANOTHER ACTIVE group of the SAME school. Old periods keep their group. **0.75.0: `reason` is REQUIRED** (free text, at most 500 characters; missing, blank or too long: 400 validation error on `reason`, checked before anything is read; the service also refuses a missing reason with `GROUP_MOVE_REASON_REQUIRED`). The student\'s Parent account(s) receive ONE notification (`GROUP_STUDENT_MOVED`) naming the student, both groups and this reason; the reason is also kept in the audit trail.',
       authorization: schoolManager(GroupPermissions.MOVE_STUDENT, 'The source group (the caller must be the active manager of its school); the target must be in the same school.'),
       pathParams: { ...groupIdParam, ...studentIdParam },
-      request: { description: 'The target group.', schema: s.object({ targetGroupId: s.uuid({ example: GROUP2_ID }) }, ['targetGroupId']), examples: { target: { summary: 'Move', value: { targetGroupId: GROUP2_ID } } } },
+      request: { description: 'The target group and the reason for the move (required, sent to the Parent).', schema: s.object({ targetGroupId: s.uuid({ example: GROUP2_ID }), reason: s.string({ minLength: 1, maxLength: 500, description: 'Why the student is moved; quoted in the Parent\'s notification.', example: 'نقل لمستوى يناسب حفظه' }) }, ['targetGroupId', 'reason']), examples: { target: { summary: 'Move', value: { targetGroupId: GROUP2_ID, reason: 'نقل لمستوى يناسب حفظه' } } } },
       success: { status: 200, description: 'The student is now in the target group.', data: ref('GroupStudent'), example: studentRowExample },
       errors: [NOT_ALLOWED, notFound, concurrent, { status: 404, codes: ['GROUP_STUDENT_NOT_ASSIGNED'], description: 'The student is not in this group.' }, { status: 422, codes: ['GROUP_MOVE_TARGET_INVALID', 'GROUP_STUDENT_NOT_ACTIVE', 'GROUP_ARCHIVED'], description: 'The target is this same group, does not exist, is of another school or is ARCHIVED; the student is not ACTIVE; or the source group is ARCHIVED.' }],
     }),
   ],
-  schemas: { Group: groupSchema, GroupParentView: parentGroupSchema, GroupStudent: groupStudentSchema, StudentGroupAssignment: assignmentSchema, GroupHistoryEntry: historySchema },
+  schemas: { Group: groupSchema, GroupWithSessionState: groupWithSessionStateSchema, GroupParentView: parentGroupSchema, GroupStudent: groupStudentSchema, StudentGroupAssignment: assignmentSchema, GroupHistoryEntry: historySchema },
 };

@@ -144,6 +144,33 @@ const managerSchema = s.object(
   ['id', 'schoolId', 'userId', 'source', 'assignedAt', 'assignedBy', 'revokedAt', 'revokedBy', 'isActive'],
 );
 
+/** 0.72.0: an assignment with the manager's account as stored by Module 08 (never a password, token or other account detail). */
+const managerUserSchema = s.object(
+  {
+    id: s.uuid(),
+    fullName: s.string({ nullable: true, description: 'The account\'s current three-part name, or null when it has none.' }),
+    phone: s.string({ description: 'E.164.' }),
+    isActive: s.boolean({ description: 'The account\'s own state.' }),
+  },
+  ['id', 'fullName', 'phone', 'isActive'],
+);
+const managerViewSchema = s.object(
+  {
+    id: s.uuid(),
+    schoolId: s.uuid(),
+    userId: s.uuid(),
+    source: s.string({ enum: SCHOOL_MANAGER_SOURCES }),
+    assignedAt: s.dateTime(),
+    assignedBy: s.uuid(),
+    revokedAt: s.dateTime({ nullable: true }),
+    revokedBy: s.uuid({ nullable: true }),
+    isActive: s.boolean({ description: 'true for the current assignment; false for an ended one.' }),
+    user: { ...managerUserSchema, nullable: true, description: 'The manager\'s account, or null when it no longer exists.' },
+  },
+  ['id', 'schoolId', 'userId', 'source', 'assignedAt', 'assignedBy', 'revokedAt', 'revokedBy', 'isActive', 'user'],
+);
+const managerUserExample = { id: USER_ID, fullName: 'محمد أحمد علي', phone: '+201001234567', isActive: true };
+
 /** OpenAPI contract of `/schools` (`school-routes.ts`). Module 16: schools (no Main/Sub distinction; every school starts PENDING). */
 export const schoolApiDoc: ModuleApiDoc = {
   moduleId: '16',
@@ -257,7 +284,7 @@ export const schoolApiDoc: ModuleApiDoc = {
       operationId: 'listSchools',
       summary: 'List the schools the caller may see',
       description:
-        "A paginated list of the schools of the organizations the caller manages, or the school the caller manages. Only the FIRST sort field is applied. Filters: `filter[status]` (comma-separated list allowed), `filter[countryId]`, `filter[administrativeUnitId]` and `filter[includeDescendants]=true` (also returns schools classified under any descendant unit; requires `filter[administrativeUnitId]`, otherwise 400).",
+        "A paginated list limited to the session's ACTIVE ENTITY, read server-side from the verified session and re-validated on every request: an Organization Manager receives ONLY the schools of the organization the session acts in (never those of another organization the account also administers); a School Manager only the selected school; a Region Manager only the schools of the active assignment's area. No request parameter can change that scope. The scope is applied in the database query, before filters, `search`, counting and paging, so `meta.total` counts only those schools. Only the FIRST sort field is applied. Filters (they only narrow inside that scope): `filter[status]` (comma-separated list allowed), `filter[countryId]`, `filter[administrativeUnitId]` and `filter[includeDescendants]=true` (also returns schools classified under any descendant unit; requires `filter[administrativeUnitId]`, otherwise 400). `search`: a substring of the school name OR of its code (case-insensitive).",
       authorization: {
         authentication: 'required',
         roles: ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER'],
@@ -288,6 +315,58 @@ export const schoolApiDoc: ModuleApiDoc = {
       },
       pathParams: schoolIdParam,
       success: { status: 200, description: 'The school.', data: ref('School'), example: schoolExample() },
+      errors: [NOT_ALLOWED, notFound],
+    },
+    {
+      method: 'get',
+      path: '/:id/dashboard',
+      operationId: 'getSchoolDashboard',
+      summary: "School Manager dashboard: general counts and today's attendance",
+      description: [
+        "0.76.0. One school's general counts and TODAY's attendance progress, computed only from data the system has persisted (no estimate, no mock). Not paginated; nothing is written.",
+        '',
+        '**Date and time.** Schools have no timezone of their own: the system-wide business timezone `Africa/Cairo` is used. `date` is the Cairo business date of `generatedAt` (the server clock, never the browser). A session is counted when its `occurrenceDate` is `date` and its SCHEDULED start is at or before `generatedAt`.',
+        '',
+        "**General statistics** (database `COUNT(*)`, this school only): `activeStudents` = students whose status is ACTIVE (INACTIVE and ARCHIVED are not counted); `activeTeachers` = Teachers with an ACTIVE link to the school (ended links are not counted); `activeGroups` = groups whose status is ACTIVE (ARCHIVED groups are not counted); `groupsWithOpenSession` = groups that have a class session whose status is IN_PROGRESS right now, each group once (0.77.2: OPEN, the 15 minutes before the start, is NOT counted; COMPLETED and CANCELLED are not counted).",
+        '',
+        "**Which sessions count.** This school's class sessions of `date` whose scheduled start is at or before `generatedAt`. A session whose start is still in the future is left out COMPLETELY: its Teacher and its students are neither present, absent nor pending and are not in any total. Occurrences that have no session row (a group without a Teacher, a session the system has not created) are not invented. CANCELLED sessions: see each block.",
+        '',
+        "**Present / absent / pending.** Only a persisted attendance record decides: `PRESENT` -> present, `ABSENT` -> absent, no record -> pending. A missing record is NEVER an absence, whether the session has started or ended, and the dashboard never creates a record. The only absences the system writes by itself are the existing Module 26 rules for the Teacher (a session COMPLETED without a check-in; a session the Teacher cancels); they are counted once persisted. Students are never marked absent automatically. Attendance has no other status.",
+        '',
+        "**teacherAttendance** counts teacher-SESSION occurrences: one per started, non-cancelled session (the Teacher assigned to that session), so a Teacher with three sessions today counts three times; no record -> pending. A CANCELLED session counts ONLY when an `ABSENT` record of its Teacher is persisted (the cancellation workflow records it when the Teacher cancels), as an absence; without one it is left out (no absence is inferred, no pending). The denominator is the number of these occurrences, never the number of registered Teachers.",
+        '',
+        "**studentAttendance** counts each student ONCE per day; CANCELLED sessions are left out. A session concerns exactly the students whose assignment period in its group covers its scheduled start (assigned at or before it and not unassigned at or before it, from the group assignment history; a move ends the old period and starts the new one at the moment it is made). A student moved before the start counts in the new group's session, not the old one; moved after the start, in the old one. A record of a student who was not in the group at that instant is ignored (a record never decides membership). A member who is not ACTIVE now and has no record is not expected. If the history puts a student in two of today's sessions (moved between them), the student is still counted once: with the status of the latest of those sessions that has a record, pending when none has one.",
+        '',
+        '**Totals and percentages.** `total = present + absent + pending`. `presentPercentage = present / total * 100` and `absentPercentage = absent / total * 100`, rounded half-up to 2 decimals; both are 0 when `total` is 0 (an empty day: no session yet, or none scheduled). Pending is never added to absent.',
+        '',
+        "**Access.** The School Manager for their ACTIVE school and the Organization Manager for a school of their ACTIVE organization. The Region Manager is NOT served by this endpoint (0.77.2, postponed); MAIN_ADMIN has no school permission. Any other school id, a session without a selected entity and any other role get 403 before anything is read.",
+      ].join('\n'),
+      authorization: {
+        authentication: 'required',
+        roles: ['SCHOOL_MANAGER', 'ORGANIZATION_MANAGER'],
+        scope: "The school in the path: the School Manager's active school; a school of the Organization Manager's active organization.",
+        enforcement:
+          "Enforced by the Authorization Engine (deny by default) with the school scope resolver, which loads the school server-side and compares it with the session's ACTIVE role and ENTITY (never a client claim); the dashboard service then serves only SCHOOL_MANAGER and ORGANIZATION_MANAGER and re-checks the entity before reading (the Region Manager, whom `schools.school.read` admits elsewhere, is refused here). MAIN_ADMIN has no school permission.",
+        permissionId: SchoolPermissions.READ,
+        decision: 'APPROVED',
+        reference: REFERENCE,
+      },
+      pathParams: schoolIdParam,
+      success: {
+        status: 200,
+        description: "The counts and today's attendance progress.",
+        data: ref('SchoolDashboard'),
+        example: {
+          schoolId: SCHOOL_ID,
+          school: { id: SCHOOL_ID, code: 'SC-000001', name: 'Al-Huda Quran School', status: 'ACTIVE' },
+          date: '2026-12-01',
+          timeZone: 'Africa/Cairo',
+          generatedAt: '2026-12-01T08:00:00.000Z',
+          statistics: { activeStudents: 200, activeTeachers: 9, activeGroups: 12, groupsWithOpenSession: 3 },
+          teacherAttendance: { present: 8, absent: 2, pending: 1, total: 11, presentPercentage: 72.73, absentPercentage: 18.18 },
+          studentAttendance: { present: 15, absent: 3, pending: 2, total: 20, presentPercentage: 75, absentPercentage: 15 },
+        },
+      },
       errors: [NOT_ALLOWED, notFound],
     },
     {
@@ -385,6 +464,43 @@ export const schoolApiDoc: ModuleApiDoc = {
       ],
     },
     {
+      method: 'get',
+      path: '/:id/manager',
+      operationId: 'getSchoolManager',
+      summary: 'The current manager of the school',
+      description:
+        'The school\'s ACTIVE manager assignment with the manager\'s account (`user`: id, current name, phone, account state; null only if the account no longer exists), or `manager: null` when the school has no active manager. An ended assignment is never returned as current (see `/manager/history`). Only for a school of the session\'s ACTIVE organization (or of a Region Manager\'s ACTIVE assignment): another organization\'s school is 403. 0.72.0.',
+      authorization: orgManager(SchoolPermissions.READ_MANAGER, "The school's organization (the session's active one)."),
+      pathParams: schoolIdParam,
+      success: {
+        status: 200,
+        description: 'The current manager, or null.',
+        data: ref('CurrentSchoolManager'),
+        example: { schoolId: SCHOOL_ID, manager: { ...managerExample, user: managerUserExample } },
+      },
+      errors: [NOT_ALLOWED, notFound],
+    },
+    {
+      method: 'get',
+      path: '/:id/manager/history',
+      operationId: 'getSchoolManagerHistory',
+      summary: 'The manager assignment history of the school',
+      description:
+        'Every manager assignment of the school, ACTIVE and ended, oldest first (`isActive`, `assignedAt` / `assignedBy`, `revokedAt` / `revokedBy`), each with the manager\'s account (null only if it no longer exists). Not paginated (a school has few assignments). Same scope as `GET /schools/{id}/manager`. 0.72.0.',
+      authorization: orgManager(SchoolPermissions.READ_MANAGER, "The school's organization (the session's active one)."),
+      pathParams: schoolIdParam,
+      success: {
+        status: 200,
+        description: 'The assignments, oldest first (empty when the school never had a manager).',
+        data: s.array(ref('SchoolManagerView')),
+        example: [
+          { ...managerExample, isActive: false, revokedAt: '2026-10-16T08:00:00.000Z', revokedBy: USER_ID, user: managerUserExample },
+          { ...managerExample, source: 'ASSIGNMENT', user: managerUserExample },
+        ],
+      },
+      errors: [NOT_ALLOWED, notFound],
+    },
+    {
       method: 'put',
       path: '/:id/manager',
       operationId: 'assignSchoolManager',
@@ -466,10 +582,55 @@ export const schoolApiDoc: ModuleApiDoc = {
       description: 'The described administrative unit, or null when not classified. Present on reads and on the unit endpoint; absent in the immediate response of a submission (use `administrativeUnitId`).',
     },
     SchoolManagerAssignment: managerSchema,
+    SchoolManagerView: managerViewSchema,
+    CurrentSchoolManager: s.object(
+      { schoolId: s.uuid(), manager: { ...managerViewSchema, nullable: true, description: 'The ACTIVE assignment with the manager\'s account, or null when the school has no active manager.' } },
+      ['schoolId', 'manager'],
+    ),
     SchoolManagerOrNone: { ...managerSchema, nullable: true, description: 'The manager link, or null when the school has no requester to promote.' },
     SchoolSubmission: s.object(
       { school: ref('School'), applicant: s.object({ userId: s.uuid(), accountCreated: s.boolean({ description: 'true when a new account was created for the applicant; never a password or token.' }) }, ['userId', 'accountCreated']) },
       ['school', 'applicant'],
+    ),
+    DashboardAttendance: s.object(
+      {
+        present: s.integer({ minimum: 0, description: 'Persisted PRESENT records.' }),
+        absent: s.integer({ minimum: 0, description: 'Persisted ABSENT records (never inferred from a missing record).' }),
+        pending: s.integer({ minimum: 0, description: 'Eligible occurrences without a record yet.' }),
+        total: s.integer({ minimum: 0, description: 'present + absent + pending.' }),
+        presentPercentage: s.number({ minimum: 0, maximum: 100, description: 'present / total * 100, rounded half-up to 2 decimals; 0 when total is 0.' }),
+        absentPercentage: s.number({ minimum: 0, maximum: 100, description: 'absent / total * 100, rounded half-up to 2 decimals; 0 when total is 0.' }),
+      },
+      ['present', 'absent', 'pending', 'total', 'presentPercentage', 'absentPercentage'],
+      { description: "Today's attendance progress up to `generatedAt` (future and cancelled sessions excluded)." },
+    ),
+    SchoolDashboard: s.object(
+      {
+        schoolId: s.uuid({ description: 'The school (the one in the path).' }),
+        school: s.object(
+          { id: s.uuid(), code: s.string({ example: 'SC-000001' }), name: s.string(), status: s.string({ enum: SCHOOL_STATUSES }) },
+          ['id', 'code', 'name', 'status'],
+        ),
+        date: s.string({ format: 'date', description: 'The business date (Africa/Cairo) the attendance figures are for.' }),
+        timeZone: s.string({ description: 'The business timezone used (system-wide; schools have none of their own).', example: 'Africa/Cairo' }),
+        generatedAt: s.dateTime({ description: 'When the figures were computed (UTC). Sessions starting later are not counted.' }),
+        statistics: s.object(
+          {
+            activeStudents: s.integer({ minimum: 0, description: 'Students of the school whose status is ACTIVE.' }),
+            activeTeachers: s.integer({ minimum: 0, description: 'Teachers with an ACTIVE link to the school.' }),
+            activeGroups: s.integer({ minimum: 0, description: 'Groups of the school whose status is ACTIVE.' }),
+            groupsWithOpenSession: s.integer({
+              minimum: 0,
+              description: 'Groups of the school that have a class session whose status is IN_PROGRESS right now, each group once (how many sessions have actually started and are running). OPEN (the 15 minutes before the scheduled start), COMPLETED and CANCELLED are not counted (0.77.2).',
+            }),
+          },
+          ['activeStudents', 'activeTeachers', 'activeGroups', 'groupsWithOpenSession'],
+        ),
+        teacherAttendance: ref('DashboardAttendance'),
+        studentAttendance: ref('DashboardAttendance'),
+      },
+      ['schoolId', 'school', 'date', 'timeZone', 'generatedAt', 'statistics', 'teacherAttendance', 'studentAttendance'],
+      { description: 'teacherAttendance counts one occurrence per eligible session; studentAttendance counts each expected student once.' },
     ),
     SchoolApproval: s.object({ school: ref('School'), manager: ref('SchoolManagerOrNone') }, ['school', 'manager']),
   },

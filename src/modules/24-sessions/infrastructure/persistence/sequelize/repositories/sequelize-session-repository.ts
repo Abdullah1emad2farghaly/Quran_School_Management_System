@@ -1,7 +1,7 @@
 import { QueryTypes, UniqueConstraintError, type Sequelize } from 'sequelize';
 import { pageOffset, type PageRequest, type TransactionContext } from '../../../../../00-shared-kernel/public';
 import { sequelizeTransactionOf } from '../../../../../02-database/public';
-import type { ClassSessionRepository, SessionListFilter } from '../../../../application/ports/session-repository';
+import type { ClassSessionRepository, SessionListFilter, StartedSessionRow } from '../../../../application/ports/session-repository';
 import { ClassSession } from '../../../../domain/entities/class-session';
 import type { CancelSource, SessionStatus, SlotRetirementReason } from '../../../../domain/value-objects/session-status';
 
@@ -19,6 +19,9 @@ const SESSION_SELECT = `
          scheduled_start AS scheduledStart, scheduled_end AS scheduledEnd, status, created_at AS createdAt, started_at AS startedAt, completed_at AS completedAt,
          cancelled_at AS cancelledAt, cancelled_by AS cancelledBy, cancel_source AS cancelSource, cancel_reason AS cancelReason, slot_retire_reason AS slotRetireReason
     FROM class_sessions`;
+
+/** A business date lasts at most 25 hours (a daylight-saving change), so every session of today that has started began within the last 26 hours. */
+const STARTED_LOOKBACK_MS = 26 * 60 * 60 * 1000;
 
 const asDate = (v: D): Date => (v instanceof Date ? v : new Date(v));
 const asDateOrNull = (v: D | null): Date | null => (v === null ? null : asDate(v));
@@ -103,6 +106,43 @@ export class SequelizeClassSessionRepository implements ClassSessionRepository {
 
   listByTeacher(teacherId: string, filter: SessionListFilter, page: PageRequest, tx?: TransactionContext) {
     return this.list('teacher_id', teacherId, filter, page, tx);
+  }
+
+  /**
+   * The sessions of one school on one business date whose scheduled start has arrived, every status (CANCELLED included). The status / start-time bounds let MariaDB use
+   * `ix_class_sessions_status_start` (a range over the last 26 hours of starts); `occurrence_date` then keeps exactly the requested business date and `school_id` the school.
+   */
+  async listStartedOfSchoolOnDate(schoolId: string, occurrenceDate: string, now: Date, tx?: TransactionContext): Promise<StartedSessionRow[]> {
+    const earliest = new Date(now.getTime() - STARTED_LOOKBACK_MS);
+    const rows = await this.db.query<{ id: string; groupId: string; teacherId: string; scheduledStart: D; status: SessionStatus }>(
+      `SELECT id, group_id AS groupId, teacher_id AS teacherId, scheduled_start AS scheduledStart, status
+         FROM class_sessions
+        WHERE status IN ('SCHEDULED', 'OPEN', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED') AND scheduled_start >= :earliest AND scheduled_start <= :now
+          AND school_id = :schoolId AND occurrence_date = :occurrenceDate
+        ORDER BY scheduled_start ASC, id ASC`,
+      { replacements: { schoolId, occurrenceDate, now, earliest }, type: QueryTypes.SELECT, transaction: this.t(tx) },
+    );
+    return rows.map((r) => ({ id: r.id, groupId: r.groupId, teacherId: r.teacherId, scheduledStart: asDate(r.scheduledStart), status: r.status }));
+  }
+
+  /** `status IN (OPEN, IN_PROGRESS)` is a short range of `ix_class_sessions_status_start` (only the sessions running now, all schools), then the group filter. */
+  async listGroupIdsWithOpenSession(groupIds: readonly string[], tx?: TransactionContext): Promise<string[]> {
+    const ids = [...new Set(groupIds)];
+    if (ids.length === 0) return [];
+    const rows = await this.db.query<{ groupId: string }>(
+      "SELECT DISTINCT group_id AS groupId FROM class_sessions WHERE status IN ('OPEN', 'IN_PROGRESS') AND group_id IN (:ids)",
+      { replacements: { ids }, type: QueryTypes.SELECT, transaction: this.t(tx) },
+    );
+    return rows.map((r) => r.groupId);
+  }
+
+  /** `status = 'IN_PROGRESS'` is a short range of `ix_class_sessions_status_start` (only the sessions running now, all schools), then the school filter. */
+  async countGroupsWithSessionInProgressOfSchool(schoolId: string, tx?: TransactionContext): Promise<number> {
+    const rows = await this.db.query<{ total: number | string }>(
+      "SELECT COUNT(DISTINCT group_id) AS total FROM class_sessions WHERE status = 'IN_PROGRESS' AND school_id = :schoolId",
+      { replacements: { schoolId }, type: QueryTypes.SELECT, transaction: this.t(tx) },
+    );
+    return Number(rows[0]?.total ?? 0);
   }
 
   /** `column` is one of two constants of this class, never client input. */

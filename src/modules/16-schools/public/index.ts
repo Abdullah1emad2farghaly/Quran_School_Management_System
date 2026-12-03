@@ -54,7 +54,7 @@ export {
 } from '../domain/events/school-events';
 export { SCHOOL_ERROR_MESSAGES } from '../application/services/school-error-messages';
 export { InMemorySchoolRepository, InMemorySchoolManagerRepository, InMemorySchoolCodeSequence } from '../infrastructure/services/in-memory-school-repositories';
-export { createSchoolRouter, SCHOOL_LIST_SPEC, type SchoolRouterDeps } from '../presentation/http/school-routes';
+export { createSchoolRouter, SCHOOL_LIST_SPEC, type SchoolRouterDeps, type SchoolDashboardHandlerService } from '../presentation/http/school-routes';
 export { createSchoolHandlers, type SchoolHandlerService } from '../presentation/http/school-handlers';
 export { createPublicSubmissionRateLimiter } from '../presentation/http/public-submission-rate-limit';
 export { FixedWindowCounter, type FixedWindowCounterOptions } from '../presentation/http/fixed-window-counter';
@@ -75,3 +75,18 @@ export { RegionManagerAssignment } from '../domain/entities/region-manager-assig
 export { InMemoryRegionManagerRepository } from '../infrastructure/services/in-memory-region-manager-repository';
 export { SequelizeRegionManagerRepository } from '../infrastructure/persistence/sequelize/repositories/sequelize-region-manager-repository';
 export type { RegionManagerHandlerService } from '../presentation/http/region-manager-handlers';
+// Organization dashboard counts (0.71.0): ACTIVE schools, and the ACTIVE groups / students of those schools (counts of Modules 20 / 19 through ports wired by the composition root).
+export { OrganizationStatisticsService, type OrganizationStatisticsCounters, type OrganizationStatisticsDeps, type OrganizationStatisticsDto } from '../application/services/organization-statistics-service';
+export type { OrganizationStatisticsHandlerService } from '../presentation/http/organization-routes';
+export {
+  SchoolDashboardService,
+  summarize as summarizeDashboardAttendance,
+  percentage as dashboardPercentage,
+  type SchoolDashboardDeps,
+  type SchoolDashboardSources,
+  type SchoolDashboardDto,
+  type DashboardAttendanceDto,
+  type DashboardSession,
+  type DashboardAttendanceRecord,
+  type DashboardAttendanceStatus,
+} from '../application/services/school-dashboard-service';

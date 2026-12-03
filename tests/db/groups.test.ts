@@ -292,7 +292,7 @@ describe('GroupService against the real database', () => {
       const s = await newStudent(school.id, parent.id);
       await groups.assignStudent(a.id, s.id, manager, tx);
       expect(await codeOf(groups.assignStudent(b.id, s.id, manager, tx))).toBe('GROUP_STUDENT_ALREADY_ASSIGNED');
-      await groups.moveStudent(a.id, s.id, b.id, manager, tx);
+      await groups.moveStudent(a.id, s.id, b.id, manager, 'نقل لمستوى مناسب', tx);
       await groups.unassignStudent(b.id, s.id, manager, tx);
       const periods = await groups.listAssignmentHistoryOfStudent(s.id, tx);
       expect(periods.map((p) => [p.groupName, p.endReason, p.unassignedBy === manager])).toEqual([['A', 'MOVED', true], ['B', 'MANUAL', true]]);
@@ -411,7 +411,7 @@ describe('GroupService against the real database', () => {
       const parent = await newParent(school.id);
       const students = [await newStudent(school.id, parent.id), await newStudent(school.id, parent.id), await newStudent(school.id, parent.id)];
       for (const s of students) await groups.assignStudent(g1.id, s.id, manager, tx);
-      await groups.moveStudent(g1.id, students[0]!.id, g2.id, manager, tx); // an ended period must not be counted
+      await groups.moveStudent(g1.id, students[0]!.id, g2.id, manager, 'نقل لمستوى مناسب', tx); // an ended period must not be counted
 
       const list = await groups.listGroupsOfSchool(school.id, { sort: 'name', direction: 'asc', page: { page: 1, pageSize: 10 } }, tx);
       expect(list.items.map((g) => [g.name, g.studentsCount])).toEqual([['أ', 2], ['ب', 1], ['ج', 0]]);

@@ -1,5 +1,5 @@
 import type { TransactionContext } from '../../../00-shared-kernel/public';
-import type { ParentAddressEntry, ParentListQuery, ParentRepository } from '../../application/ports/parent-repository';
+import type { ParentAddressEntry, ParentListQuery, ParentRepository, ParentSchoolsListQuery } from '../../application/ports/parent-repository';
 import type { ParentSchoolLinkRepository } from '../../application/ports/parent-school-link-repository';
 import { Parent, type ParentSnapshot } from '../../domain/entities/parent';
 import { ParentSchoolLink, type ParentSchoolLinkSnapshot } from '../../domain/entities/parent-school-link';
@@ -47,6 +47,20 @@ export class InMemoryParentRepository implements ParentRepository {
       .sort((a, b) => {
         const ka = key(a);
         const kb = key(b);
+        return ka < kb ? -sign : ka > kb ? sign : a.id < b.id ? -1 : 1;
+      });
+    const start = (query.page.page - 1) * query.page.pageSize;
+    return { items: all.slice(start, start + query.page.pageSize).map((r) => Parent.rehydrate(r)), total: all.length };
+  }
+
+  async listBySchools(query: ParentSchoolsListQuery, _tx?: TransactionContext): Promise<{ items: Parent[]; total: number }> {
+    const ids = new Set(query.schoolIds.flatMap((schoolId) => this.activeParentIdsOfSchool(schoolId)));
+    const sign = query.direction === 'asc' ? 1 : -1;
+    const all = [...this.rows.values()]
+      .filter((r) => ids.has(r.id))
+      .sort((a, b) => {
+        const ka = a.createdAt.getTime();
+        const kb = b.createdAt.getTime();
         return ka < kb ? -sign : ka > kb ? sign : a.id < b.id ? -1 : 1;
       });
     const start = (query.page.page - 1) * query.page.pageSize;

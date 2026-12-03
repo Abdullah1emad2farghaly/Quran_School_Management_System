@@ -16,6 +16,11 @@ export interface AvailableEntity {
   readonly organizationId: string | null;
   /** The administrative unit of a REGION_ASSIGNMENT (Module 41); null for the other kinds. */
   readonly administrativeUnitId: string | null;
+  /**
+   * The entity's display name, read from the owning module (0.72.1): the organization's name, the school's name, or the region assignment's administrative unit name
+   * (in the country's default language). Optional for resolvers that do not supply it; the HTTP answer then shows `null`. Display only: never used for authorization.
+   */
+  readonly name?: string | null;
 }
 
 /**

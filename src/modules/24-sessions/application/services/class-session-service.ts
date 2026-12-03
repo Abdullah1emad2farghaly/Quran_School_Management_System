@@ -7,7 +7,7 @@ import { classSessionError } from '../../domain/errors/session-errors';
 import { addDays, cairoWallClockToUtc, isoWeekdayOfDate } from '../../domain/value-objects/cairo-time';
 import { SESSION_LEAD_MINUTES, SLOT_RETIREMENT_REASONS, type SessionStatus, type SlotRetirementReason } from '../../domain/value-objects/session-status';
 import { toSessionDto, type ClassSessionDto } from '../dto/session-dto';
-import type { ClassSessionRepository } from '../ports/session-repository';
+import type { ClassSessionRepository, StartedSessionRow } from '../ports/session-repository';
 
 export interface ClassSessionServiceDeps {
   readonly sessions: ClassSessionRepository;
@@ -244,6 +244,31 @@ export class ClassSessionService {
     if (!teacher) return buildPageResult([], 0, input.page);
     const { items, total } = await this.sessions.listByTeacher(teacher.id, { status: input.status, direction: input.direction ?? 'desc' }, input.page, tx);
     return buildPageResult(items.map(toSessionDto), total, input.page);
+  }
+
+  /**
+   * Read-only, for the School Manager dashboard (Module 16): the sessions of ONE school on ONE business date (`YYYY-MM-DD`, Africa/Cairo) whose SCHEDULED start is at or before
+   * `now`, oldest start first, with their status; CANCELLED sessions are included since 0.77.2 (the dashboard decides what each figure counts). Eligibility is decided by the
+   * scheduled time, never by the status the job has reached. Occurrences without a session row are not invented. The caller has already authorized the school. Writes nothing.
+   */
+  listStartedSessionsOfSchoolOnDate(schoolId: string, occurrenceDate: string, now: Date, tx?: TransactionContext): Promise<StartedSessionRow[]> {
+    return this.sessions.listStartedOfSchoolOnDate(schoolId, occurrenceDate, now, tx);
+  }
+
+  /**
+   * Read-only (0.77.0, group lists): those of `groupIds` that have a session whose status is OPEN or IN_PROGRESS now (the status the Module 24 job maintains: OPEN from 15 minutes
+   * before the start, IN_PROGRESS until the end). The caller has already authorized the groups. Writes nothing.
+   */
+  listGroupIdsWithOpenSession(groupIds: readonly string[], tx?: TransactionContext): Promise<string[]> {
+    return this.sessions.listGroupIdsWithOpenSession(groupIds, tx);
+  }
+
+  /**
+   * Read-only (0.77.2, School Manager dashboard): how many groups of the school have a session whose status is IN_PROGRESS now (each group once). OPEN sessions (the 15 minutes
+   * before the start), COMPLETED and CANCELLED ones are not counted. The caller has already authorized the school.
+   */
+  countGroupsWithSessionInProgressOfSchool(schoolId: string, tx?: TransactionContext): Promise<number> {
+    return this.sessions.countGroupsWithSessionInProgressOfSchool(schoolId, tx);
   }
 
   // ------------------------------------------------------------------------------------------ internals

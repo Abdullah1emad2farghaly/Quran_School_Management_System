@@ -26,6 +26,7 @@ export const GroupErrorCodes = {
   GROUP_STUDENT_NOT_ASSIGNED: 'GROUP_STUDENT_NOT_ASSIGNED',
   /** The target of a move is the same group, does not exist, belongs to another school, or is ARCHIVED (one neutral code). */
   GROUP_MOVE_TARGET_INVALID: 'GROUP_MOVE_TARGET_INVALID',
+  GROUP_MOVE_REASON_REQUIRED: 'GROUP_MOVE_REASON_REQUIRED',
   GROUP_CONCURRENT_MODIFICATION: 'GROUP_CONCURRENT_MODIFICATION',
 } as const;
 export type GroupErrorCode = (typeof GroupErrorCodes)[keyof typeof GroupErrorCodes];
@@ -48,6 +49,7 @@ const KIND: Record<GroupErrorCode, ErrorKind> = {
   GROUP_STUDENT_ALREADY_ASSIGNED: 'CONFLICT',
   GROUP_STUDENT_NOT_ASSIGNED: 'NOT_FOUND',
   GROUP_MOVE_TARGET_INVALID: 'BUSINESS_RULE',
+  GROUP_MOVE_REASON_REQUIRED: 'VALIDATION',
   GROUP_CONCURRENT_MODIFICATION: 'CONFLICT',
 };
 

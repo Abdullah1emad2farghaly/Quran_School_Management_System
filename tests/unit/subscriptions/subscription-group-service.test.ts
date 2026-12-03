@@ -102,7 +102,7 @@ describe('group summary: the school\'s existing groups with paid / unpaid / tota
 
   it('never counts a student twice: moving a student between groups moves the count, the school total stays the same', async () => {
     const { t, manager, g1, g2, s1, summaries } = await setup();
-    await t.groups.moveStudent(g1.id, s1[0]!.id, g2.id, manager.id);
+    await t.groups.moveStudent(g1.id, s1[0]!.id, g2.id, manager.id, 'نقل لمستوى مناسب');
     const [a, b] = [await summaries(), await summaries()];
     expect(a).toEqual(b);
     const byId = new Map(a.map((g) => [g.groupId, g.totalStudents]));
@@ -225,7 +225,7 @@ describe('group students: every regular/active student of ONE group with the sta
     await t.students.deactivateStudent(s1[0]!.id, 'paused', manager.id);
     await t.students.archiveStudent(s1[1]!.id, 'left', manager.id);
     expect((await t.groupSummaries.listGroupStudents(school.id, g1.id, { page: page() })).items.map((s) => s.studentId)).toEqual([s1[2]!.id]);
-    await t.groups.moveStudent(g1.id, s1[2]!.id, g2.id, manager.id);
+    await t.groups.moveStudent(g1.id, s1[2]!.id, g2.id, manager.id, 'نقل لمستوى مناسب');
     expect((await t.groupSummaries.listGroupStudents(school.id, g1.id, { page: page() })).total).toBe(0);
     expect((await t.groupSummaries.listGroupStudents(school.id, g2.id, { page: page() })).items.map((s) => s.studentId)).toContain(s1[2]!.id);
   });

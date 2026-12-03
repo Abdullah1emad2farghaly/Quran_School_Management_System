@@ -78,3 +78,16 @@ The MANAGEMENT/`STUDENT` scope resolver is **role-aware** and answers `true` onl
 
 ## Read-only contract for the Parent report (0.58.0)
 `StudentService.listChildrenOfParentForReport({ parentId, schoolIds? })` returns ALL of a Parent's children of ANY lifecycle status (ARCHIVED and INACTIVE included) as `{ id, schoolId, fullName, joinDate }`, ordered by name then id, optionally only those in the given schools (an empty list: none). The status is never returned. It reads through the existing `listByParent` / `listByParentInSchools` queries, writes nothing, adds no permission, no route, no event and no migration. Module 38 (PARENT report) is its only user and proves the Parent and the schools inside the requester's scope before calling it.
+
+## Read contract for the report selectors (0.70.0)
+`listStudentsOfSchoolForSelection(schoolId, input)`: the school's students in ANY status (unless `status` narrows it) with the optional `organizationId` guard, `search` (full-name substring) and `ids` list applied in the query before counting and paging; returns identification fields only (`id`, `schoolId`, `organizationId`, `fullName`, `status`, `joinDate`; no National ID, Parent or address). `StudentRepository.listBySchool` gained the same optional narrowing; existing callers are unchanged. Used by Module 38's report selectors (docs/REPORT-MODULES.md).
+
+- 0.71.0: `countActiveStudentsOfSchools(organizationId, schoolIds)` (+ `StudentRepository.countActiveByOrganizationSchools`, one `COUNT(*)`), for the organization statistics.
+
+## School Manager dashboard read (additive, 0.76.0)
+`StudentService.listActiveStudentIdsInSchool(schoolId, studentIds)` (+ `StudentRepository.listActiveIdsInSchool`, in-memory and SQL): those of the ids that belong to the school and are ACTIVE now (by primary key). No rule changed.
+
+## `groupId` / `groupName` on the student read endpoints (0.78.0)
+`GET /students/schools/{schoolId}`, `GET /students/{id}` (full view: School Manager, the Student's Parent), `GET /students/parents/{parentId}` and `GET /students/mine` return each student with `groupId` and `groupName`: the group the student is CURRENTLY in (open assignment period, inside the student's school); both null when the student is in no group. Schema `StudentWithGroup`. The Teacher's minimal view and every write response are unchanged.
+- Groups belong to Module 20 (which depends on this module): new port `StudentGroupLookup` (`application/ports/student-group-lookup.ts`), wired in `src/config/student-group-lookup.ts` to `GroupService.listCurrentGroupsOfStudents`. ONE read per school present in the page (no N+1). A router built without the lookup returns null for both.
+- `StudentService.countStudentsOfParentsInSchool` / `StudentRepository.countByParentsInSchool` (0.78.0): per Parent, the students in one school, every status, ONE grouped query (`ix_students_parent_school`); used by the Parents list.

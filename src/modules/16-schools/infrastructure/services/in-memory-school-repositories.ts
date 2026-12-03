@@ -53,6 +53,8 @@ export class InMemorySchoolRepository implements SchoolRepository {
       .filter((r) => !query.statuses || query.statuses.length === 0 || query.statuses.includes(r.status))
       .filter((r) => query.countryId === undefined || r.countryId === query.countryId)
       .filter((r) => query.schoolIds === undefined || query.schoolIds.includes(r.id))
+      // Same as the SQL query: a case-insensitive substring of the name or the code.
+      .filter((r) => !query.search || [r.name, r.code].some((v) => v.toLocaleLowerCase().includes(query.search!.toLocaleLowerCase())))
       .filter((r) => {
         if (query.scopeUnitId === undefined) return true;
         const id = r.administrativeUnitId ?? null;

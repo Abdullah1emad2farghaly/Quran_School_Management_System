@@ -17,3 +17,6 @@ export { InMemoryAuditRepository } from '../infrastructure/services/in-memory-au
 export { SequelizeAuditRepository } from '../infrastructure/persistence/sequelize/repositories/sequelize-audit-repository';
 export { createAuditRouter, AUDIT_LIST_SPEC, auditFilterOf, serializeAuditRecord, type AuditRouterDeps, type AuditHandlerService } from '../presentation/http/audit-routes';
 export { auditApiDoc } from '../presentation/http/audit.openapi';
+export type { AuditNameDirectory, AuditNameRequest, AuditNames } from '../application/ports/audit-name-directory';
+export { NAMED_AUDIT_ENTITY_TYPES } from '../application/ports/audit-name-directory';
+export { AUDIT_ENTITY_TYPE_NAMES, auditEntityTypeName, type AuditEntityTypeName } from '../domain/value-objects/audit-entity-types';

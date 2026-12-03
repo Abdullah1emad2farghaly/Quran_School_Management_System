@@ -7,14 +7,15 @@ import type { RevisionReportRequest } from '../../application/dto/revision-repor
 import type { PaymentReportRequest } from '../../application/dto/payment-report';
 import type { GroupReportRequest } from '../../application/dto/group-report';
 import type { ParentReportRequest } from '../../application/dto/parent-report';
+import type { ParentListReportRequest } from '../../application/dto/parent-list-report';
 import type { TeacherReportRequest } from '../../application/dto/teacher-report';
 import type { StudentReportRequest } from '../../application/dto/student-report';
 import type { ReportService } from '../../application/services/report-service';
-import { attendanceReportTable, evaluationReportTable, memorizationReportTable, paymentReportTable, revisionReportTable, groupReportCsvTable, groupReportTables, parentReportCsvTable, parentReportTables, teacherReportCsvTable, teacherReportTables, studentReportCsvTable, studentReportTables, type ReportLanguage, type ReportTable } from '../../application/services/report-tables';
+import { attendanceReportTable, evaluationReportTable, memorizationReportTable, paymentReportTable, revisionReportTable, groupReportCsvTable, groupReportTables, parentReportCsvTable, parentReportTables, parentListReportTable, teacherReportCsvTable, teacherReportTables, studentReportCsvTable, studentReportTables, type ReportLanguage, type ReportTable } from '../../application/services/report-tables';
 import { buildCsv } from '../../infrastructure/exports/csv-exporter';
 import { buildXlsx, buildXlsxWorkbook } from '../../infrastructure/exports/xlsx-exporter';
 
-export type ReportHandlerService = Pick<ReportService, 'paymentReport' | 'attendanceReport' | 'memorizationReport' | 'memorizationReportPage' | 'revisionReport' | 'revisionReportPage' | 'evaluationReport' | 'evaluationReportPage' | 'studentReport' | 'studentReportPage' | 'parentReport' | 'parentReportPage' | 'groupReport' | 'groupReportPage' | 'teacherReport' | 'teacherReportPage'>;
+export type ReportHandlerService = Pick<ReportService, 'paymentReport' | 'attendanceReport' | 'memorizationReport' | 'memorizationReportPage' | 'revisionReport' | 'revisionReportPage' | 'evaluationReport' | 'evaluationReportPage' | 'studentReport' | 'studentReportPage' | 'parentReport' | 'parentReportPage' | 'parentListReport' | 'parentListReportPage' | 'groupReport' | 'groupReportPage' | 'teacherReport' | 'teacherReportPage'>;
 
 export type ReportFileFormat = 'csv' | 'xlsx';
 
@@ -102,6 +103,16 @@ export function createReportHandlers(getReports: () => ReportHandlerService) {
       return format === 'csv'
         ? { fileName: `${stem}.csv`, contentType: CSV_MIME, data: buildCsv(parentReportCsvTable(report, language)) }
         : { fileName: `${stem}.xlsx`, contentType: XLSX_MIME, data: await buildXlsxWorkbook(parentReportTables(report, language), language) };
+    },
+    parents: (requester: ReportRequester, request: ParentListReportRequest, page: PageRequest) => getReports().parentListReportPage(requester, request, page),
+
+    /** 0.74.0: the files hold EVERY Parent of the scope (not just a JSON page), one table (CSV and XLSX alike). */
+    parentsFile: async (requester: ReportRequester, request: ParentListReportRequest, format: ReportFileFormat, language: ReportLanguage): Promise<ReportFile> => {
+      const report = await getReports().parentListReport(requester, request);
+      const table = parentListReportTable(report, language);
+      return format === 'csv'
+        ? { fileName: 'parents-report.csv', contentType: CSV_MIME, data: buildCsv(table) }
+        : { fileName: 'parents-report.xlsx', contentType: XLSX_MIME, data: await buildXlsxWorkbook([table], language) };
     },
     group: (requester: ReportRequester, request: GroupReportRequest, page: PageRequest) => getReports().groupReportPage(requester, request, page),
 

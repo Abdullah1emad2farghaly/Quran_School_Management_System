@@ -128,8 +128,8 @@ describe('students in groups', () => {
     expect((await request(app).post(`${GROUPS}/${a}/students`).set(auth).send({ studentId: UNKNOWN })).body.error.code).toBe('GROUP_STUDENT_NOT_IN_SCHOOL');
     expect((await request(app).post(`${GROUPS}/${a}/students`).set(auth).send({ studentId: s.id })).status).toBe(201);
     expect((await request(app).post(`${GROUPS}/${b}/students`).set(auth).send({ studentId: s.id })).body.error.code).toBe('GROUP_STUDENT_ALREADY_ASSIGNED');
-    expect((await request(app).post(`${GROUPS}/${a}/students/${s.id}/move`).set(auth).send({ targetGroupId: a })).body.error.code).toBe('GROUP_MOVE_TARGET_INVALID');
-    expect((await request(app).post(`${GROUPS}/${a}/students/${s.id}/move`).set(auth).send({ targetGroupId: b })).status).toBe(200);
+    expect((await request(app).post(`${GROUPS}/${a}/students/${s.id}/move`).set(auth).send({ targetGroupId: a, reason: 'نقل لمستوى مناسب' })).body.error.code).toBe('GROUP_MOVE_TARGET_INVALID');
+    expect((await request(app).post(`${GROUPS}/${a}/students/${s.id}/move`).set(auth).send({ targetGroupId: b, reason: 'نقل لمستوى مناسب' })).status).toBe(200);
     expect((await request(app).delete(`${GROUPS}/${a}/students/${s.id}`).set(auth)).body.error.code).toBe('GROUP_STUDENT_NOT_ASSIGNED');
     expect((await request(app).delete(`${GROUPS}/${b}/students/${s.id}`).set(auth)).status).toBe(204);
     const periods = await request(app).get(`${GROUPS}/students/${s.id}/assignments`).set(auth);

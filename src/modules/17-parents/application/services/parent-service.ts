@@ -61,7 +61,7 @@ export interface ParentServiceDeps {
   readonly parents: ParentRepository;
   readonly links: ParentSchoolLinkRepository;
   readonly schools: Pick<SchoolLookup, 'findById'>;
-  readonly identity: Pick<IdentityService, 'findById' | 'findByPhone' | 'createUser'>;
+  readonly identity: Pick<IdentityService, 'findById' | 'findByPhone' | 'createUser' | 'findManyByIds'>;
   readonly roles: Pick<RoleService, 'assignRole' | 'hasRole'>;
   /** Students that depend on a Parent-to-School relationship (Module 19 supplies the real one; see `parent-student-dependencies.ts`). */
   readonly studentDependencies: ParentStudentDependencies;
@@ -189,6 +189,34 @@ export class ParentService {
       items.map(async (parent) => toParentDto({ parent, ...(await this.accountOf(parent.userId, tx)), address: addresses.get(parent.id), links: links.get(parent.id) ?? [] })),
     );
     return buildPageResult(dtos, total, input.page);
+  }
+
+  /**
+   * Read-only, for the Parent LIST report (Module 38, 0.74.0): a page of the Parents with an ACTIVE link to at least one of `schoolIds` (the report has already narrowed them to the
+   * requester's scope). One row per Parent. `schoolIds` of each row is only its active links INSIDE the given schools (a link to a school outside the scope is never exposed).
+   * Names and phones come from ONE batched account read (Module 08); a Parent whose account has no name keeps `name: null` (never an id instead).
+   */
+  async listParentsLinkedToSchoolsForReport(
+    input: { readonly schoolIds: readonly string[]; readonly page: PageRequest },
+    tx?: TransactionContext,
+  ): Promise<PageResult<{ readonly id: string; readonly name: string | null; readonly phone: string | null; readonly schoolIds: string[]; readonly createdAt: Date }>> {
+    if (input.schoolIds.length === 0) return buildPageResult([], 0, input.page);
+    const { items, total } = await this.parents.listBySchools({ schoolIds: input.schoolIds, sort: 'createdAt', direction: 'asc', page: input.page }, tx);
+    const ids = items.map((p) => p.id);
+    const [links, accounts] = await Promise.all([this.links.listActiveByParents(ids, tx), this.identity.findManyByIds(items.map((p) => p.userId), tx)]);
+    const inScope = new Set(input.schoolIds);
+    const accountOf = new Map(accounts.map((a) => [a.id, a]));
+    const rows = items.map((parent) => {
+      const account = accountOf.get(parent.userId);
+      return {
+        id: parent.id,
+        name: account?.fullName ?? null,
+        phone: account?.phone ?? null,
+        schoolIds: [...new Set((links.get(parent.id) ?? []).map((l) => l.snapshot.schoolId).filter((id) => inScope.has(id)))],
+        createdAt: parent.snapshot.createdAt,
+      };
+    });
+    return buildPageResult(rows, total, input.page);
   }
 
   // ---------------------------------------------------------------------------------------------- update
@@ -369,5 +397,5 @@ export type ParentSchoolLinkLocker = Pick<ParentService, 'lockActiveSchoolLink'>
 /** What downstream modules (Students 19, Reports...) should depend on (read-only). */
 export type ParentLookup = Pick<
   ParentService,
-  'findById' | 'findByUserId' | 'listUserIdsOfOrganization' | 'listActiveSchoolIds' | 'isLinkedToSchool' | 'getCurrentAddress' | 'listAddressHistory' | 'listSchoolLinkHistory'
+  'findById' | 'findByUserId' | 'listUserIdsOfOrganization' | 'listActiveSchoolIds' | 'isLinkedToSchool' | 'getCurrentAddress' | 'listAddressHistory' | 'listSchoolLinkHistory' | 'listParentsLinkedToSchoolsForReport'
 >;

@@ -4,6 +4,7 @@ import { ValidationError, parseListQuery, sendCreated, sendPaginated, sendSucces
 import type { RequirePermission } from '../../../12-authorization-engine/public';
 import { ORGANIZATION_TARGET_TYPE } from '../../../13-organization-core/public';
 import type { AdministrativeUnitDescriber } from '../../application/ports/administrative-unit-port';
+import type { SchoolDashboardService } from '../../application/services/school-dashboard-service';
 import { SCHOOL_TARGET_TYPE, SchoolPermissions } from '../../application/services/school-authorization';
 import { SCHOOL_STATUSES } from '../../domain/value-objects/school-status';
 import { createSchoolHandlers, type SchoolHandlerService } from './school-handlers';
@@ -19,7 +20,11 @@ export interface SchoolRouterDeps {
   readonly getUnitDescriber?: () => AdministrativeUnitDescriber;
   /** Abuse limit applied to the PUBLIC submission endpoint (see `createPublicSubmissionRateLimiter`). */
   readonly publicSubmissionLimit: RequestHandler;
+  /** The School Manager dashboard (0.76.0; counts and attendance of Modules 18, 19, 20, 24 and 26 through ports). When given, `GET /schools/:id/dashboard` is mounted. */
+  readonly getDashboard?: () => SchoolDashboardHandlerService;
 }
+
+export type SchoolDashboardHandlerService = Pick<SchoolDashboardService, 'dashboardOf'>;
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 const handle =
@@ -60,6 +65,8 @@ export const SCHOOL_LIST_SPEC: ListQuerySpec = {
     administrativeUnitId: { type: 'uuid' },
     includeDescendants: { type: 'boolean' },
   },
+  /** A substring of the school name or code (0.71.0). */
+  search: { maxLength: 100 },
 };
 
 /**
@@ -76,6 +83,7 @@ export const SCHOOL_LIST_SPEC: ListQuerySpec = {
  *   PATCH  /schools/:id/gps          schools.school.correct-gps     same     correct the GPS while PENDING
  *   PUT    /schools/:id/manager      schools.manager.assign         same     { userId } assign the School Manager of an ACTIVE school
  *   DELETE /schools/:id/manager      schools.manager.revoke         same     end the active manager link
+ *   GET    /schools/:id/dashboard    schools.school.read            same scope as GET /schools/:id   general counts + TODAY's Teacher and student attendance (0.76.0)
  * The address is the administrative unit (Module 41, required) plus the FREE-TEXT locality `villageName`; the country is the organization's.
  * The actor always comes from the verified token. For a school operation the scope target is the school (loaded server-side by the
  * scope resolver); for creation it is the organization, proven against the caller's own organization link.
@@ -128,6 +136,7 @@ export function createSchoolRouter(deps: SchoolRouterDeps): Router {
             ...(Array.isArray(status) ? { statuses: status as string[] } : {}),
             ...(typeof query.filters.countryId === 'string' ? { countryId: query.filters.countryId } : {}),
             ...(typeof unitId === 'string' ? { administrativeUnit: { id: unitId, includeDescendants: query.filters.includeDescendants === true } } : {}),
+            ...(query.search !== undefined ? { search: query.search } : {}),
             sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' },
             page: query.page,
           },
@@ -139,6 +148,19 @@ export function createSchoolRouter(deps: SchoolRouterDeps): Router {
   );
 
   router.get('/:id', auth, validate(schoolId), guard(SchoolPermissions.READ, onSchool), handle(async (req, res) => sendSuccess(res, await h.getSchool(req.params.id as string, req.locale))));
+
+  // 0.76.0: the School Manager dashboard. Same permission and scope as reading the school (the School Manager's ACTIVE school, the Organization Manager's ACTIVE organization,
+  // the Region Manager's ACTIVE assignment area; MAIN_ADMIN has no school permission): another school is 403 before anything is read; the service checks role and entity again.
+  if (deps.getDashboard) {
+    const getDashboard = deps.getDashboard;
+    router.get(
+      '/:id/dashboard',
+      auth,
+      validate(schoolId),
+      guard(SchoolPermissions.READ, onSchool),
+      handle(async (req, res) => sendSuccess(res, await getDashboard().dashboardOf(req.params.id as string, actingContextOf(req)))),
+    );
+  }
 
   router.put(
     '/:id/administrative-unit',
@@ -169,6 +191,11 @@ export function createSchoolRouter(deps: SchoolRouterDeps): Router {
     guard(SchoolPermissions.CORRECT_GPS, onSchool),
     handle(async (req, res) => sendSuccess(res, await h.correctGps(sessionAuthRequired(req), req.params.id as string, req.body))),
   );
+
+  // 0.72.0: who manages the school NOW (the ACTIVE assignment, or null) and the whole assignment history. Same scope as assigning: the school's organization must be the
+  // session's ACTIVE organization (or lie in the Region Manager's ACTIVE assignment); another organization's school is 403 before anything is read.
+  router.get('/:id/manager', auth, validate(schoolId), guard(SchoolPermissions.READ_MANAGER, onSchool), handle(async (req, res) => sendSuccess(res, await h.currentManager(req.params.id as string))));
+  router.get('/:id/manager/history', auth, validate(schoolId), guard(SchoolPermissions.READ_MANAGER, onSchool), handle(async (req, res) => sendSuccess(res, await h.managerHistory(req.params.id as string))));
 
   router.put(
     '/:id/manager',

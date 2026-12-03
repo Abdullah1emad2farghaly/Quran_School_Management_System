@@ -45,6 +45,8 @@ export async function buildTeacherReport(
   if (scope.kind !== 'ORGANIZATIONS' && scope.kind !== 'SCHOOLS') throw reportError('REPORT_NOT_ALLOWED');
   const targets = restrictToScope(scope, {});
   const authorizedSchools = [...new Set(scope.kind === 'ORGANIZATIONS' ? await sources.schoolIdsOfOrganizations(targets.allowedIds) : scope.schoolIds)];
+  // 0.73.0: a region filter can narrow the scope to no school; no Teacher can then be inside it (and nothing is read with an empty school list).
+  if (authorizedSchools.length === 0) throw forbidden();
   const teacherId = request.teacherId;
 
   const linkedHere = (await sources.activeSchoolIdsOfTeacher(teacherId)).filter((id) => authorizedSchools.includes(id));

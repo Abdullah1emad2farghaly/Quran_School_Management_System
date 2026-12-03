@@ -20,6 +20,19 @@ export interface AttendanceRepository {
    * An omitted list or date is not a filter; an empty list matches nothing.
    */
   summarizeForReport(query: AttendanceReportQuery): Promise<AttendanceReportRow[]>;
+  /**
+   * Read-only (School Manager dashboard): the CURRENT status of every persisted record (Teacher and students) of the given sessions. A subject without a row has no record (unmarked);
+   * nothing is inferred. An empty list matches nothing. Plain read.
+   */
+  listStatusesOfSessions(sessionIds: readonly string[], tx?: TransactionContext): Promise<SessionAttendanceStatusRow[]>;
+}
+
+/** One persisted attendance record, reduced to what a count needs. */
+export interface SessionAttendanceStatusRow {
+  readonly sessionId: string;
+  readonly subjectType: SubjectType;
+  readonly subjectId: string;
+  readonly status: AttendanceStatus;
 }
 
 export interface AttendanceReportQuery {

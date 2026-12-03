@@ -1,3 +1,4 @@
+import type { StudentGroupLookup } from '../../application/ports/student-group-lookup';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { body, param, type ValidationChain } from 'express-validator';
 import { parseListQuery, sendCreated, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
@@ -15,6 +16,8 @@ export interface StudentRouterDeps {
   readonly requireAuthentication: RequestHandler;
   /** Authorization Engine route guard (Module 12): roles -> permissions -> scope. */
   readonly requirePermission: RequirePermission;
+  /** 0.78.0: the students' current group (Module 20, wired by the composition root). Without it `groupId` / `groupName` are null. */
+  readonly getGroupLookup?: () => StudentGroupLookup;
 }
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
@@ -60,7 +63,7 @@ function listRequest(req: Request): StudentListRequest {
  */
 export function createStudentRouter(deps: StudentRouterDeps): Router {
   const router = Router();
-  const h = createStudentHandlers(deps.getService);
+  const h = createStudentHandlers(deps.getService, deps.getGroupLookup);
   const auth = deps.requireAuthentication;
   const guard = deps.requirePermission;
   const onStudent = { target: (req: Request) => ({ type: STUDENT_TARGET_TYPE, id: req.params.id as string }) };

@@ -1,4 +1,4 @@
-import { PublicAttendanceReportSources, PublicMemorizationReportSources, PublicEvaluationReportSources, PublicPaymentReportSources, PublicRevisionReportSources, PublicGroupReportSources, PublicParentReportSources, PublicTeacherReportSources, PublicStudentReportSources, ReportService } from '../modules/38-report-modules/public';
+import { PublicAttendanceReportSources, PublicMemorizationReportSources, PublicEvaluationReportSources, PublicPaymentReportSources, PublicRevisionReportSources, PublicGroupReportSources, PublicParentReportSources, PublicTeacherReportSources, PublicStudentReportSources, PublicReportSelectorSources, ReportSelectorService, ReportService } from '../modules/38-report-modules/public';
 import { getAttendanceService } from './attendance';
 import { getEvaluationService } from './evaluations';
 import { getExamService } from './exams';
@@ -14,6 +14,7 @@ import { getSubscriptionService } from './subscriptions';
 import { getTeacherService } from './teachers';
 
 let reports: ReportService | undefined;
+let selectors: ReportSelectorService | undefined;
 
 /**
  * Report Modules (Module 38), slices 1-8: the PAYMENT, ATTENDANCE, MEMORIZATION, REVISION, EVALUATION, STUDENT, PARENT, GROUP and TEACHER reports. Authorization is Module 37's reporting scope (`getReportScopeResolver`); the data is read ONLY through the public contracts of the
@@ -67,4 +68,18 @@ export function getReportService(): ReportService {
     });
   }
   return reports;
+}
+
+/**
+ * The report SELECTORS of Module 38 (`/reports/schools/:schoolId/groups|students`): the same Module 37 reporting scope as the reports, narrowed to the session's ACTIVE organization, over the public
+ * contracts of Modules 16 (schools), 19 (students) and 20 (groups). Nothing is registered with the Authorization Engine.
+ */
+export function getReportSelectorService(): ReportSelectorService {
+  if (!selectors) {
+    selectors = new ReportSelectorService({
+      scopes: getReportScopeResolver(),
+      sources: new PublicReportSelectorSources({ schools: getSchoolService(), groups: getGroupService(), students: getStudentService() }),
+    });
+  }
+  return selectors;
 }

@@ -15,4 +15,15 @@ export interface ParentReportSources {
   activeSchoolIdsOfParent(parentId: string): Promise<string[]>;
   /** The Parent's children of ANY lifecycle status, optionally only in the given schools (Module 19). */
   childrenOfParent(query: { parentId: string; schoolIds?: readonly string[] }): Promise<StudentChildReportDto[]>;
+
+  // ---- 0.74.0: the Parent LIST report (optional: a wiring without them answers PARENT_LIST_REPORT_SOURCES_NOT_CONFIGURED, never an unscoped list)
+  /** A page of the Parents with an ACTIVE link to any of the schools (Module 17, SQL EXISTS: one row per Parent); `schoolIds` of a row only lists links inside the given schools. */
+  parentsLinkedToSchools?(query: { schoolIds: readonly string[]; page: { page: number; pageSize: number } }): Promise<{
+    items: ReadonlyArray<{ id: string; name: string | null; phone: string | null; schoolIds: readonly string[] }>;
+    total: number;
+  }>;
+  /** The children of those Parents inside the schools only, in one batched read (Module 19). */
+  childrenOfParents?(query: { parentIds: readonly string[]; schoolIds: readonly string[] }): Promise<ReadonlyArray<StudentChildReportDto & { parentId: string }>>;
+  /** School names (Module 16); a school that cannot be read has no entry. */
+  schoolNames?(schoolIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
 }

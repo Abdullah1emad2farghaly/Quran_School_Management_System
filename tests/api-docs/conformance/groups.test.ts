@@ -89,10 +89,10 @@ describe('Module 20 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(await request(app).delete(`${GROUPS}/${id2}/teacher`).set(auth)); // 422 no teacher
 
     // move, unassign
-    expect(api.conforms(await request(app).post(`${GROUPS}/${id}/students/${student.id}/move`).set(auth).send({ targetGroupId: id2 })).status).toBe(200);
-    api.conforms(await request(app).post(`${GROUPS}/${id}/students/${student.id}/move`).set(auth).send({ targetGroupId: id2 })); // 404 not in source
-    api.conforms(await request(app).post(`${GROUPS}/${id2}/students/${student.id}/move`).set(auth).send({ targetGroupId: id2 })); // 422 same group
-    api.conforms(await request(app).post(`${GROUPS}/${id2}/students/${student.id}/move`).set(auth2).send({ targetGroupId: id })); // 403
+    expect(api.conforms(await request(app).post(`${GROUPS}/${id}/students/${student.id}/move`).set(auth).send({ targetGroupId: id2, reason: 'نقل لمستوى مناسب' })).status).toBe(200);
+    api.conforms(await request(app).post(`${GROUPS}/${id}/students/${student.id}/move`).set(auth).send({ targetGroupId: id2, reason: 'نقل لمستوى مناسب' })); // 404 not in source
+    api.conforms(await request(app).post(`${GROUPS}/${id2}/students/${student.id}/move`).set(auth).send({ targetGroupId: id2, reason: 'نقل لمستوى مناسب' })); // 422 same group
+    api.conforms(await request(app).post(`${GROUPS}/${id2}/students/${student.id}/move`).set(auth2).send({ targetGroupId: id, reason: 'نقل لمستوى مناسب' })); // 403
     expect(api.conforms(await request(app).delete(`${GROUPS}/${id2}/students/${student.id}`).set(auth)).status).toBe(204);
     api.conforms(await request(app).delete(`${GROUPS}/${id2}/students/${student.id}`).set(auth)); // 404 not assigned
     api.conforms(await request(app).delete(`${GROUPS}/${id2}/students/${student.id}`).set(auth2)); // 403

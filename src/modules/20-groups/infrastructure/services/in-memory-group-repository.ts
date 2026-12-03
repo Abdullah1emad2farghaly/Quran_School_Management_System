@@ -1,5 +1,6 @@
 import type { PageRequest, TransactionContext } from '../../../00-shared-kernel/public';
-import type { GroupListQuery, GroupRepository, GroupRosterReportQuery, GroupRosterReportRow, GroupTeacherTimelineQuery, TeacherGroupListQuery, GroupTeacherTimelineRow } from '../../application/ports/group-repository';
+import type { GroupListQuery, GroupRepository, GroupRosterReportQuery, GroupRosterReportRow, GroupTeacherTimelineQuery, TeacherGroupListQuery, GroupTeacherTimelineRow, StudentCurrentGroupRow, GroupInstant, GroupInstantStudentRow } from '../../application/ports/group-repository';
+import { coveringPeriods } from '../../application/services/assignment-coverage';
 import { Group, type GroupSnapshot } from '../../domain/entities/group';
 import { GroupAssignment, type GroupAssignmentSnapshot } from '../../domain/entities/group-assignment';
 import type { GroupHistoryEntry } from '../../domain/entities/group-history-entry';
@@ -48,6 +49,9 @@ export class InMemoryGroupRepository implements GroupRepository {
     const key = (g: GroupSnapshot): string | number => (query.sort === 'name' ? g.name : g.createdAt.getTime());
     const all = [...this.groups.values()]
       .filter((g) => g.schoolId === schoolId && (!query.status || query.status.length === 0 || query.status.includes(g.status)))
+      // Same optional narrowing as the SQL query (organization, case-insensitive name substring), applied before counting and paging.
+      .filter((g) => query.organizationId === undefined || g.organizationId === query.organizationId)
+      .filter((g) => !query.search || g.name.toLocaleLowerCase().includes(query.search.toLocaleLowerCase()))
       .sort((a, b) => (key(a) < key(b) ? -sign : key(a) > key(b) ? sign : a.id < b.id ? -1 : 1));
     return this.slice(all, query.page);
   }
@@ -75,6 +79,19 @@ export class InMemoryGroupRepository implements GroupRepository {
     const counts = new Map<string, number>();
     for (const g of this.groups.values()) if (g.schoolId === schoolId && g.status === 'ACTIVE' && g.teacherId !== null && wanted.has(g.teacherId)) counts.set(g.teacherId, (counts.get(g.teacherId) ?? 0) + 1);
     return counts;
+  }
+  async listCurrentGroupsOfStudents(studentIds: readonly string[], schoolId: string, _tx?: TransactionContext): Promise<StudentCurrentGroupRow[]> {
+    const wanted = new Set(studentIds);
+    const rows: StudentCurrentGroupRow[] = [];
+    for (const a of this.assignments) {
+      if (a.unassignedAt !== null || !wanted.has(a.studentId) || a.schoolId !== schoolId) continue;
+      const group = this.groups.get(a.groupId);
+      if (group && group.schoolId === schoolId) rows.push({ studentId: a.studentId, groupId: group.id, groupName: group.name, schoolId: group.schoolId });
+    }
+    return rows;
+  }
+  async countActiveByOrganizationSchools(organizationId: string, schoolIds: readonly string[], _tx?: TransactionContext): Promise<number> {
+    return [...this.groups.values()].filter((g) => g.organizationId === organizationId && schoolIds.includes(g.schoolId) && g.status === 'ACTIVE').length;
   }
   async countCurrentStudentsByGroupIds(groupIds: readonly string[], _tx?: TransactionContext): Promise<Map<string, number>> {
     const wanted = new Set(groupIds);
@@ -125,6 +142,13 @@ export class InMemoryGroupRepository implements GroupRepository {
       .map((a) => ({ studentId: a.studentId, assignedAt: a.assignedAt, unassignedAt: a.unassignedAt }))
       .sort((a, b) => a.assignedAt.getTime() - b.assignedAt.getTime() || a.studentId.localeCompare(b.studentId));
   }
+  async listStudentsAssignedAt(points: readonly GroupInstant[], _tx?: TransactionContext): Promise<GroupInstantStudentRow[]> {
+    return coveringPeriods(
+      points,
+      this.assignments.map((a) => ({ groupId: a.groupId, studentId: a.studentId, from: a.assignedAt.getTime(), to: a.unassignedAt === null ? null : a.unassignedAt.getTime() })),
+    );
+  }
+
   async listTeacherTimelinesForReport(query: GroupTeacherTimelineQuery, _tx?: TransactionContext): Promise<GroupTeacherTimelineRow[]> {
     const schools = new Set(query.schoolIds);
     const rows: GroupTeacherTimelineRow[] = [];

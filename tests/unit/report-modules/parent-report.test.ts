@@ -3,6 +3,10 @@ import { ReportPeriodService, ReportScopeResolver, type ReportScopeSources } fro
 import { PublicParentReportSources, ReportService, type ParentReportSources, type StudentReport } from '../../../src/modules/38-report-modules/public';
 import { buildParentReport } from '../../../src/modules/38-report-modules/application/services/parent-report-builder';
 
+/** 0.71.1: the reporting scope of an entity-bound role is ALWAYS the session's active entity, so every requester carries it (the organization, or the school of a School Manager / Teacher). */
+const entityOf = (role: string): { activeEntityId?: string } => (role === 'ORGANIZATION_MANAGER' ? { activeEntityId: ORG } : role === 'SCHOOL_MANAGER' || role === 'TEACHER' ? { activeEntityId: S1 } : {});
+
+
 const ORG = 'org-1';
 const S1 = 'school-1'; // managed by the School Manager
 const S2 = 'school-2'; // same organization, NOT managed by the School Manager
@@ -55,7 +59,7 @@ function fixture(options: { parentScope?: string[] } = {}) {
     schoolIdsOfCollector: async () => [S1],
     groupIdsOfTeacher: async () => ['group-1'],
     studentIdsOfParent: async (userId) => (userId === 'user-parent' ? (options.parentScope ?? [C1, C2, C3]) : []),
-    groupIdsOfTeacherInSchool: async () => [],
+    groupIdsOfTeacherInSchool: async () => ['group-1'], // the Teacher's groups are all in the selected school S1
     schoolIdsOfRegionAssignment: async () => [],
   };
   const studentReport = async (requester: { activeRole: string }, request: { period: unknown; studentId: string }): Promise<StudentReport> => {
@@ -78,7 +82,7 @@ function fixture(options: { parentScope?: string[] } = {}) {
   };
   const deps = { scopes: new ReportScopeResolver(scopeSources), periods: new ReportPeriodService({ clock }), sources, clock, studentReport: studentReport as never };
   const run = (role: string, request: { period: { kind: string }; parentId?: string }, page?: { page: number; pageSize: number }, userId?: string) =>
-    buildParentReport(deps, { userId: userId ?? (role === 'PARENT' ? 'user-parent' : 'user-1'), activeRole: role }, request, page);
+    buildParentReport(deps, { userId: userId ?? (role === 'PARENT' ? 'user-parent' : 'user-1'), activeRole: role, ...entityOf(role) }, request, page);
   return { run, reads };
 }
 

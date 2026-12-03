@@ -1,4 +1,5 @@
 import { PublicReportScopeSources, ReportPeriodService, ReportScopeResolver } from '../modules/37-reports-core/public';
+import { getAdministrativeGeographyService } from './administrative-geography';
 import { getOrganizationService } from './organization';
 import { getGroupService } from './groups';
 import { getRegionManagerService, getSchoolService } from './schools';
@@ -14,16 +15,20 @@ let periods: ReportPeriodService | undefined;
  */
 export function getReportScopeResolver(): ReportScopeResolver {
   if (!resolver) {
-    resolver = new ReportScopeResolver(
-      new PublicReportScopeSources({
-        organizations: getOrganizationService(),
-        schools: getSchoolService(),
-        collectors: getCollectorService(),
-        groups: getGroupService(),
-        regions: getRegionManagerService(),
-        students: getStudentService(),
-      }),
-    );
+    const sources = new PublicReportScopeSources({
+      organizations: getOrganizationService(),
+      schools: getSchoolService(),
+      collectors: getCollectorService(),
+      groups: getGroupService(),
+      regions: getRegionManagerService(),
+      students: getStudentService(),
+      // 0.73.0: the `administrativeUnitId` report filter (Module 41 hierarchy, Module 13 countries, Module 16 assignments and schools).
+      geography: getAdministrativeGeographyService(),
+      organizationCountries: getOrganizationService(),
+      regionAssignments: getRegionManagerService(),
+      schoolsInUnit: getSchoolService(),
+    });
+    resolver = new ReportScopeResolver(sources, sources);
   }
   return resolver;
 }

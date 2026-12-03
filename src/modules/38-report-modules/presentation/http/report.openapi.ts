@@ -9,12 +9,12 @@ const TEACHER_ID = '4d5e6f70-8192-4a3b-9c4d-5e6f70819203';
 
 const REFERENCE = 'docs/REPORT-MODULES.md; docs/REPORTS-CORE.md; Master Specification §66-§70; docs/AUTHORIZATION-MATRIX.md (Report Modules 38)';
 const ENFORCEMENT =
-  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the PAYMENT report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. An Organization Manager reports on the schools of the organizations they manage, a School Manager on the schools they actively manage, a Subscription Collector on the schools they are CURRENTLY linked to (an ended link grants nothing). A school outside that scope is 403 REPORT_SCOPE_FORBIDDEN (the same answer whether it exists or not). MAIN_ADMIN, the area managers (no area assignment exists yet), Teacher, Parent and Student have no PAYMENT report. This is not a Module 12 permission.";
+  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the PAYMENT report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. An Organization Manager reports on the schools of the session's ACTIVE organization, a School Manager on the schools they actively manage, a Subscription Collector on the schools they are CURRENTLY linked to (an ended link grants nothing). A school outside that scope is 403 REPORT_SCOPE_FORBIDDEN (the same answer whether it exists or not). MAIN_ADMIN, Teacher, Parent and Student have no PAYMENT report. This is not a Module 12 permission.";
 
 const paymentReportAuthorization: AuthorizationDoc = {
   authentication: 'required',
   roles: ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER', 'SUBSCRIPTION_COLLECTOR'],
-  scope: "The schools of the caller's organizations (Organization Manager), actively managed schools (School Manager) or currently linked schools (Collector); optionally narrowed with `schoolId`.",
+  scope: "The schools of the caller's ACTIVE organization (Organization Manager; optionally narrowed with `administrativeUnitId`), actively managed schools (School Manager) or currently linked schools (Collector); optionally narrowed with `schoolId`.",
   enforcement: ENFORCEMENT,
   permissionId: null,
   decision: 'APPROVED',
@@ -38,7 +38,20 @@ const reportQuery: NonNullable<OperationDoc['query']> = [
   { name: 'startDate', in: 'query', required: false, description: 'CUSTOM only: the first day, `YYYY-MM-DD` (Africa/Cairo).', schema: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, example: '2026-09-01' },
   { name: 'endDate', in: 'query', required: false, description: 'CUSTOM only: the last day included, `YYYY-MM-DD`.', schema: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, example: '2026-10-31' },
   { name: 'schoolId', in: 'query', required: false, description: 'Optional: narrow the report to one school inside the caller\'s scope.', schema: { type: 'string', format: 'uuid' }, example: SCHOOL_ID },
+  {
+    name: 'administrativeUnitId',
+    in: 'query',
+    required: false,
+    description:
+      'Optional (0.73.0): narrow the report to ONE administrative unit (Module 41) and its descendants, for example a governorate or a markaz. Organization Manager: the ACTIVE organization\'s schools inside the unit (the unit must belong to the organization\'s country). Region Manager: the ACTIVE assignment\'s schools inside the unit (the unit must be the assignment\'s unit or one of its descendants). It only narrows and never widens. Any other role, an unknown or unusable unit, or a unit outside the allowed geography: 403 REPORT_SCOPE_FORBIDDEN; not a UUID: 400. Combined with schoolId / groupId / studentId / teacherId / parentId, the target must lie inside the unit (otherwise 403 REPORT_SCOPE_FORBIDDEN). A unit of the organization without schools gives empty aggregated reports (no rows, zero totals). The CSV and XLSX files apply exactly the same scope.',
+    schema: { type: 'string', format: 'uuid' },
+    example: '5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+  },
 ];
+
+/** 0.73.0: the scope rules every report and file share (appended to each operation's description). */
+const SCOPE_NOTE =
+  ' **Scope (0.73.0):** an Organization Manager reports ONLY on the session\'s ACTIVE organization (one at a time, selected with `POST /auth/switch-entity`; never the union of the organizations the account administers); no active organization: 403 REPORT_NOT_ALLOWED. A Region Manager reports ONLY on the ACTIVE region assignment (its organization\'s schools inside the assigned unit and its descendants); the user\'s other assignments are never included until they switch to them; a revoked or ended assignment grants nothing at once. `administrativeUnitId` only narrows that scope. Every id in the request (school, group, student, teacher, parent) and every nested record is checked against the same scope; the CSV and XLSX files use the same authorization and the same filters as the JSON.';
 
 const periodSchema = s.object(
   {
@@ -93,12 +106,12 @@ const DESCRIPTION =
 
 
 const ATTENDANCE_ENFORCEMENT =
-  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the ATTENDANCE report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. An Organization Manager reports on the schools of the organizations they manage, a School Manager on the schools they actively manage, a Teacher on the students of the groups they currently teach (never other teachers' attendance), a Parent on their own children only. A requested school, group or student outside that scope is 403 REPORT_SCOPE_FORBIDDEN (the same answer whether it exists or not); asking for a broader level than the role's own (for example a school as a Teacher) is refused the same way. Student rows start on the later of the student's join date and the period start, and show the group the student was in at the time. MAIN_ADMIN, the area managers (no area assignment exists yet), the Subscription Collector and Student have no ATTENDANCE report. This is not a Module 12 permission.";
+  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the ATTENDANCE report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. An Organization Manager reports on the schools of the session's ACTIVE organization, a School Manager on the schools they actively manage, a Teacher on the students of the groups they currently teach (never other teachers' attendance), a Parent on their own children only. A requested school, group or student outside that scope is 403 REPORT_SCOPE_FORBIDDEN (the same answer whether it exists or not); asking for a broader level than the role's own (for example a school as a Teacher) is refused the same way. Student rows start on the later of the student's join date and the period start, and show the group the student was in at the time. MAIN_ADMIN, the Subscription Collector and Student have no ATTENDANCE report. This is not a Module 12 permission.";
 
 const attendanceReportAuthorization: AuthorizationDoc = {
   authentication: 'required',
   roles: ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER', 'PARENT'],
-  scope: "The schools of the caller's organizations (Organization Manager), actively managed schools (School Manager), the groups they currently teach (Teacher) or their own children (Parent); optionally narrowed with `schoolId`, `groupId` or `studentId` (each inside the scope).",
+  scope: "The schools of the caller's ACTIVE organization (Organization Manager; optionally narrowed with `administrativeUnitId`), actively managed schools (School Manager), the groups they currently teach (Teacher) or their own children (Parent); optionally narrowed with `schoolId`, `groupId` or `studentId` (each inside the scope).",
   enforcement: ATTENDANCE_ENFORCEMENT,
   permissionId: null,
   decision: 'APPROVED',
@@ -155,12 +168,12 @@ const ATTENDANCE_DESCRIPTION =
   'PRESENT and ABSENT counts per student, teacher and group (Master Specification §51, §65, §67, §68). Data only: counts, no rates or grades. Each row is one subject in one group of one school; the group is the group of the attendance record (the group at the time), so a student who changed groups has one row per group. Student rows never include dates before the student joined (the later of the join date and the period start). Teacher rows are visible to managers only. History is kept: corrected records count with their current status. The JSON is paginated like every list (default 20 rows, maximum 100). The `csv` and `xlsx` variants return the SAME report (same scope, same period) as one complete file (no pagination).';
 
 const MEMORIZATION_ENFORCEMENT =
-  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the MEMORIZATION report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. An Organization Manager reports on the students of the schools of the organizations they manage, a School Manager on the students of the schools they actively manage, a Teacher on the students of the groups they currently teach, a Parent on their own children only. A requested school, group or student outside that scope is 403 REPORT_SCOPE_FORBIDDEN (the same answer whether it exists or not); asking for a broader level than the role's own (for example a school as a Teacher) is refused the same way. Student rows start on the later of the student's join date and the period start, and show the group the student was in at the time. MAIN_ADMIN, the area managers (no area assignment exists yet), the Subscription Collector and Student have no MEMORIZATION report. This is not a Module 12 permission.";
+  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the MEMORIZATION report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. An Organization Manager reports on the students of the schools of the session's ACTIVE organization, a School Manager on the students of the schools they actively manage, a Teacher on the students of the groups they currently teach, a Parent on their own children only. A requested school, group or student outside that scope is 403 REPORT_SCOPE_FORBIDDEN (the same answer whether it exists or not); asking for a broader level than the role's own (for example a school as a Teacher) is refused the same way. Student rows start on the later of the student's join date and the period start, and show the group the student was in at the time. MAIN_ADMIN, the Subscription Collector and Student have no MEMORIZATION report. This is not a Module 12 permission.";
 
 const memorizationReportAuthorization: AuthorizationDoc = {
   authentication: 'required',
   roles: ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER', 'PARENT'],
-  scope: "The students of the schools of the caller's organizations (Organization Manager), of actively managed schools (School Manager), of the groups they currently teach (Teacher) or their own children (Parent); optionally narrowed with `schoolId`, `groupId` or `studentId` (each inside the scope).",
+  scope: "The students of the schools of the caller's ACTIVE organization (Organization Manager; optionally narrowed with `administrativeUnitId`), of actively managed schools (School Manager), of the groups they currently teach (Teacher) or their own children (Parent); optionally narrowed with `schoolId`, `groupId` or `studentId` (each inside the scope).",
   enforcement: MEMORIZATION_ENFORCEMENT,
   permissionId: null,
   decision: 'APPROVED',
@@ -224,12 +237,12 @@ const MEMORIZATION_DESCRIPTION =
   'The students\' memorization records counted per student and group (Master Specification §48, §65, §67, §68). Data only: counts by the fulfilment state Module 27 stored when each record was made (matched the assignment, did not match it, nothing was scheduled); no score, grade, rate or completion rule. Each row is one student in one group of one school; the group is the group of the record (the group at the time), so a student who changed groups has one row per group. A record belongs to the period of its session\'s scheduled start (Africa/Cairo). Student rows never include dates before the student joined (the later of the join date and the period start). History is kept: a corrected record counts with its current range (the original stays in Module 27\'s correction history). The JSON is paginated like every list (default 20 rows, maximum 100). The `csv` and `xlsx` variants return the SAME report (same scope, same period) as one complete file (no pagination).';
 
 const REVISION_ENFORCEMENT =
-  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the REVISION report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. An Organization Manager reports on the students of the schools of the organizations they manage, a School Manager on the students of the schools they actively manage, a Teacher on the students of the groups they currently teach, a Parent on their own children only. A requested school, group or student outside that scope is 403 REPORT_SCOPE_FORBIDDEN (the same answer whether it exists or not); asking for a broader level than the role's own (for example a school as a Teacher) is refused the same way. Student rows start on the later of the student's join date and the period start, and show the group the student was in at the time. MAIN_ADMIN, the area managers (no area assignment exists yet), the Subscription Collector and Student have no REVISION report. This is not a Module 12 permission.";
+  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the REVISION report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. An Organization Manager reports on the students of the schools of the session's ACTIVE organization, a School Manager on the students of the schools they actively manage, a Teacher on the students of the groups they currently teach, a Parent on their own children only. A requested school, group or student outside that scope is 403 REPORT_SCOPE_FORBIDDEN (the same answer whether it exists or not); asking for a broader level than the role's own (for example a school as a Teacher) is refused the same way. Student rows start on the later of the student's join date and the period start, and show the group the student was in at the time. MAIN_ADMIN, the Subscription Collector and Student have no REVISION report. This is not a Module 12 permission.";
 
 const revisionReportAuthorization: AuthorizationDoc = {
   authentication: 'required',
   roles: ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER', 'PARENT'],
-  scope: "The students of the schools of the caller's organizations (Organization Manager), of actively managed schools (School Manager), of the groups they currently teach (Teacher) or their own children (Parent); optionally narrowed with `schoolId`, `groupId` or `studentId` (each inside the scope).",
+  scope: "The students of the schools of the caller's ACTIVE organization (Organization Manager; optionally narrowed with `administrativeUnitId`), of actively managed schools (School Manager), of the groups they currently teach (Teacher) or their own children (Parent); optionally narrowed with `schoolId`, `groupId` or `studentId` (each inside the scope).",
   enforcement: REVISION_ENFORCEMENT,
   permissionId: null,
   decision: 'APPROVED',
@@ -294,12 +307,12 @@ const REVISION_DESCRIPTION =
 
 
 const EVALUATION_ENFORCEMENT =
-  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the EVALUATION report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. An Organization Manager reports on the students of the schools of the organizations they manage, a School Manager on the students of the schools they actively manage, a Teacher ONLY on the evaluations of their own sessions (Module 29: the Teacher reads the evaluations of sessions assigned to them only) for the groups they currently teach, a Parent on their own children only. A requested school, group or student outside that scope is 403 REPORT_SCOPE_FORBIDDEN (the same answer whether it exists or not); asking for a broader level than the role's own (for example a school as a Teacher) is refused the same way. Student rows start on the later of the student's join date and the period start, and show the group the student was in at the time. The Teacher's note is never part of the report. MAIN_ADMIN, the area managers (no area assignment exists yet), the Subscription Collector and Student have no EVALUATION report. This is not a Module 12 permission.";
+  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the EVALUATION report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. An Organization Manager reports on the students of the schools of the session's ACTIVE organization, a School Manager on the students of the schools they actively manage, a Teacher ONLY on the evaluations of their own sessions (Module 29: the Teacher reads the evaluations of sessions assigned to them only) for the groups they currently teach, a Parent on their own children only. A requested school, group or student outside that scope is 403 REPORT_SCOPE_FORBIDDEN (the same answer whether it exists or not); asking for a broader level than the role's own (for example a school as a Teacher) is refused the same way. Student rows start on the later of the student's join date and the period start, and show the group the student was in at the time. The Teacher's note is never part of the report. MAIN_ADMIN, the Subscription Collector and Student have no EVALUATION report. This is not a Module 12 permission.";
 
 const evaluationReportAuthorization: AuthorizationDoc = {
   authentication: 'required',
   roles: ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER', 'PARENT'],
-  scope: "The students of the schools of the caller's organizations (Organization Manager), of actively managed schools (School Manager), of the groups they currently teach, only the evaluations they recorded (Teacher) or their own children (Parent); optionally narrowed with `schoolId`, `groupId` or `studentId` (each inside the scope).",
+  scope: "The students of the schools of the caller's ACTIVE organization (Organization Manager; optionally narrowed with `administrativeUnitId`), of actively managed schools (School Manager), of the groups they currently teach, only the evaluations they recorded (Teacher) or their own children (Parent); optionally narrowed with `schoolId`, `groupId` or `studentId` (each inside the scope).",
   enforcement: EVALUATION_ENFORCEMENT,
   permissionId: null,
   decision: 'APPROVED',
@@ -384,12 +397,12 @@ const EVALUATION_DESCRIPTION =
 
 
 const STUDENT_ENFORCEMENT =
-  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the STUDENT report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. The requested `studentId` is then proven inside the scope (404 is never used: a student outside the scope, or that does not exist, is 403 REPORT_SCOPE_FORBIDDEN): a student of the caller's organizations or actively managed schools, a student currently in a group the Teacher teaches, or the Parent's own child. MAIN_ADMIN and geographic managers are refused. The subscription section is returned only to the Organization Manager and the School Manager. A Teacher sees only the groups they currently teach in every section. The request never changes the student (an ARCHIVED or INACTIVE student can be reported).";
+  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the STUDENT report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED. The requested `studentId` is then proven inside the scope (404 is never used: a student outside the scope, or that does not exist, is 403 REPORT_SCOPE_FORBIDDEN): a student of the caller's ACTIVE organization or actively managed schools, a student currently in a group the Teacher teaches, or the Parent's own child. MAIN_ADMIN and geographic managers are refused. The subscription section is returned only to the Organization Manager and the School Manager. A Teacher sees only the groups they currently teach in every section. The request never changes the student (an ARCHIVED or INACTIVE student can be reported).";
 
 const studentReportAuthorization: AuthorizationDoc = {
   authentication: 'required',
   roles: ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER', 'PARENT'],
-  scope: "ONE student: of the schools of the caller's organizations (Organization Manager), of actively managed schools (School Manager), currently in a group the Teacher teaches (Teacher, only those groups) or the Parent's own child (Parent). The subscription section only for the Organization Manager and the School Manager.",
+  scope: "ONE student: of the schools of the caller's ACTIVE organization (Organization Manager; optionally narrowed with `administrativeUnitId`), of actively managed schools (School Manager), currently in a group the Teacher teaches (Teacher, only those groups) or the Parent's own child (Parent). The subscription section only for the Organization Manager and the School Manager.",
   enforcement: STUDENT_ENFORCEMENT,
   permissionId: null,
   decision: 'APPROVED',
@@ -566,11 +579,80 @@ const PARENT_ENFORCEMENT =
 const parentReportAuthorization: AuthorizationDoc = {
   authentication: 'required',
   roles: ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER', 'PARENT'],
-  scope: "ONE Parent and their children: for the Organization Manager the children in the schools of the organizations they administer, for the School Manager the children in the schools they actively manage, for the Parent all their own children. The subscription section only for the two managers.",
+  scope: "ONE Parent and their children: for the Organization Manager the children in the schools of the session's ACTIVE organization, for the School Manager the children in the schools they actively manage, for the Parent all their own children. The subscription section only for the two managers.",
   enforcement: PARENT_ENFORCEMENT,
   permissionId: null,
   decision: 'APPROVED',
   reference: REFERENCE,
+};
+
+// ---------------------------------------------------------------------------------------------- Parent LIST report (0.74.0)
+
+const PARENT_LIST_DESCRIPTION =
+  "0.74.0. Every Parent linked to the caller's scope, ONE row per Parent however many schools or children they have there: for an Organization Manager the schools of the session's ACTIVE organization, for a Region Manager the schools of the ACTIVE region assignment (its organization's schools inside the assigned unit and its descendants; the user's other assignments are never included); for a School Manager (0.75.0) the session's ACTIVE school only (a manager of several schools sees one school at a time, chosen with switch-entity; `administrativeUnitId` is refused for this role). A Parent is in the scope when they have an ACTIVE link to one of those schools (a Parent is linked when registered or reused at a school and cannot be unlinked while they still have a child there). Each row shows only the Parent's links and children INSIDE the scope; a Parent linked only to schools outside it never appears. Optional `schoolId` (must be inside the scope) and `administrativeUnitId` (only narrows; see the other reports) narrow the list. No period: the report lists the current links. The scope is checked by the shared report authorization (`PARENT` report type, the active entity re-validated on every request), so the CSV and XLSX files apply exactly the same scope and filters. No active entity, another role, or a revoked/ended assignment: 403 REPORT_NOT_ALLOWED.";
+
+const parentListAuthorization: AuthorizationDoc = {
+  authentication: 'required',
+  roles: ['ORGANIZATION_MANAGER', 'REGION_MANAGER', 'SCHOOL_MANAGER'],
+  scope: "The Parents linked to the schools of the session's ACTIVE organization (Organization Manager), ACTIVE region assignment (Region Manager) or ACTIVE school (School Manager, 0.75.0), optionally narrowed by `schoolId` and (Organization / Region Manager) `administrativeUnitId`.",
+  enforcement: "Module 37 scope authorization `authorize(requester, 'PARENT')` from the verified session (active role and entity, re-validated per request), then a role check (Organization, Region or School Manager only); the Parents are selected by the database with an EXISTS over their active school links inside the scope.",
+  permissionId: null,
+  decision: 'APPROVED',
+  reference: REFERENCE,
+};
+
+const parentListQuery: NonNullable<OperationDoc['query']> = reportQuery.filter((q) => q.name === 'schoolId' || q.name === 'administrativeUnitId');
+const parentListJsonQuery: NonNullable<OperationDoc['query']> = [
+  ...parentListQuery,
+  { name: 'page', in: 'query', required: false, description: 'Page of PARENTS, starting at 1 (default 1). Not a positive integer: 400 `INVALID_PAGE`.', schema: { type: 'string', pattern: '^[1-9]\\d*$', default: '1' }, example: '1' },
+  { name: 'pageSize', in: 'query', required: false, description: 'Parents per page. Default 20. Values above 100 are capped at 100 (not rejected). Not a positive integer: 400 `INVALID_PAGE_SIZE`.', schema: { type: 'string', pattern: '^[1-9]\\d*$', default: '20' }, example: '20' },
+];
+
+const parentListSchema = s.object(
+  {
+    type: s.string({ enum: ['PARENT_LIST'] }),
+    generatedAt: s.dateTime({ description: 'When the report was produced (UTC).', example: '2026-11-30T10:00:00.000Z' }),
+    rows: s.array(
+      s.object(
+        {
+          parentId: s.uuid({ example: PARENT_ID }),
+          name: s.string({ nullable: true, description: "The account's canonical name; null only for an account without one.", example: 'محمد علي حسن' }),
+          phone: s.string({ nullable: true, description: 'The login phone (E.164), as `GET /parents` already shows managers.', example: '+201001234567' }),
+          schools: s.array(s.object({ schoolId: s.uuid({ example: SCHOOL_ID }), schoolName: s.string({ nullable: true, example: 'مدرسة النور' }) }, ['schoolId', 'schoolName']), {
+            description: "The Parent's ACTIVE school links INSIDE the scope only.",
+          }),
+          children: s.array(
+            s.object(
+              { studentId: s.uuid({ example: STUDENT_ID }), name: s.string({ example: 'أحمد محمد علي' }), schoolId: s.uuid({ example: SCHOOL_ID }), schoolName: s.string({ nullable: true, example: 'مدرسة النور' }) },
+              ['studentId', 'name', 'schoolId', 'schoolName'],
+            ),
+            { description: "The Parent's children INSIDE the scope (any lifecycle status, not exposed), ordered by name." },
+          ),
+          childrenCount: s.integer({ minimum: 0, description: 'The number of `children`.' }),
+        },
+        ['parentId', 'name', 'phone', 'schools', 'children', 'childrenCount'],
+      ),
+      { description: 'One row per Parent (the requested page; the files: every Parent).' },
+    ),
+    totals: s.object({ parents: s.integer({ minimum: 0, description: 'Every Parent of the scope, each counted once (not just the page).' }) }, ['parents']),
+  },
+  ['type', 'generatedAt', 'rows', 'totals'],
+);
+
+const parentListExample = {
+  type: 'PARENT_LIST',
+  generatedAt: '2026-11-30T10:00:00.000Z',
+  rows: [
+    {
+      parentId: PARENT_ID,
+      name: 'محمد علي حسن',
+      phone: '+201001234567',
+      schools: [{ schoolId: SCHOOL_ID, schoolName: 'مدرسة النور' }],
+      children: [{ studentId: STUDENT_ID, name: 'أحمد محمد علي', schoolId: SCHOOL_ID, schoolName: 'مدرسة النور' }],
+      childrenCount: 1,
+    },
+  ],
+  totals: { parents: 1 },
 };
 
 const parentQuery: NonNullable<OperationDoc['query']> = [
@@ -619,12 +701,12 @@ const PARENT_DESCRIPTION =
 
 
 const GROUP_ENFORCEMENT =
-  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the GROUP report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED (only the Organization Manager, the School Manager and the Teacher may run it; the Parent, Collector, MAIN_ADMIN, geographic managers and Student are refused). The requested `groupId` is proven inside the scope before anything is read (a group outside it and a group that does not exist are the same 403 REPORT_SCOPE_FORBIDDEN): a group of the schools of the caller's organizations, of the schools they actively manage, or, for a Teacher, a group they CURRENTLY teach. The four learning figures are the existing ATTENDANCE, MEMORIZATION, REVISION and EVALUATION reports for that group (so a Teacher only sees evaluations they recorded). No subscription, payment or other financial data is ever returned, for any role.";
+  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): the role must be allowed the GROUP report and have a current, non-empty scope, otherwise 403 REPORT_NOT_ALLOWED (only the Organization Manager, the School Manager and the Teacher may run it; the Parent, Collector, MAIN_ADMIN, geographic managers and Student are refused). The requested `groupId` is proven inside the scope before anything is read (a group outside it and a group that does not exist are the same 403 REPORT_SCOPE_FORBIDDEN): a group of the schools of the caller's ACTIVE organization, of the schools they actively manage, or, for a Teacher, a group they CURRENTLY teach. The four learning figures are the existing ATTENDANCE, MEMORIZATION, REVISION and EVALUATION reports for that group (so a Teacher only sees evaluations they recorded). No subscription, payment or other financial data is ever returned, for any role.";
 
 const groupReportAuthorization: AuthorizationDoc = {
   authentication: 'required',
   roles: ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER'],
-  scope: "ONE group: of the schools of the caller's organizations (Organization Manager), of actively managed schools (School Manager) or currently taught by the caller (Teacher). The Teacher's attendance section only for the two managers.",
+  scope: "ONE group: of the schools of the caller's ACTIVE organization (Organization Manager; optionally narrowed with `administrativeUnitId`), of actively managed schools (School Manager) or currently taught by the caller (Teacher). The Teacher's attendance section only for the two managers.",
   enforcement: GROUP_ENFORCEMENT,
   permissionId: null,
   decision: 'APPROVED',
@@ -738,12 +820,12 @@ const GROUP_DESCRIPTION =
 
 
 const TEACHER_ENFORCEMENT =
-  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): only the Organization Manager and the School Manager may run it, otherwise 403 REPORT_NOT_ALLOWED (a Teacher, even for themselves, the Parent, Collector, MAIN_ADMIN, geographic managers and Student are refused). EVERYTHING is limited to the requester's AUTHORIZED SCHOOLS (the schools of the organizations they administer, or the schools they actively manage), however many other schools the Teacher works in: schools, groups, attendance, students and statistics of any other school or organization are never read, counted, paginated, listed or exported, and their existence is not revealed. The Teacher must be currently linked to an authorized school or have taught a group of one at some time (a Teacher who left it keeps their history there); a Teacher outside that and a Teacher that does not exist are the same 403 REPORT_SCOPE_FORBIDDEN, before any report data is read. No financial data.";
+  "Enforced by Module 37's reporting scope, computed on every request from the verified session (the user and the ACTIVE role): only the Organization Manager and the School Manager may run it, otherwise 403 REPORT_NOT_ALLOWED (a Teacher, even for themselves, the Parent, Collector, MAIN_ADMIN, geographic managers and Student are refused). EVERYTHING is limited to the requester's AUTHORIZED SCHOOLS (the schools of the session's ACTIVE organization, or the schools they actively manage), however many other schools the Teacher works in: schools, groups, attendance, students and statistics of any other school or organization are never read, counted, paginated, listed or exported, and their existence is not revealed. The Teacher must be currently linked to an authorized school or have taught a group of one at some time (a Teacher who left it keeps their history there); a Teacher outside that and a Teacher that does not exist are the same 403 REPORT_SCOPE_FORBIDDEN, before any report data is read. No financial data.";
 
 const teacherReportAuthorization: AuthorizationDoc = {
   authentication: 'required',
   roles: ['ORGANIZATION_MANAGER', 'SCHOOL_MANAGER'],
-  scope: "ONE Teacher, seen only through the caller's authorized schools: the schools of the organizations the Organization Manager administers, or the schools the School Manager actively manages.",
+  scope: "ONE Teacher, seen only through the caller's authorized schools: the schools of the Organization Manager's ACTIVE organization, or the schools the School Manager actively manages.",
   enforcement: TEACHER_ENFORCEMENT,
   permissionId: null,
   decision: 'APPROVED',
@@ -902,7 +984,7 @@ const operations: OperationDoc[] = [
     description: MEMORIZATION_DESCRIPTION,
     authorization: memorizationReportAuthorization,
     query: memorizationJsonQuery,
-    success: { status: 200, description: 'One page of the report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }`, where `total` is the number of rows of the WHOLE report. `data.totals` always cover every row, not only this page.', data: ref('MemorizationReport'), example: memorizationExample },
+    success: { status: 200, description: 'One page of the report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }`, where `total` is the number of rows of the WHOLE report. `data.totals` always cover every row, not only this page.', data: ref('MemorizationReport'), example: memorizationExample, pageMeta: true },
     errors: [PERIOD_ERRORS, FORBIDDEN],
   },
   {
@@ -935,7 +1017,7 @@ const operations: OperationDoc[] = [
     description: REVISION_DESCRIPTION,
     authorization: revisionReportAuthorization,
     query: revisionJsonQuery,
-    success: { status: 200, description: 'One page of the report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }`, where `total` is the number of rows of the WHOLE report. `data.totals` always cover every row, not only this page.', data: ref('RevisionReport'), example: revisionExample },
+    success: { status: 200, description: 'One page of the report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }`, where `total` is the number of rows of the WHOLE report. `data.totals` always cover every row, not only this page.', data: ref('RevisionReport'), example: revisionExample, pageMeta: true },
     errors: [PERIOD_ERRORS, FORBIDDEN],
   },
   {
@@ -968,7 +1050,7 @@ const operations: OperationDoc[] = [
     description: EVALUATION_DESCRIPTION,
     authorization: evaluationReportAuthorization,
     query: evaluationJsonQuery,
-    success: { status: 200, description: 'One page of the report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }`, where `total` is the number of rows of the WHOLE report. `data.totals` always cover every row, not only this page.', data: ref('EvaluationReport'), example: evaluationExample },
+    success: { status: 200, description: 'One page of the report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }`, where `total` is the number of rows of the WHOLE report. `data.totals` always cover every row, not only this page.', data: ref('EvaluationReport'), example: evaluationExample, pageMeta: true },
     errors: [PERIOD_ERRORS, FORBIDDEN],
   },
   {
@@ -1001,7 +1083,7 @@ const operations: OperationDoc[] = [
     description: STUDENT_DESCRIPTION,
     authorization: studentReportAuthorization,
     query: studentJsonQuery,
-    success: { status: 200, description: 'The report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }` for the EXAM list, where `total` is the number of exams of the whole report. Every other section is complete.', data: ref('StudentReport'), example: studentExample },
+    success: { status: 200, description: 'The report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }` for the EXAM list, where `total` is the number of exams of the whole report. Every other section is complete.', data: ref('StudentReport'), example: studentExample, pageMeta: true },
     errors: [PERIOD_ERRORS, FORBIDDEN],
   },
   {
@@ -1034,7 +1116,7 @@ const operations: OperationDoc[] = [
     description: PARENT_DESCRIPTION,
     authorization: parentReportAuthorization,
     query: parentJsonQuery,
-    success: { status: 200, description: 'The report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }` for the CHILDREN, where `total` is the number of authorized children. `data.parent.children` always lists all of them.', data: ref('ParentReport'), example: parentExample },
+    success: { status: 200, description: 'The report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }` for the CHILDREN, where `total` is the number of authorized children. `data.parent.children` always lists all of them.', data: ref('ParentReport'), example: parentExample, pageMeta: true },
     errors: [PERIOD_ERRORS, FORBIDDEN],
   },
   {
@@ -1061,13 +1143,46 @@ const operations: OperationDoc[] = [
   },
   {
     method: 'get',
+    path: '/parents',
+    operationId: 'getParentListReport',
+    summary: 'Every Parent linked to the active organization or region',
+    description: PARENT_LIST_DESCRIPTION,
+    authorization: parentListAuthorization,
+    query: parentListJsonQuery,
+    success: { status: 200, description: 'The report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }` for the PARENTS; `total` (= `data.totals.parents`) counts every Parent of the scope once.', data: ref('ParentListReport'), example: parentListExample, pageMeta: true },
+    errors: [FORBIDDEN],
+  },
+  {
+    method: 'get',
+    path: '/parents/csv',
+    operationId: 'downloadParentListReportCsv',
+    summary: 'The Parent list as a CSV file',
+    description: `${PARENT_LIST_DESCRIPTION} One table: parent, phone, schools, children (each «name (school)»), children count, then a totals row. Headers in the language of the request (Arabic by default); UTF-8 with a byte order mark. The file holds EVERY Parent of the scope, not just a page.`,
+    authorization: parentListAuthorization,
+    query: parentListQuery,
+    success: { status: 200, description: 'The CSV file (binary).', binary: { contentType: CSV_MIME } },
+    errors: [FORBIDDEN],
+  },
+  {
+    method: 'get',
+    path: '/parents/xlsx',
+    operationId: 'downloadParentListReportXlsx',
+    summary: 'The Parent list as an Excel file',
+    description: `${PARENT_LIST_DESCRIPTION} One worksheet with the same columns as the CSV. Headers in the language of the request (Arabic by default; Arabic sheets read right to left). The file holds EVERY Parent of the scope.`,
+    authorization: parentListAuthorization,
+    query: parentListQuery,
+    success: { status: 200, description: 'The .xlsx file (binary).', binary: { contentType: XLSX_MIME } },
+    errors: [FORBIDDEN],
+  },
+  {
+    method: 'get',
     path: '/group',
     operationId: 'getGroupReport',
     summary: 'The GROUP report of one group',
     description: GROUP_DESCRIPTION,
     authorization: groupReportAuthorization,
     query: groupJsonQuery,
-    success: { status: 200, description: 'The report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }` for the STUDENT list, where `total` is the size of the complete eligible roster. `data.totals` always covers the whole roster.', data: ref('GroupReport'), example: groupExample },
+    success: { status: 200, description: 'The report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }` for the STUDENT list, where `total` is the size of the complete eligible roster. `data.totals` always covers the whole roster.', data: ref('GroupReport'), example: groupExample, pageMeta: true },
     errors: [PERIOD_ERRORS, FORBIDDEN],
   },
   {
@@ -1100,7 +1215,7 @@ const operations: OperationDoc[] = [
     description: TEACHER_DESCRIPTION,
     authorization: teacherReportAuthorization,
     query: teacherJsonQuery,
-    success: { status: 200, description: "The report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }` for the TAUGHT-GROUP list, where `total` counts only the entries of the caller's authorized schools.", data: ref('TeacherReport'), example: teacherExample },
+    success: { status: 200, description: "The report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }` for the TAUGHT-GROUP list, where `total` counts only the entries of the caller's authorized schools.", data: ref('TeacherReport'), example: teacherExample, pageMeta: true },
     errors: [PERIOD_ERRORS, FORBIDDEN],
   },
   {
@@ -1136,6 +1251,6 @@ export const reportApiDoc: ModuleApiDoc = {
     description:
       'Read-only reports (Master Specification §66-§70). Every report is computed inside the caller\'s own reporting scope (Module 37), from the owning modules\' public contracts, with a mandatory period. JSON first; CSV and Excel files return the same report. Slices 1-8 provide the PAYMENT, ATTENDANCE, MEMORIZATION, REVISION, EVALUATION, STUDENT, PARENT, GROUP and TEACHER reports.',
   },
-  operations,
-  schemas: { PaymentReport: reportSchema, AttendanceReport: attendanceSchema, MemorizationReport: memorizationSchema, RevisionReport: revisionSchema, EvaluationReport: evaluationSchema, StudentReport: studentSchema, ParentReport: parentSchema, GroupReport: groupSchema, TeacherReport: teacherSchema },
+  operations: operations.map((op) => ({ ...op, description: `${op.description ?? ''}${SCOPE_NOTE}` })),
+  schemas: { PaymentReport: reportSchema, AttendanceReport: attendanceSchema, MemorizationReport: memorizationSchema, RevisionReport: revisionSchema, EvaluationReport: evaluationSchema, StudentReport: studentSchema, ParentReport: parentSchema, ParentListReport: parentListSchema, GroupReport: groupSchema, TeacherReport: teacherSchema },
 };

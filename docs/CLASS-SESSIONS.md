@@ -72,3 +72,12 @@ Migration `20261029100000-create-class-sessions`: table `class_sessions` (no for
 6. If the group's Teacher is replaced after a session was created: today the session keeps its original Teacher, only that Teacher may cancel it, and the authorization scope (the Teacher of the ACTIVE group) then refuses the former Teacher. Should the new Teacher be able to cancel?
 7. A group archived while a session is `IN_PROGRESS`: the session keeps running to `COMPLETED` and the Teacher can no longer cancel it (the group is not ACTIVE). Acceptable?
 8. ~~§44 says "multiple recurring schedule slots are allowed"; Module 23 allows one active slot per weekday.~~ **Resolved and FINAL (project owner, 2026-10-31):** at most ONE slot per weekday, so at most one session per day; recorded as an approved amendment in §44.
+
+## School Manager dashboard read (additive, 0.76.0)
+`ClassSessionService.listStartedSessionsOfSchoolOnDate(schoolId, occurrenceDate, now)` (+ `ClassSessionRepository.listStartedOfSchoolOnDate`, in-memory and SQL): `{ id, groupId, teacherId, scheduledStart }` of the school's sessions of that business date that are not CANCELLED and whose scheduled start is at or before `now`, oldest first. The SQL bounds the status and the last 26 hours of starts so `ix_class_sessions_status_start` serves it; no migration. No Module 24 rule changed.
+
+## Running-session reads (additive, 0.77.0)
+`ClassSessionService.listGroupIdsWithOpenSession(groupIds)` (group read endpoints of Module 20) and `ClassSessionService.countGroupsWithOpenSessionOfSchool(schoolId)` (School Manager dashboard), with in-memory and SQL repository methods: `status IN ('OPEN', 'IN_PROGRESS')` (range of `ix_class_sessions_status_start`), then the group / school filter; DISTINCT groups. No migration, no rule changed.
+
+## 0.77.2
+`listStartedOfSchoolOnDate` / `listStartedSessionsOfSchoolOnDate` now return CANCELLED sessions too, with each row's `status` (the dashboard needs a cancelled session's persisted Teacher ABSENT). `countGroupsWithOpenSessionOfSchool` was replaced by `countGroupsWithSessionInProgressOfSchool` (`status = 'IN_PROGRESS'` only). `listGroupIdsWithOpenSession` (group `sessionState`) is unchanged. No rule, transition or migration changed.

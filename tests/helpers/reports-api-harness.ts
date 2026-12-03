@@ -4,14 +4,15 @@ import request from 'supertest';
 import { registerAllErrorMessages } from '../../src/app/bootstrap/register-error-messages';
 import { errorHandler, notFoundHandler } from '../../src/app/middleware/error-handler.middleware';
 import { requestContextMiddleware } from '../../src/app/middleware/request-context.middleware';
-import { createAuthRouter, createRequireAuthentication } from '../../src/modules/10-sessions-jwt/public';
-import { ReportPeriodService, ReportScopeResolver, type ReportScopeSources } from '../../src/modules/37-reports-core/public';
+import { createAuthRouter } from '../../src/modules/10-sessions-jwt/public';
+import { PublicReportScopeSources, ReportPeriodService, ReportScopeResolver, type ReportScopeSources } from '../../src/modules/37-reports-core/public';
 import { InMemoryMemorizationRepository } from '../../src/modules/27-memorization/public';
 import { InMemoryRevisionRepository } from '../../src/modules/28-revision/public';
 import { InMemoryEvaluationRepository, type EvaluationCategory } from '../../src/modules/29-evaluations/public';
 import { ExamService, InMemoryExamRepository } from '../../src/modules/30-exams/public';
 import { InMemoryAttendanceRepository, type ActorRole, type AttendanceStatus, type SubjectType } from '../../src/modules/26-attendance/public';
 import { PublicAttendanceReportSources, PublicMemorizationReportSources, PublicEvaluationReportSources, PublicPaymentReportSources, PublicGroupReportSources, PublicParentReportSources, PublicRevisionReportSources, PublicStudentReportSources, PublicTeacherReportSources, ReportService, createReportRouter } from '../../src/modules/38-report-modules/public';
+import { createEntitySessions } from './entity-sessions';
 import { createPaymentsHarness } from './payments-harness';
 
 export const REPORTS = '/api/v1/reports';
@@ -19,6 +20,8 @@ export const AUTH = '/api/v1/auth';
 
 /**
  * The real Reports and Auth routers over the in-memory Payments harness (real sessions, real Module 37 scope resolver, real Modules 16/33/34 services behind the public contracts).
+ * Since 0.71.1 the sessions carry an ACTIVE ENTITY as in production (`createEntitySessions`): a manager or Teacher with ONE organization / school has it selected at login; with several,
+ * `switchEntity` selects one (the report scope never falls back to every organization, school or group of the account).
  * Organization administrators, school managers, collectors and PARENTS are the real ones (a Parent's scope is their real children); the harness has no teachers or area managers, so those scope sources answer nothing
  * (those roles are covered with fake sources in tests/unit/report-modules/report-service.test.ts).
  */
@@ -37,11 +40,26 @@ export async function createReportsApi() {
     schoolIdsOfCollector: (userId) => t.collectors.listActiveSchoolIds(userId),
     groupIdsOfTeacher: (userId) => t.groups.listCurrentGroupIdsOfTeacherUser(userId),
     studentIdsOfParent: async (userId) => (await t.students.listChildrenOfParentUser(userId, { page: { page: 1, pageSize: 100 } })).items.map((child) => child.id),
-    groupIdsOfTeacherInSchool: async () => [],
-    schoolIdsOfRegionAssignment: async () => [],
+    // The groups the Teacher currently teaches INSIDE the selected school (as `PublicReportScopeSources` does in production).
+    groupIdsOfTeacherInSchool: async (userId, schoolId) => {
+      const inSchool: string[] = [];
+      for (const groupId of await t.groups.listCurrentGroupIdsOfTeacherUser(userId)) if ((await t.groups.findScopeById(groupId))?.schoolId === schoolId) inSchool.push(groupId);
+      return inSchool;
+    },
+    // 0.73.0: the Region Manager's ACTIVE assignment, as in production (Module 16 resolves the organization's schools inside the unit's subtree).
+    schoolIdsOfRegionAssignment: (userId, assignmentId) => t.regions.listSchoolIdsInScope(userId, assignmentId),
   };
   const reports = new ReportService({
-    scopes: new ReportScopeResolver(sources),
+    // 0.73.0: the `administrativeUnitId` filter uses the PRODUCTION adapter over the harness's real Modules 13, 16 and 41 services.
+    scopes: new ReportScopeResolver(
+      sources,
+      new PublicReportScopeSources({
+        geography: t.administrativeUnits,
+        organizationCountries: t.organizations,
+        regionAssignments: t.regions,
+        schoolsInUnit: t.service,
+      } as unknown as ConstructorParameters<typeof PublicReportScopeSources>[0]),
+    ),
     periods: new ReportPeriodService({ clock: t.clock }),
     payments: new PublicPaymentReportSources({ schools: t.service, subscriptions: t.subscriptions, payments: t.payments }),
     attendance: new PublicAttendanceReportSources({
@@ -78,7 +96,7 @@ export async function createReportsApi() {
     student: new PublicStudentReportSources({ schools: t.service, students: t.students, teachers: t.teachers, groups: t.groups, exams: examService, subscriptions: t.subscriptions }),
     clock: t.clock,
   });
-  const requireAuthentication = createRequireAuthentication(() => t.h.service);
+  const { sessions, requireAuthentication, requireAuthenticationAllowingPasswordChange } = createEntitySessions(t);
   const app = express();
   app.use(requestContextMiddleware);
   app.use(express.json());
@@ -86,9 +104,9 @@ export async function createReportsApi() {
   app.use(
     AUTH,
     createAuthRouter({
-      getService: () => t.h.service,
+      getService: () => sessions,
       requireAuthentication,
-      requireAuthenticationAllowingPasswordChange: createRequireAuthentication(() => t.h.service, { allowPasswordChangePending: true }),
+      requireAuthenticationAllowingPasswordChange,
     }),
   );
   app.use(notFoundHandler);

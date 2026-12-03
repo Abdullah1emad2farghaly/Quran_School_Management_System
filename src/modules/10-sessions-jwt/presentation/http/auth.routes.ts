@@ -1,4 +1,5 @@
 import type { EntityContext } from '../../domain/services/active-entity';
+import type { AvailableEntity } from '../../application/ports/active-entity-resolver';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { body, param } from 'express-validator';
 import { sendNoContent, sendSuccess, validate } from '../../../04-validation-api/public';
@@ -49,10 +50,12 @@ function serialize(result: AuthResult) {
 
 /** The entity fields every authentication answer carries: the active entity, the valid ones, whether it was auto-selected and whether the client must choose. */
 function serializeEntity(entity: EntityContext) {
+  // Every entity always carries `name` (null when the resolver gave none), so the shape never depends on the wiring.
+  const withName = (e: AvailableEntity) => ({ id: e.id, kind: e.kind, organizationId: e.organizationId, administrativeUnitId: e.administrativeUnitId, name: e.name ?? null });
   return {
     entityKind: entity.entityKind,
-    activeEntity: entity.activeEntity,
-    availableEntities: entity.availableEntities,
+    activeEntity: entity.activeEntity ? withName(entity.activeEntity) : null,
+    availableEntities: entity.availableEntities.map(withName),
     autoSelected: entity.autoSelected,
     selectionRequired: entity.selectionRequired,
   };

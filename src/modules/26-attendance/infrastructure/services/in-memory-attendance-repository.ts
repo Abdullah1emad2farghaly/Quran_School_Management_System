@@ -1,5 +1,5 @@
 import { pageOffset, type PageRequest, type TransactionContext } from '../../../00-shared-kernel/public';
-import type { AttendanceReportQuery, AttendanceReportRow, AttendanceRepository } from '../../application/ports/attendance-repository';
+import type { AttendanceReportQuery, AttendanceReportRow, AttendanceRepository, SessionAttendanceStatusRow } from '../../application/ports/attendance-repository';
 import { AttendanceRecord, type AttendanceCorrection, type AttendanceRecordSnapshot } from '../../domain/entities/attendance-record';
 import type { SubjectType } from '../../domain/value-objects/attendance-status';
 
@@ -18,6 +18,11 @@ export class InMemoryAttendanceRepository implements AttendanceRepository {
   async lockSubjects(sessionId: string, subjectType: SubjectType, subjectIds: readonly string[], _tx: TransactionContext): Promise<AttendanceRecord[]> {
     const wanted = new Set(subjectIds);
     return [...this.rows.values()].filter((r) => r.sessionId === sessionId && r.subjectType === subjectType && wanted.has(r.subjectId)).map((r) => AttendanceRecord.rehydrate({ ...r }));
+  }
+
+  async listStatusesOfSessions(sessionIds: readonly string[], _tx?: TransactionContext): Promise<SessionAttendanceStatusRow[]> {
+    const wanted = new Set(sessionIds);
+    return [...this.rows.values()].filter((r) => wanted.has(r.sessionId)).map((r) => ({ sessionId: r.sessionId, subjectType: r.subjectType, subjectId: r.subjectId, status: r.status }));
   }
 
   async applyCorrection(record: AttendanceRecord, correction: AttendanceCorrection, _tx: TransactionContext): Promise<void> {

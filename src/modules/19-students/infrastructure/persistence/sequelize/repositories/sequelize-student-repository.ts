@@ -9,6 +9,9 @@ import type { StudentStatus } from '../../../../domain/value-objects/student-sta
 
 type Queryable = Pick<Sequelize, 'query'>;
 
+/** LIKE metacharacters in a client's search text are matched literally (MariaDB's default escape character is the backslash). */
+const escapeLike = (value: string): string => value.replace(/[\\%_]/g, (c) => `\\${c}`);
+
 interface StudentRow {
   id: string;
   schoolId: string;
@@ -105,12 +108,47 @@ export class SequelizeStudentRepository implements StudentRepository {
   listBySchool(schoolId: string, query: StudentListQuery, tx?: TransactionContext): Promise<{ items: Student[]; total: number }> {
     return this.list('s.school_id = :ownerId', schoolId, query, tx);
   }
+  async countActiveByOrganizationSchools(organizationId: string, schoolIds: readonly string[], tx?: TransactionContext): Promise<number> {
+    if (schoolIds.length === 0) return 0;
+    const rows = await this.db.query<{ total: number | string }>(
+      "SELECT COUNT(*) AS total FROM students WHERE organization_id = :organizationId AND school_id IN (:schoolIds) AND status = 'ACTIVE'",
+      { replacements: { organizationId, schoolIds: [...schoolIds] }, type: QueryTypes.SELECT, transaction: sequelizeTransactionOf(tx) ?? null },
+    );
+    return Number(rows[0]?.total ?? 0);
+  }
+  /** By primary key (`id IN`), then the school and status columns of those rows. */
+  async listActiveIdsInSchool(schoolId: string, studentIds: readonly string[], tx?: TransactionContext): Promise<string[]> {
+    const ids = [...new Set(studentIds)];
+    if (ids.length === 0) return [];
+    const rows = await this.db.query<{ id: string }>("SELECT id FROM students WHERE id IN (:ids) AND school_id = :schoolId AND status = 'ACTIVE'", {
+      replacements: { ids, schoolId },
+      type: QueryTypes.SELECT,
+      transaction: sequelizeTransactionOf(tx) ?? null,
+    });
+    return rows.map((r) => r.id);
+  }
   listByParent(parentId: string, query: StudentListQuery, tx?: TransactionContext): Promise<{ items: Student[]; total: number }> {
     return this.list('s.parent_id = :ownerId', parentId, query, tx);
   }
 
   listByParentInSchools(parentId: string, schoolIds: readonly string[], query: StudentListQuery, tx?: TransactionContext): Promise<{ items: Student[]; total: number }> {
     return this.list('s.parent_id = :ownerId AND s.school_id IN (:schoolIds)', parentId, query, tx, { schoolIds: [...schoolIds] });
+  }
+
+  listByParentsInSchools(parentIds: readonly string[], schoolIds: readonly string[], query: StudentListQuery, tx?: TransactionContext): Promise<{ items: Student[]; total: number }> {
+    if (parentIds.length === 0 || schoolIds.length === 0) return Promise.resolve({ items: [], total: 0 });
+    return this.list('s.parent_id IN (:parentIds) AND s.school_id IN (:schoolIds)', '', query, tx, { parentIds: [...parentIds], schoolIds: [...schoolIds] });
+  }
+
+  /** Plain (non-locking) grouped read served by `ix_students_parent_school`. */
+  async countByParentsInSchool(parentIds: readonly string[], schoolId: string, tx?: TransactionContext): Promise<Array<{ parentId: string; total: number }>> {
+    const ids = [...new Set(parentIds)];
+    if (ids.length === 0) return [];
+    const rows = await this.db.query<{ parentId: string; total: number | string }>(
+      'SELECT parent_id AS parentId, COUNT(*) AS total FROM students WHERE parent_id IN (:ids) AND school_id = :schoolId GROUP BY parent_id',
+      { replacements: { ids, schoolId }, type: QueryTypes.SELECT, transaction: sequelizeTransactionOf(tx) ?? null },
+    );
+    return rows.map((r) => ({ parentId: r.parentId, total: Number(r.total) }));
   }
 
   async countByParentInSchool(parentId: string, schoolId: string, tx: TransactionContext): Promise<number> {
@@ -135,10 +173,22 @@ export class SequelizeStudentRepository implements StudentRepository {
   private async list(where: string, ownerId: string, query: StudentListQuery, tx?: TransactionContext, extra: Record<string, unknown> = {}): Promise<{ items: Student[]; total: number }> {
     const transaction = sequelizeTransactionOf(tx) ?? null;
     const statusClause = query.status && query.status.length > 0 ? ' AND s.status IN (:statuses)' : '';
-    const replacements = { ownerId, ...extra, ...(statusClause ? { statuses: [...query.status!] } : {}) };
+    // Optional narrowing (organization guard, name search, id list), all in the SAME WHERE that COUNT(*) and the page use, so the total can never count a row the page could not show.
+    const organizationClause = query.organizationId !== undefined ? ' AND s.organization_id = :organizationId' : '';
+    const searchClause = query.search !== undefined && query.search !== '' ? ' AND s.full_name LIKE :q' : '';
+    const idsClause = query.ids === undefined ? '' : query.ids.length === 0 ? ' AND 1 = 0' : ' AND s.id IN (:ids)';
+    const replacements = {
+      ownerId,
+      ...extra,
+      ...(statusClause ? { statuses: [...query.status!] } : {}),
+      ...(organizationClause ? { organizationId: query.organizationId } : {}),
+      ...(searchClause ? { q: `%${escapeLike(query.search!)}%` } : {}),
+      ...(query.ids !== undefined && query.ids.length > 0 ? { ids: [...query.ids] } : {}),
+    };
+    const filters = `${organizationClause}${statusClause}${searchClause}${idsClause}`;
     const direction = query.direction === 'asc' ? 'ASC' : 'DESC';
-    const counted = await this.db.query<{ total: number | string }>(`SELECT COUNT(*) AS total FROM students s WHERE ${where}${statusClause}`, { replacements, type: QueryTypes.SELECT, transaction });
-    const rows = await this.db.query<StudentRow>(`${SELECT} WHERE ${where}${statusClause} ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, s.id ASC LIMIT :limit OFFSET :offset`, {
+    const counted = await this.db.query<{ total: number | string }>(`SELECT COUNT(*) AS total FROM students s WHERE ${where}${filters}`, { replacements, type: QueryTypes.SELECT, transaction });
+    const rows = await this.db.query<StudentRow>(`${SELECT} WHERE ${where}${filters} ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, s.id ASC LIMIT :limit OFFSET :offset`, {
       replacements: { ...replacements, limit: query.page.pageSize, offset: (query.page.page - 1) * query.page.pageSize },
       type: QueryTypes.SELECT,
       transaction,

@@ -38,3 +38,10 @@ export { buildCsv } from '../infrastructure/exports/csv-exporter';
 export { buildXlsx, buildXlsxWorkbook } from '../infrastructure/exports/xlsx-exporter';
 export { createReportRouter, type ReportRouterDeps } from '../presentation/http/report-routes';
 export { reportApiDoc } from '../presentation/http/report.openapi';
+// Report SELECTORS (not reports): the groups and students of ONE school of the session's ACTIVE organization, for an Organization Manager choosing a report target.
+export { ReportSelectorService, type ReportSelectorServiceDeps } from '../application/services/report-selector-service';
+export type { SchoolGroupSelectionItem, SchoolGroupsSelectionInput, SchoolStudentSelectionItem, SchoolStudentsSelectionInput } from '../application/dto/report-selectors';
+export type { ReportSelectorSources } from '../application/ports/report-selector-sources';
+export { PublicReportSelectorSources, type PublicReportSelectorSourcesDeps } from '../infrastructure/services/public-report-selector-sources';
+export { createReportSelectorRouter, SCHOOL_GROUPS_SELECTION_SPEC, SCHOOL_STUDENTS_SELECTION_SPEC, type ReportSelectorRouterDeps, type ReportSelectorHandlerService } from '../presentation/http/report-selector-routes';
+export { reportSelectorApiDoc } from '../presentation/http/report-selector.openapi';

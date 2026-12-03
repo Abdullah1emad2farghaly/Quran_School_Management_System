@@ -70,3 +70,6 @@ No login rate limiting or lockout, no IP tracking and no storage of the raw User
 
 ## Tests
 Unit: `tests/unit/sessions` (`three-session-model.test.ts` covers the limit, concurrency, isolation, expiry, change-password, My devices and the device label); HTTP: `tests/integration/auth.test.ts`; real database: `tests/db/auth-sessions.test.ts` (`npm run test:db`, needs `npm run db:migrate`).
+
+## Entity and user names in the authentication answer (0.72.1)
+Every `AvailableEntity` (in `availableEntities` and `activeEntity`) carries `name`: the organization name, the school name, or the region assignment's administrative unit name (country default language); `null` only if it cannot be read. Login and refresh return `user.fullName` (the account's canonical name, or `null`). Display only: authorization never uses names.

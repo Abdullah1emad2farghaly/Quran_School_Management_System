@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { REPORTS, createReportsApi } from '../../helpers/reports-api-harness';
+import { SELECTORS, createReportSelectorsApi } from '../../helpers/report-selectors-api-harness';
 import { ApiConformance } from '../support/conformance';
 
 describe('Module 38 endpoints conform to their OpenAPI documentation (real responses, real authorization and scope)', () => {
@@ -923,8 +924,86 @@ describe('Module 38 endpoints conform to their OpenAPI documentation (real respo
     await get('/xlsx', `period=ACROSS_TIME&teacherId=${teacher.id}`); // 401
   });
 
+  it('report selectors: the groups and students of a school of the ACTIVE organization, with their error responses', async () => {
+    const s = await createReportSelectorsApi();
+    const { t } = s;
+    const school = await t.newSchool('مدرسة النور');
+    const manager = await t.newSchoolManager(school.id);
+    const teacher = await t.newTeacher(school.id, manager.id);
+    const group = await t.newGroup(school.id, manager.id, { name: 'حلقة الفجر', teacherId: teacher.id });
+    const parent = await t.newParent(school.id, manager.id);
+    const student = await t.registerStudent(school.id, parent.id, manager.id);
+    await t.groups.assignStudent(group.id, student.id, manager.id);
+    const otherOrganization = await t.otherOrg('مؤسسة الفرقان');
+    const foreignSchool = await t.newSchool('مدرسة الفرقان', otherOrganization.id);
+    // One Organization Manager of BOTH organizations: no entity until one is selected.
+    const om = await t.newOrgAdmin(t.org.id);
+    await t.organizations.assignOrganizationAdmin({ organizationId: otherOrganization.id, userId: om.id, assignedBy: null });
+    const auth = await s.login(om);
+    const get = async (path: string, headers?: Record<string, string>) => api.conforms(headers ? await request(s.app).get(`${SELECTORS}${path}`).set(headers) : await request(s.app).get(`${SELECTORS}${path}`));
+
+    expect((await get(`/${school.id}/groups`, auth)).body.error.code).toBe('REPORT_NOT_ALLOWED'); // 403: no active entity yet
+    await s.switchEntity(auth, t.org.id);
+
+    const groups = await get(`/${school.id}/groups?filter[status]=ACTIVE&search=${encodeURIComponent('الفجر')}&sort=name&page=1&pageSize=20`, auth);
+    expect(groups.status).toBe(200);
+    expect(groups.body.data).toEqual([{ id: group.id, schoolId: school.id, name: 'حلقة الفجر', status: 'ACTIVE', teacherId: teacher.id, teacherName: expect.any(String), studentsCount: 1 }]);
+    expect((await get(`/${foreignSchool.id}/groups`, auth)).body.error.code).toBe('REPORT_SCOPE_FORBIDDEN'); // 403
+    await get(`/not-a-uuid/groups`, auth); // 400
+    await get(`/${school.id}/groups?organizationId=${otherOrganization.id}`, auth); // 400: the scope is never a parameter
+    await get(`/${school.id}/groups`); // 401
+
+    const students = await get(`/${school.id}/students?filter[groupId]=${group.id}&filter[status]=ACTIVE,INACTIVE&sort=-joinDate`, auth);
+    expect(students.status).toBe(200);
+    expect(students.body.data).toEqual([{ id: student.id, schoolId: school.id, fullName: student.fullName, status: 'ACTIVE', joinDate: student.joinDate, currentGroupId: group.id, currentGroupName: 'حلقة الفجر' }]);
+    expect((await get(`/${foreignSchool.id}/students`, auth)).body.error.code).toBe('REPORT_SCOPE_FORBIDDEN'); // 403
+    await get(`/${school.id}/students?filter[groupId]=nope`, auth); // 400
+    await get(`/${school.id}/students`); // 401
+    const managerAuth = await s.login(manager);
+    expect((await get(`/${school.id}/students`, managerAuth)).body.error.code).toBe('REPORT_NOT_ALLOWED'); // 403: not an Organization Manager
+  });
+
+  it('0.74.0 parent LIST report: JSON, CSV and Excel, with their error responses', async () => {
+    const { app, t, login } = await createReportsApi();
+    const schoolA = await t.newSchool('مدرسة النور');
+    const managerA = await t.newSchoolManager(schoolA.id);
+    const address = { villageName: 'برمشا' } as const;
+    const parent = (await t.parents.registerParent({ schoolId: schoolA.id, name: 'أحمد محمد علي', phone: '01010003001', ...address }, managerA.id)).parent;
+    await t.registerStudent(schoolA.id, parent.id, managerA.id, { joinDate: '2026-09-01', fullName: 'عمر أحمد محمد' });
+    const foreignOrg = await t.otherOrg();
+    const foreignSchool = await t.newSchool('مدرسة أجنبية', foreignOrg.id);
+    const authOrg = await login(t.orgAdmin);
+    const authA = await login(managerA);
+
+    const ok = api.conforms(await request(app).get(`${REPORTS}/parents?page=1&pageSize=10`).set(authOrg));
+    expect(ok.status).toBe(200);
+    const row = (ok.body.data.rows as Array<{ parentId: string; childrenCount: number }>).find((r) => r.parentId === parent.id);
+    expect(row?.childrenCount).toBe(1);
+    expect(ok.body.data.totals.parents).toBe(ok.body.meta.total);
+    expect(api.conforms(await request(app).get(`${REPORTS}/parents?schoolId=${schoolA.id}`).set(authOrg)).status).toBe(200);
+    expect(api.conforms(await request(app).get(`${REPORTS}/parents?schoolId=${foreignSchool.id}`).set(authOrg)).status).toBe(403);
+    // 0.75.0: a School Manager lists the Parents of the ACTIVE school only; another school is refused
+    const own = api.conforms(await request(app).get(`${REPORTS}/parents`).set(authA));
+    expect(own.status).toBe(200);
+    expect((own.body.data.rows as Array<{ parentId: string }>).map((r) => r.parentId)).toEqual([parent.id]);
+    expect(api.conforms(await request(app).get(`${REPORTS}/parents?schoolId=${foreignSchool.id}`).set(authA)).status).toBe(403);
+    api.conforms(await request(app).get(`${REPORTS}/parents?page=0`).set(authOrg)); // 400
+    api.conforms(await request(app).get(`${REPORTS}/parents?schoolId=not-a-uuid`).set(authOrg)); // 400
+    api.conforms(await request(app).get(`${REPORTS}/parents`)); // 401
+    for (const format of ['csv', 'xlsx']) {
+      const file = api.conforms(await request(app).get(`${REPORTS}/parents/${format}`).set(authOrg));
+      expect(file.status, format).toBe(200);
+      expect(api.conforms(await request(app).get(`${REPORTS}/parents/${format}?schoolId=${foreignSchool.id}`).set(authOrg)).status, format).toBe(403);
+      expect(api.conforms(await request(app).get(`${REPORTS}/parents/${format}`).set(authA)).status, format).toBe(200);
+      expect(api.conforms(await request(app).get(`${REPORTS}/parents/${format}?schoolId=${foreignSchool.id}`).set(authA)).status, format).toBe(403);
+      api.conforms(await request(app).get(`${REPORTS}/parents/${format}?schoolId=not-a-uuid`).set(authOrg)); // 400
+      api.conforms(await request(app).get(`${REPORTS}/parents/${format}`)); // 401
+    }
+  });
+
   it('exercised every documented operation of Module 38', () => {
-    expect(api.operationCount('38')).toBe(27);
+    // 27 report operations + the 2 report selectors (`/reports/schools/{schoolId}/groups|students`).
+    expect(api.operationCount('38')).toBe(32); // + GET /reports/parents, /parents/csv, /parents/xlsx (0.74.0)
     api.assertAllExercised('38');
   });
 });

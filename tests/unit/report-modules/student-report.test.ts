@@ -3,6 +3,10 @@ import { ReportPeriodService, ReportScopeResolver, type ReportScopeSources } fro
 import { PublicStudentReportSources, ReportService, type StudentReportSources } from '../../../src/modules/38-report-modules/public';
 import { buildStudentReport, type StudentReportDelegates } from '../../../src/modules/38-report-modules/application/services/student-report-builder';
 
+/** 0.71.1: the reporting scope of an entity-bound role is ALWAYS the session's active entity, so every requester carries it (the organization, or the school of a School Manager / Teacher). */
+const entityOf = (role: string): { activeEntityId?: string } => (role === 'ORGANIZATION_MANAGER' ? { activeEntityId: ORG } : role === 'SCHOOL_MANAGER' || role === 'TEACHER' ? { activeEntityId: S1 } : {});
+
+
 const ORG = 'org-1';
 const S1 = 'school-1';
 const S_OTHER = 'school-other-org';
@@ -107,12 +111,12 @@ function fixture() {
     schoolIdsOfCollector: async () => [S1],
     groupIdsOfTeacher: async () => [G1],
     studentIdsOfParent: async () => [ST1],
-    groupIdsOfTeacherInSchool: async () => [],
+    groupIdsOfTeacherInSchool: async () => [G1], // the Teacher's groups are all in the selected school S1
     schoolIdsOfRegionAssignment: async () => [],
   };
   const deps = { scopes: new ReportScopeResolver(scopeSources), periods: new ReportPeriodService({ clock }), sources, clock };
   const run = (role: string, request: { period: { kind: string; startDate?: string; endDate?: string }; studentId: string }, page?: { page: number; pageSize: number }) =>
-    buildStudentReport(deps, delegates, { userId: role === 'TEACHER' ? TEACHER_USER : 'user-1', activeRole: role }, request, page);
+    buildStudentReport(deps, delegates, { userId: role === 'TEACHER' ? TEACHER_USER : 'user-1', activeRole: role, ...entityOf(role) }, request, page);
   return { run, reads };
 }
 

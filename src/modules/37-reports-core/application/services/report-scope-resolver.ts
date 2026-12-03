@@ -1,20 +1,35 @@
 import type { ReportScope } from '../../domain/value-objects/report-scope';
 import { isReportAvailableTo, type ReportType } from '../../domain/value-objects/report-types';
 import { reportError } from '../../domain/errors/report-errors';
-import type { ReportScopeSources } from '../ports/report-scope-sources';
+import type { ReportRegionSources, ReportScopeSources } from '../ports/report-scope-sources';
 
 const unique = (ids: readonly string[]): string[] => [...new Set(ids)];
+
+/** The roles that act IN an entity (the same four the Authorization Engine treats as entity-bound): their reporting scope is ALWAYS the session's active entity. */
+const ENTITY_BOUND_REPORT_ROLES: readonly string[] = ['ORGANIZATION_MANAGER', 'REGION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER'];
 
 /** The requester as proven by the verified session: the user id and the ACTIVE role (a user with several roles reports under the role they are currently using, never the union). */
 export interface ReportRequester {
   readonly userId: string;
   readonly activeRole: string;
   /**
-   * The ENTITY the session acts in (`req.auth.activeEntityId`: organization, school or region assignment, by role). When the key is present the scope is NARROWED to it (a role
-   * that acts in an entity but has none selected has NO scope); when absent (system callers) the original assignment-based scope applies.
+   * The ENTITY the session acts in (`req.auth.activeEntityId`: organization, school or region assignment, by role). For the roles that act IN an entity (ORGANIZATION_MANAGER,
+   * REGION_MANAGER, SCHOOL_MANAGER, TEACHER) the scope is ALWAYS exactly that entity: a missing (absent, `null` or empty) entity, or one the user no longer holds, gives NO scope
+   * (403 REPORT_NOT_ALLOWED). There is no fallback to every organization, school or group of the account (0.71.1). Other roles ignore it.
    */
   readonly activeEntityId?: string | null;
+  /**
+   * OPTIONAL administrative-region filter (0.73.0, query `administrativeUnitId`): the unit and its descendants (Module 41). It only NARROWS the scope computed from the session:
+   *  - ORGANIZATION_MANAGER: the ACTIVE organization's schools inside the unit (the unit must belong to the organization's country);
+   *  - REGION_MANAGER: the ACTIVE assignment's schools inside the unit (the unit must be the assignment's unit or one of its descendants).
+   * Any other role, an unknown or unusable unit, or a unit outside the allowed geography: 403 REPORT_SCOPE_FORBIDDEN (existence is never revealed). Because every report and
+   * export authorizes through `ReportScopeResolver.authorize` with this requester (including the reports nested in the detailed ones), they all apply the same narrowed scope.
+   */
+  readonly administrativeUnitId?: string;
 }
+
+/** The roles whose reporting scope is geographic (organization or region) and may therefore be narrowed to an administrative unit. */
+const REGION_FILTER_ROLES: readonly string[] = ['ORGANIZATION_MANAGER', 'REGION_MANAGER'];
 
 /**
  * Computes the reporting scope of a requester and checks report availability. Everything here is deny-by-default and server-side:
@@ -23,28 +38,33 @@ export interface ReportRequester {
  *  - an assignment that cannot be proven (no school, group, child, area) is a denial, never "everything".
  */
 export class ReportScopeResolver {
-  constructor(private readonly sources: ReportScopeSources) {}
+  constructor(
+    private readonly sources: ReportScopeSources,
+    /** Needed only for the `administrativeUnitId` filter; a request using the filter without it is a configuration error (never an unfiltered answer). */
+    private readonly regions?: ReportRegionSources,
+  ) {}
 
   async resolve(requester: ReportRequester): Promise<ReportScope> {
     const { userId } = requester;
     const entityId = requester.activeEntityId;
-    // Roles that act IN an entity need one: no selected entity, no scope (never "everything the user has").
-    const needsEntity = ['ORGANIZATION_MANAGER', 'REGION_MANAGER', 'SCHOOL_MANAGER', 'TEACHER'].includes(requester.activeRole);
-    if (needsEntity && entityId === null) return { kind: 'NONE', reason: 'NO_ACTIVE_ENTITY' };
-    const only = (ids: readonly string[]): string[] => (entityId === undefined || entityId === null ? [...ids] : ids.filter((id) => id === entityId));
+    // Roles that act IN an entity need one: a missing entity (absent, null or empty) is NO scope, never "everything the user has" (0.71.1: the old fallback for an absent
+    // entity is removed). An entity the user does not (or no longer) hold is filtered away below and also ends as NO scope.
+    const needsEntity = ENTITY_BOUND_REPORT_ROLES.includes(requester.activeRole);
+    if (needsEntity && (typeof entityId !== 'string' || entityId === '')) return { kind: 'NONE', reason: 'NO_ACTIVE_ENTITY' };
+    const only = (ids: readonly string[]): string[] => ids.filter((id) => id === entityId);
     switch (requester.activeRole) {
       case 'ORGANIZATION_MANAGER':
         return this.of(only(await this.sources.organizationIdsOfAdmin(userId)), (organizationIds) => ({ kind: 'ORGANIZATIONS', organizationIds }));
       case 'REGION_MANAGER':
-        // The ACTIVE assignment only: organization INTERSECT administrative area. Assignments are never merged; without an entity there is no scope.
-        if (typeof entityId !== 'string') return { kind: 'NONE', reason: 'NO_ACTIVE_ENTITY' };
-        return this.of(await this.sources.schoolIdsOfRegionAssignment(userId, entityId), (schoolIds) => ({ kind: 'SCHOOLS', schoolIds }));
+        // The ACTIVE assignment only: organization INTERSECT administrative area. Assignments are never merged.
+        return this.of(await this.sources.schoolIdsOfRegionAssignment(userId, entityId as string), (schoolIds) => ({ kind: 'SCHOOLS', schoolIds }));
       case 'SCHOOL_MANAGER':
         return this.of(only(await this.sources.schoolIdsOfManager(userId)), (schoolIds) => ({ kind: 'SCHOOLS', schoolIds }));
       case 'SUBSCRIPTION_COLLECTOR':
         return this.of(await this.sources.schoolIdsOfCollector(userId), (schoolIds) => ({ kind: 'SCHOOLS', schoolIds }));
       case 'TEACHER':
-        return this.of(typeof entityId === 'string' ? await this.sources.groupIdsOfTeacherInSchool(userId, entityId) : await this.sources.groupIdsOfTeacher(userId), (groupIds) => ({ kind: 'GROUPS', groupIds }));
+        // The groups the Teacher currently teaches IN the selected school only (never their groups of every school).
+        return this.of(await this.sources.groupIdsOfTeacherInSchool(userId, entityId as string), (groupIds) => ({ kind: 'GROUPS', groupIds }));
       case 'PARENT':
         return this.of(await this.sources.studentIdsOfParent(userId), (studentIds) => ({ kind: 'STUDENTS', studentIds }));
       default:
@@ -57,7 +77,39 @@ export class ReportScopeResolver {
     if (!isReportAvailableTo(requester.activeRole, type)) throw reportError('REPORT_NOT_ALLOWED');
     const scope = await this.resolve(requester);
     if (scope.kind === 'NONE') throw reportError('REPORT_NOT_ALLOWED');
-    return scope;
+    return requester.administrativeUnitId === undefined ? scope : this.narrowToAdministrativeUnit(requester, scope, requester.administrativeUnitId);
+  }
+
+  /**
+   * Active scope INTERSECT the selected administrative unit and its descendants (0.73.0). Always a SCHOOLS scope, possibly EMPTY (a region of the organization with no school):
+   * an empty narrowed scope gives empty aggregated reports, and every requested school / group / student / teacher outside it is REPORT_SCOPE_FORBIDDEN. Never wider than `scope`.
+   */
+  private async narrowToAdministrativeUnit(requester: ReportRequester, scope: ReportScope, unitId: string): Promise<ReportScope> {
+    const forbidden = () => reportError('REPORT_SCOPE_FORBIDDEN');
+    if (!REGION_FILTER_ROLES.includes(requester.activeRole) || typeof unitId !== 'string' || unitId === '') throw forbidden();
+    if (!this.regions) throw new Error('REPORT_REGION_SOURCES_NOT_CONFIGURED');
+    const unitCountry = await this.regions.countryOfAdministrativeUnit(unitId);
+    if (unitCountry === undefined) throw forbidden();
+    if (scope.kind === 'ORGANIZATIONS' && requester.activeRole === 'ORGANIZATION_MANAGER') {
+      // Exactly one organization (the active one, see `resolve`); the unit must lie in its country (an organization without a recorded country, a legacy row, is not
+      // checked: the result is still only its own schools inside the unit).
+      const schoolIds: string[] = [];
+      for (const organizationId of scope.organizationIds) {
+        const organizationCountry = await this.regions.countryOfOrganization(organizationId);
+        if (organizationCountry !== undefined && organizationCountry !== unitCountry) throw forbidden();
+        schoolIds.push(...(await this.regions.schoolIdsOfOrganizationInAdministrativeUnit(organizationId, unitId)));
+      }
+      return { kind: 'SCHOOLS', schoolIds: unique(schoolIds) };
+    }
+    if (scope.kind === 'SCHOOLS' && requester.activeRole === 'REGION_MANAGER') {
+      const assignmentId = requester.activeEntityId as string;
+      if (!(await this.regions.isUnitInRegionAssignment(requester.userId, assignmentId, unitId))) throw forbidden();
+      const organizationId = await this.regions.organizationOfRegionAssignment(requester.userId, assignmentId);
+      if (organizationId === undefined) throw forbidden();
+      const allowed = new Set(scope.schoolIds);
+      return { kind: 'SCHOOLS', schoolIds: (await this.regions.schoolIdsOfOrganizationInAdministrativeUnit(organizationId, unitId)).filter((id) => allowed.has(id)) };
+    }
+    throw forbidden();
   }
 
   private of(ids: readonly string[], build: (ids: string[]) => ReportScope): ReportScope {

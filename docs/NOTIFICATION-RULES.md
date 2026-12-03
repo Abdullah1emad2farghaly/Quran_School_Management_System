@@ -98,3 +98,7 @@ Approved 2026-11-07/08; details in `docs/SUBSCRIPTIONS.md`. Module 32 consumes M
 
 ## Tests
 `tests/unit/notification-rules` (129 tests: formatting and timing, templates, school, group, assignment details per unit, evaluation, exam, reminders, scheduler recovery, no backfill, concurrency, retry, boundaries), `tests/unit/organization/organization-admin-user-ids.test.ts`, `tests/unit/memorization/memorization-find-assignment.test.ts`, `tests/unit/revision/revision-find-assignment.test.ts`, real-database suite `tests/db/notification-rules.test.ts` (claim lock under concurrency, upsert re-arm, CHECK constraints, chunked audience). See `docs/PROJECT-CHANGELOG.md` (0.41.0) for what was actually executed.
+
+## 0.75.0 additions (owner request 2026-11-30)
+- **School Manager removed** (`SchoolManagerRevoked`, Module 16): the removed manager's account only receives `SCHOOL_MANAGER_REVOKED` (template `school.manager-revoked`: «تمت إزالتك من إدارة المدرسة «{school}».»). Unknown school or no user: nobody. Dedup key `school-manager-revoked:{eventId}`.
+- **Student moved between groups** (Module 20 move, reason now required): the MOVED unassignment carrying `toGroupId` + `moveReason` sends the student's Parent account(s) ONE `GROUP_STUDENT_MOVED` (template `group.student-moved.parent`: student, from group, to group, reason). The assignment completing the move (`fromGroupId`) sends the Parents nothing more. Both groups' Teachers are told as before. A move event published before 0.75.0 (no `toGroupId`) keeps the old two Parent notifications.

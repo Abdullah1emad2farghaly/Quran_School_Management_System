@@ -1,7 +1,7 @@
 import { QueryTypes, UniqueConstraintError, type Sequelize } from 'sequelize';
 import type { TransactionContext } from '../../../../../00-shared-kernel/public';
 import { sequelizeTransactionOf } from '../../../../../02-database/public';
-import type { ParentAddressEntry, ParentListQuery, ParentRepository } from '../../../../application/ports/parent-repository';
+import type { ParentAddressEntry, ParentListQuery, ParentRepository, ParentSchoolsListQuery } from '../../../../application/ports/parent-repository';
 import { Parent } from '../../../../domain/entities/parent';
 import { parentError } from '../../../../domain/errors/parent-errors';
 
@@ -93,6 +93,22 @@ export class SequelizeParentRepository implements ParentRepository {
     });
     const rows = await this.db.query<ParentRow>(`${SELECT} ${join} ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, p.id ASC LIMIT :limit OFFSET :offset`, {
       replacements: { schoolId: query.schoolId, limit: query.page.pageSize, offset: (query.page.page - 1) * query.page.pageSize },
+      type: QueryTypes.SELECT,
+      transaction,
+    });
+    return { items: rows.map((r) => this.toParent(r)), total: Number(counted[0]?.total ?? 0) };
+  }
+
+  async listBySchools(query: ParentSchoolsListQuery, tx?: TransactionContext): Promise<{ items: Parent[]; total: number }> {
+    if (query.schoolIds.length === 0) return { items: [], total: 0 };
+    const transaction = sequelizeTransactionOf(tx) ?? null;
+    // EXISTS (not a JOIN): a Parent linked to several of the schools is ONE row and counted ONCE; only ACTIVE links count.
+    const where = 'WHERE EXISTS (SELECT 1 FROM parent_schools ps WHERE ps.parent_id = p.id AND ps.active = 1 AND ps.school_id IN (:schoolIds))';
+    const direction = query.direction === 'asc' ? 'ASC' : 'DESC';
+    const replacements = { schoolIds: [...query.schoolIds] };
+    const counted = await this.db.query<{ total: number | string }>(`SELECT COUNT(*) AS total FROM parents p ${where}`, { replacements, type: QueryTypes.SELECT, transaction });
+    const rows = await this.db.query<ParentRow>(`${SELECT} ${where} ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, p.id ASC LIMIT :limit OFFSET :offset`, {
+      replacements: { ...replacements, limit: query.page.pageSize, offset: (query.page.page - 1) * query.page.pageSize },
       type: QueryTypes.SELECT,
       transaction,
     });

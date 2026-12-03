@@ -2,8 +2,13 @@ import { Router } from 'express';
 import { requirePermission } from '../../config/authorization';
 import { requireAuthentication, requireAuthenticationAllowingPasswordChange, getSessionService } from '../../config/sessions';
 import { getOrganizationUserService } from '../../config/organization-users';
+import { getOrganizationStatisticsService } from '../../config/organization-statistics';
 import { getOrganizationRegistrationService, getRegionManagerService, getSchoolService, PUBLIC_SUBMISSION_RATE_LIMIT } from '../../config/schools';
 import { getAdministrativeGeographyService } from '../../config/administrative-geography';
+import { getSchoolDashboardService } from '../../config/school-dashboard';
+import { getGroupSessionStateLookup } from '../../config/group-session-state';
+import { getStudentGroupLookup } from '../../config/student-group-lookup';
+import { getParentChildrenCounter } from '../../config/parent-children-counter';
 import { getGeographyService } from '../../config/geography';
 import { getOrganizationLookupForLegacyGeography } from '../../config/unified-address';
 import { getParentService } from '../../config/parents';
@@ -17,7 +22,7 @@ import { getEvaluationService } from '../../config/evaluations';
 import { getExamService } from '../../config/exams';
 import { getNotificationService, getPushSubscriptionService } from '../../config/notifications';
 import { getPaymentService } from '../../config/payments';
-import { getReportService } from '../../config/report-modules';
+import { getReportSelectorService, getReportService } from '../../config/report-modules';
 import { getCollectorService, getSubscriptionGroupService, getSubscriptionService } from '../../config/subscriptions';
 import { getMemorizationService } from '../../config/memorization';
 import { getRevisionService } from '../../config/revision';
@@ -44,7 +49,7 @@ import { createExamRouter } from '../../modules/30-exams/public';
 import { createNotificationRouter } from '../../modules/31-notifications-core/public';
 import { createSubscriptionRouter } from '../../modules/33-subscriptions/public';
 import { createPaymentRouter } from '../../modules/34-payments-collection/public';
-import { createReportRouter } from '../../modules/38-report-modules/public';
+import { createReportRouter, createReportSelectorRouter } from '../../modules/38-report-modules/public';
 import { createMemorizationRouter } from '../../modules/27-memorization/public';
 import { createRevisionRouter } from '../../modules/28-revision/public';
 import { createQuranRouter } from '../../modules/21-quran-structure/public';
@@ -66,6 +71,7 @@ export function buildApiRouter(): Router {
       getService: getOrganizationRegistrationService,
       getRegionManagers: getRegionManagerService,
       getOrganizationUsers: getOrganizationUserService,
+      getStatistics: getOrganizationStatisticsService,
       requireAuthentication,
       requirePermission,
       publicSubmissionLimit: createPublicSubmissionRateLimiter(PUBLIC_SUBMISSION_RATE_LIMIT),
@@ -76,15 +82,16 @@ export function buildApiRouter(): Router {
     createSchoolRouter({
       getService: getSchoolService,
       getUnitDescriber: getAdministrativeGeographyService,
+      getDashboard: getSchoolDashboardService,
       requireAuthentication,
       requirePermission,
       publicSubmissionLimit: createPublicSubmissionRateLimiter(PUBLIC_SUBMISSION_RATE_LIMIT),
     }),
   );
-  router.use('/parents', createParentRouter({ getService: getParentService, requireAuthentication, requirePermission }));
+  router.use('/parents', createParentRouter({ getService: getParentService, requireAuthentication, requirePermission, getChildrenCounter: getParentChildrenCounter }));
   router.use('/teachers', createTeacherRouter({ getService: getTeacherService, requireAuthentication, requirePermission }));
-  router.use('/students', createStudentRouter({ getService: getStudentService, requireAuthentication, requirePermission }));
-  router.use('/groups', createGroupRouter({ getService: getGroupService, requireAuthentication, requirePermission }));
+  router.use('/students', createStudentRouter({ getService: getStudentService, requireAuthentication, requirePermission, getGroupLookup: getStudentGroupLookup }));
+  router.use('/groups', createGroupRouter({ getService: getGroupService, requireAuthentication, requirePermission, getSessionState: getGroupSessionStateLookup }));
   router.use('/group-schedules', createScheduleRouter({ getService: getGroupScheduleService, requireAuthentication, requirePermission }));
   router.use('/sessions', createSessionRouter({ getService: getClassSessionService, requireAuthentication, requirePermission }));
   router.use('/audit-logs', createAuditRouter({ getService: getAuditQueryService, requireAuthentication, requirePermission }));
@@ -95,6 +102,8 @@ export function buildApiRouter(): Router {
   router.use('/exams', createExamRouter({ getService: getExamService, requireAuthentication, requirePermission }));
   router.use('/subscriptions', createSubscriptionRouter({ getSubscriptions: getSubscriptionService, getCollectors: getCollectorService, getGroups: getSubscriptionGroupService, requireAuthentication, requirePermission }));
   router.use('/payments', createPaymentRouter({ getPayments: getPaymentService, requireAuthentication, requirePermission }));
+  // The report SELECTORS are mounted BEFORE the reports so `/reports/schools/...` reaches them (the report router has no `/schools` route).
+  router.use('/reports/schools', createReportSelectorRouter({ getSelectors: getReportSelectorService, requireAuthentication }));
   router.use('/reports', createReportRouter({ getReports: getReportService, requireAuthentication }));
   router.use('/notifications', createNotificationRouter({ getNotifications: getNotificationService, getPush: getPushSubscriptionService, requireAuthentication }));
   router.use('/excel-imports', createExcelImportRouter({ getService: getExcelImportService, getSchools: getSchoolService, requireAuthentication, requirePermission }));

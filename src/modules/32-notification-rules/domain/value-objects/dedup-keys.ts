@@ -6,6 +6,7 @@
 export const dedupKeys = {
   schoolRequest: (eventId: string): string => `school-request:${eventId}`,
   schoolDecision: (eventId: string): string => `school-decision:${eventId}`,
+  schoolManagerRevoked: (eventId: string): string => `school-manager-revoked:${eventId}`,
   groupChange: (eventId: string, audience: 'parent' | 'teacher' | 'previous-teacher'): string => `group-change:${eventId}:${audience}`,
   assignmentChange: (eventId: string, studentId: string): string => `assignment-change:${eventId}:${studentId}`,
   evaluation: (eventId: string): string => `evaluation:${eventId}`,

@@ -7,7 +7,8 @@ import { SchoolPermissions } from '../../application/services/school-authorizati
 import { createOrganizationHandlers, type OrganizationHandlerService } from './organization-handlers';
 import { createRegionManagerHandlers, type RegionManagerHandlerService } from './region-manager-handlers';
 import { createOrganizationUserHandlers, type OrganizationUserHandlerService } from './organization-user-handlers';
-import { sessionAuthRequired } from './session-required';
+import type { OrganizationStatisticsService } from '../../application/services/organization-statistics-service';
+import { actingContextOf, sessionAuthRequired } from './session-required';
 
 export interface OrganizationRouterDeps {
   readonly getService: () => OrganizationHandlerService;
@@ -20,7 +21,11 @@ export interface OrganizationRouterDeps {
   readonly getRegionManagers?: () => RegionManagerHandlerService;
   /** The users linked to an organization (Module 16). When given, `GET /organizations/:id/users` is mounted. */
   readonly getOrganizationUsers?: () => OrganizationUserHandlerService;
+  /** The dashboard counts of an organization (Module 16, counts of Modules 19 and 20 through ports). When given, `GET /organizations/:id/statistics` is mounted. */
+  readonly getStatistics?: () => OrganizationStatisticsHandlerService;
 }
+
+export type OrganizationStatisticsHandlerService = Pick<OrganizationStatisticsService, 'statisticsOf' | 'dashboardOf'>;
 
 const handle =
   (fn: (req: Request, res: Response) => Promise<void>): RequestHandler =>
@@ -46,9 +51,11 @@ export const ORGANIZATION_LIST_SPEC: ListQuerySpec = { sortable: { name: 'name' 
 /**
  * /organizations. Endpoints (all under /api/v1):
  *   POST /organizations        PUBLIC (login optional)  register an organization: name, administrative unit (its country follows), locality + applicant -> 201
- *   GET  /organizations        organizations.organization.list  the organizations the caller manages (paginated)
+ *   GET  /organizations        organizations.organization.list  the organization the session acts in (its active entity), if the caller manages it (paginated)
  *   GET  /organizations/lookup PUBLIC (no login)       the organizations a school submission may be sent to: only { id, name } (paginated, by name)
  *   GET  /organizations/:id/users  schools.organization.list-users  the users linked to the organization, to pick a School/Region Manager (search by name or phone; NOT paginated)
+ *   GET  /organizations/:id/statistics  organizations.organization.read  dashboard counts of the session's ACTIVE organization (0.71.0)
+ *   GET  /organizations/:id/dashboard   organizations.organization.read  school counts per status + pending requests of the session's ACTIVE organization (0.72.0)
  *   GET  /organizations/:id    organizations.organization.read  one organization, only for ITS manager (management scope, otherwise 403)
  * The address is the administrative unit (Module 41, required; the country follows the unit) plus the FREE-TEXT `villageName`.
  * The applicant becomes the ORGANIZATION_MANAGER of THIS organization only (never MAIN_ADMIN). Authorization is enforced by the shared
@@ -84,7 +91,8 @@ export function createOrganizationRouter(deps: OrganizationRouterDeps): Router {
     deps.requirePermission(OrganizationPermissions.LIST),
     handle(async (req, res) => {
       const query = parseListQuery(req.query as Record<string, unknown>, ORGANIZATION_LIST_SPEC);
-      sendPaginated(res, await h.list(sessionAuthRequired(req), query.page));
+      // The session's role and ENTITY narrow the list to the organization the session acts in (never every organization the account administers).
+      sendPaginated(res, await h.list(sessionAuthRequired(req), query.page, actingContextOf(req)));
     }),
   );
 
@@ -106,6 +114,25 @@ export function createOrganizationRouter(deps: OrganizationRouterDeps): Router {
     deps.requirePermission(OrganizationPermissions.READ, { target: (req) => ({ type: ORGANIZATION_TARGET_TYPE, id: req.params.id as string }) }),
     handle(async (req, res) => sendSuccess(res, await h.get(req.params.id as string))),
   );
+
+  if (deps.getStatistics) {
+    const getStatistics = deps.getStatistics;
+    router.get(
+      '/:id/statistics',
+      auth,
+      validate(param('id').isUUID().withMessage('INVALID_VALUE')),
+      // The Organization Manager of THIS organization, acting in it (the resolver compares the session's active entity with the path); the service checks it again.
+      deps.requirePermission(OrganizationPermissions.READ, { target: (req) => ({ type: ORGANIZATION_TARGET_TYPE, id: req.params.id as string }) }),
+      handle(async (req, res) => sendSuccess(res, await getStatistics().statisticsOf(req.params.id as string, actingContextOf(req)))),
+    );
+    router.get(
+      '/:id/dashboard',
+      auth,
+      validate(param('id').isUUID().withMessage('INVALID_VALUE')),
+      deps.requirePermission(OrganizationPermissions.READ, { target: (req) => ({ type: ORGANIZATION_TARGET_TYPE, id: req.params.id as string }) }),
+      handle(async (req, res) => sendSuccess(res, await getStatistics().dashboardOf(req.params.id as string, actingContextOf(req)))),
+    );
+  }
 
   if (deps.getRegionManagers) {
     const regions = createRegionManagerHandlers(deps.getRegionManagers);

@@ -11,12 +11,12 @@ import { normalizeApplicantName } from '../../domain/value-objects/applicant-nam
 import { ApplicantAccountResolver } from './applicant-account-resolver';
 import { parseGpsFix } from '../../domain/value-objects/gps';
 import { normalizeSchoolName } from '../../domain/value-objects/school-name';
-import { toSchoolDto, toSchoolManagerAssignmentDto, type SchoolDto, type SchoolManagerAssignmentDto } from '../dto/school-dto';
+import { toSchoolDto, toSchoolManagerAssignmentDto, type SchoolDto, type SchoolManagerAssignmentDto, type SchoolManagerUserDto, type SchoolManagerViewDto } from '../dto/school-dto';
 import type { AdministrativeUnitPort } from '../ports/administrative-unit-port';
 import type { SchoolCodeSequence } from '../ports/school-code-sequence';
 import type { SchoolManagerRepository } from '../ports/school-manager-repository';
 import type { SchoolGpsHistoryEntry, SchoolRepository, SchoolSortKey, SchoolStatusHistoryEntry } from '../ports/school-repository';
-import type { SchoolStatus } from '../../domain/value-objects/school-status';
+import { SCHOOL_STATUSES, type SchoolStatus } from '../../domain/value-objects/school-status';
 import type { ActingContext } from './school-management-access';
 import type { RegionManagerService } from './region-manager-service';
 
@@ -82,6 +82,8 @@ export interface ListSchoolsInput {
   readonly statuses?: readonly SchoolStatus[];
   readonly countryId?: string;
   readonly administrativeUnit?: { readonly id: string; readonly includeDescendants: boolean };
+  /** Optional: a substring of the school name or code (applied in the query after the visibility rules, before counting and paging). */
+  readonly search?: string;
   /** The role and active entity of the session: the list is derived from THEM (organization / school / region area), never from every link the user has. */
   readonly actor?: ActingContext;
   readonly sort?: SchoolSortKey;
@@ -186,6 +188,46 @@ export class SchoolService {
   }
 
   /** Every school of the given organizations, in any status. Read-only, for reports (Module 38): the caller has already proven the organizations lie inside the requester's scope. */
+  /**
+   * Read-only (organization statistics): the ids of the ACTIVE schools of ONE organization, filtered by the database (`organization_id` and `status`), paged through 100 at a time so
+   * nothing is missed. The caller has already proven the organization is in its scope.
+   */
+  async listActiveSchoolIdsOfOrganization(organizationId: string, tx?: TransactionContext): Promise<string[]> {
+    const found: string[] = [];
+    for (let page = 1; ; page += 1) {
+      const { items, total } = await this.repository.list({ organizationIds: [organizationId], statuses: ['ACTIVE'], sort: 'createdAt', direction: 'asc', page: { page, pageSize: 100 } }, tx);
+      found.push(...items.map((school) => school.snapshot.id));
+      if (items.length === 0 || found.length >= total) return found;
+    }
+  }
+
+  /**
+   * Read-only (organization dashboard, 0.72.0): how many schools of ONE organization are in each status, counted by the database (`COUNT(*)` with `organization_id` and `status`,
+   * one query per status; no school is loaded). The caller has already proven the organization is the session's active one.
+   */
+  async countSchoolsByStatusOfOrganization(organizationId: string, tx?: TransactionContext): Promise<Record<SchoolStatus, number>> {
+    const counts = await Promise.all(
+      SCHOOL_STATUSES.map(async (status) => [status, (await this.repository.list({ organizationIds: [organizationId], statuses: [status], sort: 'createdAt', direction: 'asc', page: { page: 1, pageSize: 1 } }, tx)).total] as const),
+    );
+    return Object.fromEntries(counts) as Record<SchoolStatus, number>;
+  }
+
+  /**
+   * Read-only (report region filter, 0.73.0): every school (any status) of ONE organization whose administrative unit is `unitId` or one of its descendants. The organization and the
+   * subtree are both conditions of the database query (Module 41 subtree), paged in batches of 100; nothing is filtered in memory.
+   */
+  async listSchoolIdsOfOrganizationInAdministrativeUnit(organizationId: string, unitId: string, tx?: TransactionContext): Promise<string[]> {
+    const found: string[] = [];
+    for (let page = 1; ; page += 1) {
+      const { items, total } = await this.repository.list(
+        { organizationIds: [organizationId], administrativeUnit: { id: unitId, includeDescendants: true }, sort: 'createdAt', direction: 'asc', page: { page, pageSize: 100 } },
+        tx,
+      );
+      found.push(...items.map((school) => school.snapshot.id));
+      if (items.length === 0 || found.length >= total) return found;
+    }
+  }
+
   async listSchoolIdsOfOrganizations(organizationIds: readonly string[], tx?: TransactionContext): Promise<string[]> {
     const ids = [...new Set(organizationIds)];
     if (ids.length === 0) return [];
@@ -208,6 +250,32 @@ export class SchoolService {
 
   async listManagerHistory(schoolId: string, tx?: TransactionContext): Promise<SchoolManagerAssignmentDto[]> {
     return (await this.managers.findHistoryBySchool(schoolId, tx)).map(toSchoolManagerAssignmentDto);
+  }
+
+  /**
+   * The school's CURRENT manager (0.72.0): the ACTIVE assignment only (an ended one is never shown as current), with the manager's account, or null when the school has
+   * none. The route has already proven the caller may read this school's manager (the school belongs to the session's active organization / assignment).
+   */
+  async getCurrentManager(schoolId: string, tx?: TransactionContext): Promise<{ schoolId: string; manager: SchoolManagerViewDto | null }> {
+    if (!(await this.repository.findById(schoolId, tx))) throw schoolError('SCHOOL_NOT_FOUND');
+    const active = await this.managers.findActiveBySchool(schoolId, tx);
+    if (!active) return { schoolId, manager: null };
+    const dto = toSchoolManagerAssignmentDto(active);
+    return { schoolId, manager: { ...dto, user: await this.managerUserOf(dto.userId, tx) } };
+  }
+
+  /** Every assignment of the school, active and ended, oldest first, each with the manager's account (0.72.0). */
+  async getManagerHistory(schoolId: string, tx?: TransactionContext): Promise<SchoolManagerViewDto[]> {
+    if (!(await this.repository.findById(schoolId, tx))) throw schoolError('SCHOOL_NOT_FOUND');
+    const history = (await this.managers.findHistoryBySchool(schoolId, tx)).map(toSchoolManagerAssignmentDto);
+    const users = new Map<string, SchoolManagerUserDto | null>();
+    for (const userId of new Set(history.map((a) => a.userId))) users.set(userId, await this.managerUserOf(userId, tx));
+    return history.map((a) => ({ ...a, user: users.get(a.userId) ?? null }));
+  }
+
+  private async managerUserOf(userId: string, tx?: TransactionContext): Promise<SchoolManagerUserDto | null> {
+    const user = await this.identity.findById(userId, tx);
+    return user ? { id: user.id, fullName: user.fullName, phone: user.phone, isActive: user.isActive } : null;
   }
 
   listStatusHistory(schoolId: string, tx?: TransactionContext): Promise<SchoolStatusHistoryEntry[]> {
@@ -280,6 +348,7 @@ export class SchoolService {
         ...(input.statuses ? { statuses: input.statuses } : {}),
         ...(input.countryId ? { countryId: input.countryId } : {}),
         ...(input.administrativeUnit ? { administrativeUnit: input.administrativeUnit } : {}),
+        ...(input.search !== undefined && input.search !== '' ? { search: input.search } : {}),
         sort: input.sort ?? 'createdAt',
         direction: input.direction ?? 'desc',
         page: input.page,

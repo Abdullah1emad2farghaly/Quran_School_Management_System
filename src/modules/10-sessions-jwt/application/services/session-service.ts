@@ -114,7 +114,7 @@ export class SessionService {
     // active role and the user chooses (switch-role). Never an arbitrary pick.
     const roles = await this.roles.listActiveRoles(user.id);
     const issued = await this.startSession(user.id, input.deviceLabel ?? null, roles.length === 1 ? (roles[0] as string) : null);
-    return this.buildResult({ userId: user.id, phone: user.phone, mustChangePassword: user.mustChangePassword }, issued.session, issued.rawToken, issued.token);
+    return this.buildResult({ userId: user.id, phone: user.phone, fullName: user.fullName ?? null, mustChangePassword: user.mustChangePassword }, issued.session, issued.rawToken, issued.token);
   }
 
   /**
@@ -170,7 +170,7 @@ export class SessionService {
     if (outcome.kind === 'failed') throw sessionError(outcome.code);
     const user = await this.identity.findById(outcome.userId);
     if (!user) throw sessionError('SESSION_REVOKED');
-    return this.buildResult({ userId: user.id, phone: user.phone, mustChangePassword: user.mustChangePassword }, outcome.session, outcome.rawToken, outcome.token);
+    return this.buildResult({ userId: user.id, phone: user.phone, fullName: user.fullName ?? null, mustChangePassword: user.mustChangePassword }, outcome.session, outcome.rawToken, outcome.token);
   }
 
   /**
@@ -440,7 +440,7 @@ export class SessionService {
   }
 
   private async buildResult(
-    user: { userId: string; phone: string; mustChangePassword: boolean },
+    user: { userId: string; phone: string; fullName: string | null; mustChangePassword: boolean },
     session: AuthSession,
     rawToken: string,
     token: RefreshTokenRecord,
@@ -455,7 +455,7 @@ export class SessionService {
       accessTokenExpiresAt: access.expiresAt,
       refreshToken: rawToken,
       refreshTokenExpiresAt: token.expiresAt,
-      user: { id: user.userId, phone: user.phone },
+      user: { id: user.userId, phone: user.phone, fullName: user.fullName },
       mustChangePassword: user.mustChangePassword,
       roles,
       activeRole,

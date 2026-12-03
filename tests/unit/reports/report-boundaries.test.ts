@@ -42,9 +42,9 @@ describe('Module 37 boundaries (first slice)', () => {
     expect(specs.filter((spec) => /\/\d{2}-[a-z-]+\//.test(spec) && !/\/\d{2}-[a-z-]+\/public$/.test(spec))).toEqual([]);
   });
 
-  it('only the composition root (src/config), Module 37 itself and the Module 38 report service use the scope resolver; no module imports another module\'s non-public path', () => {
+  it('only the composition root (src/config), Module 37 itself and the Module 38 report and report-selector services use the scope resolver; no module imports another module\'s non-public path', () => {
     const src = path.resolve(__dirname, '../../../src');
     const users = sourceFiles(src).filter((f) => !f.split(path.sep).join('/').includes('/37-reports-core/') && /ReportScopeResolver|PublicReportScopeSources/.test(readFileSync(f, 'utf8')));
-    expect(users.map((f) => path.relative(src, f).split(path.sep).join('/')).sort()).toEqual(['config/report-modules.ts', 'config/reports.ts', 'modules/38-report-modules/application/services/report-service.ts']);
+    expect(users.map((f) => path.relative(src, f).split(path.sep).join('/')).sort()).toEqual(['config/report-modules.ts', 'config/reports.ts', 'modules/38-report-modules/application/services/report-selector-service.ts', 'modules/38-report-modules/application/services/report-service.ts']);
   });
 });

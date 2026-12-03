@@ -34,3 +34,14 @@ List: newest first (`sort=-timestamp` / `timestamp`), pagination, filters `modul
 
 ## Release 0.49.0 (Module 34)
 The catalog gained two events, `PaymentRecorded` and `PaymentReversed` (module `payments`, action `PAYMENT`), so it now lists 65 events. The reversal's reason, actor and time are also stored on the payment itself (spec §60). No other change to Module 35.
+
+## Active-entity scope and actor names (0.72.0)
+- An ORGANIZATION_MANAGER now sees ONLY the records of the session's ACTIVE organization and a SCHOOL_MANAGER only those of the ACTIVE school (still checked against the server's links on every request). Before, both saw the union of every organization / school their account was linked to. No entity, or one not held: empty list, 404 on read. `filter[organizationId]` / `filter[schoolId]` can only narrow. MAIN_ADMIN is unchanged (everything).
+- New response field `actorName` (additive): the actor's CURRENT name from Module 08 (`IdentityService.findManyByIds`, one lookup per page, wired in `src/config/audit.ts`); null for a system event, an account without a name or an account that no longer exists. Never invented.
+- Records that carry neither an organization nor a school (identity, roles, organization-less events) remain MAIN_ADMIN only: they cannot be attributed to an organization reliably.
+
+## Readable names and bilingual entity types (0.74.0)
+- New response fields (additive, `GET /audit-logs` and `GET /audit-logs/{id}`): `entityName`, `organizationName`, `schoolName` (current names, `null` when the entity/organization/school no longer exists, has no name, or the type has no name, e.g. Payment, Subscription) and `entityTypeName` `{ ar, en }` (`null` for an unknown/future type). `entityType`, `entityId`, `organizationId`, `schoolId`, `actorUserId` are unchanged: the stable values remain.
+- Named types: Organization, School, Student, Parent, Teacher, Group, User. Labels for all 30 aggregate types: `src/modules/35-history-audit/domain/value-objects/audit-entity-types.ts` (a test reads every aggregate type declared in `src/modules` and fails if one has no label).
+- Resolution: port `AuditNameDirectory` (Module 35), implemented in the composition root `src/config/audit-names.ts` (Module 35 still depends on no business module). One call per page, only with the ids of records the caller may already see, de-duplicated; users and groups batched; one read per distinct organization/school/student/parent/teacher id (at most the page size). A failing lookup leaves that name null; it never fails the request.
+- The actor's phone is NOT added (it was not exposed before).

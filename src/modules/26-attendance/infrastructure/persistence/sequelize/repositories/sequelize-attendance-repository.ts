@@ -1,7 +1,7 @@
 import { QueryTypes, UniqueConstraintError, type Sequelize } from 'sequelize';
 import { pageOffset, type PageRequest, type TransactionContext } from '../../../../../00-shared-kernel/public';
 import { sequelizeTransactionOf } from '../../../../../02-database/public';
-import type { AttendanceReportQuery, AttendanceReportRow, AttendanceRepository } from '../../../../application/ports/attendance-repository';
+import type { AttendanceReportQuery, AttendanceReportRow, AttendanceRepository, SessionAttendanceStatusRow } from '../../../../application/ports/attendance-repository';
 import { AttendanceRecord, type AttendanceCorrection } from '../../../../domain/entities/attendance-record';
 import type { ActorRole, AttendanceStatus, SubjectType } from '../../../../domain/value-objects/attendance-status';
 
@@ -97,6 +97,16 @@ export class SequelizeAttendanceRepository implements AttendanceRepository {
     const rows = await this.db.query<RecordRow>(`${RECORD_SELECT} WHERE subject_type = 'STUDENT' AND subject_id = :studentId ORDER BY scheduled_start ${order}, id ASC LIMIT :limit OFFSET :offset`, { replacements, type: QueryTypes.SELECT, transaction: this.t(tx) });
     const counted = await this.db.query<{ total: number | string }>(`SELECT COUNT(*) AS total FROM attendance_records WHERE subject_type = 'STUDENT' AND subject_id = :studentId`, { replacements, type: QueryTypes.SELECT, transaction: this.t(tx) });
     return { items: rows.map(toRecord), total: Number(counted[0]?.total ?? 0) };
+  }
+
+  /** The persisted records of the given sessions (the leading `session_id` column of `uq_attendance_session_subject` serves the `IN` list). */
+  async listStatusesOfSessions(sessionIds: readonly string[], tx?: TransactionContext): Promise<SessionAttendanceStatusRow[]> {
+    const ids = [...new Set(sessionIds)];
+    if (ids.length === 0) return [];
+    return this.db.query<SessionAttendanceStatusRow>(
+      'SELECT session_id AS sessionId, subject_type AS subjectType, subject_id AS subjectId, status FROM attendance_records WHERE session_id IN (:ids)',
+      { replacements: { ids }, type: QueryTypes.SELECT, transaction: this.t(tx) },
+    );
   }
 
   async summarizeForReport(query: AttendanceReportQuery): Promise<AttendanceReportRow[]> {

@@ -1,3 +1,4 @@
+import type { ParentChildrenCounter } from '../../application/ports/parent-children-counter';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { body, param, type ValidationChain } from 'express-validator';
 import { parseListQuery, sendCreated, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
@@ -13,6 +14,8 @@ export interface ParentRouterDeps {
   readonly requireAuthentication: RequestHandler;
   /** Authorization Engine route guard (Module 12): roles -> permissions -> scope. */
   readonly requirePermission: RequirePermission;
+  /** 0.78.0: how many children Parents have in a school (Module 19, wired by the composition root). Without it `childrenCount` is 0. */
+  readonly getChildrenCounter?: () => ParentChildrenCounter;
 }
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
@@ -51,7 +54,7 @@ export const PARENT_LIST_SPEC: ListQuerySpec = {
  */
 export function createParentRouter(deps: ParentRouterDeps): Router {
   const router = Router();
-  const h = createParentHandlers(deps.getService);
+  const h = createParentHandlers(deps.getService, deps.getChildrenCounter);
   const auth = deps.requireAuthentication;
   const guard = deps.requirePermission;
   const onParent = { target: (req: Request) => ({ type: PARENT_TARGET_TYPE, id: req.params.id as string }) };

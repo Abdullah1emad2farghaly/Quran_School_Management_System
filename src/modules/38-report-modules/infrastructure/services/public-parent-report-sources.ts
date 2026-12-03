@@ -4,8 +4,8 @@ import type { StudentChildrenReportLookup } from '../../../19-students/public';
 import type { ParentReportSources } from '../../application/ports/parent-report-sources';
 
 export interface PublicParentReportSourcesDeps {
-  readonly schools: Pick<SchoolLookup, 'listSchoolIdsOfOrganizations'>;
-  readonly parents: Pick<ParentLookup, 'findById' | 'findByUserId' | 'listActiveSchoolIds'>;
+  readonly schools: Pick<SchoolLookup, 'listSchoolIdsOfOrganizations'> & Partial<Pick<SchoolLookup, 'findById'>>;
+  readonly parents: Pick<ParentLookup, 'findById' | 'findByUserId' | 'listActiveSchoolIds'> & Partial<Pick<ParentLookup, 'listParentsLinkedToSchoolsForReport'>>;
   readonly students: StudentChildrenReportLookup;
 }
 
@@ -32,5 +32,28 @@ export class PublicParentReportSources implements ParentReportSources {
 
   childrenOfParent(query: { parentId: string; schoolIds?: readonly string[] }) {
     return this.deps.students.listChildrenOfParentForReport(query);
+  }
+
+  // ---- 0.74.0: the Parent LIST report
+
+  async parentsLinkedToSchools(query: { schoolIds: readonly string[]; page: { page: number; pageSize: number } }) {
+    if (!this.deps.parents.listParentsLinkedToSchoolsForReport) throw new Error('PARENT_LIST_REPORT_SOURCES_NOT_CONFIGURED');
+    const page = await this.deps.parents.listParentsLinkedToSchoolsForReport({ schoolIds: query.schoolIds, page: query.page });
+    return { items: page.items, total: page.total };
+  }
+
+  childrenOfParents(query: { parentIds: readonly string[]; schoolIds: readonly string[] }) {
+    return this.deps.students.listChildrenOfParentsForReport(query);
+  }
+
+  /** One read per DISTINCT school of the page (the same convention as the other reports' `schoolNames`). */
+  async schoolNames(schoolIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    const names = new Map<string, string>();
+    if (!this.deps.schools.findById) return names;
+    for (const id of new Set(schoolIds)) {
+      const school = await this.deps.schools.findById(id);
+      if (school) names.set(id, school.name);
+    }
+    return names;
   }
 }

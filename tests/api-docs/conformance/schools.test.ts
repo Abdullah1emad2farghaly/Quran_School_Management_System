@@ -7,6 +7,7 @@ import { requestContextMiddleware } from '../../../src/app/middleware/request-co
 import { createAuthRouter, createRequireAuthentication } from '../../../src/modules/10-sessions-jwt/public';
 import { createOrganizationRouter, createPublicSubmissionRateLimiter, createSchoolRouter, OrganizationUserService } from '../../../src/modules/16-schools/public';
 import { createSchoolsApiHarness } from '../../helpers/schools-api-harness';
+import { ORGANIZATIONS as ENTITY_ORGANIZATIONS, SCHOOLS as ENTITY_SCHOOLS, createReportSelectorsApi } from '../../helpers/report-selectors-api-harness';
 import { ApiConformance } from '../support/conformance';
 
 const gps = { latitude: 30.0444, longitude: 31.2357, accuracyMeters: 12 };
@@ -209,8 +210,90 @@ describe('Module 16 endpoints conform to their OpenAPI documentation (real respo
     expect(api.conforms(await request(app).get(users).set(await login(await t.newOrgAdmin(other.id)))).status).toBe(403); // not THIS organization's manager
   });
 
+  it('organization statistics and the school search, with sessions WITH an active entity (as in production)', async () => {
+    const s = await createReportSelectorsApi();
+    const { t } = s;
+    const school = await t.newSchool('مدرسة النور');
+    const manager = await t.newSchoolManager(school.id);
+    await t.newGroup(school.id, manager.id);
+    const other = await t.otherOrg('مؤسسة الفرقان');
+    const om = await s.multiOrganizationManager([t.org.id, other.id]);
+    const auth = await s.login(om);
+    const stats = (id: string) => `${ENTITY_ORGANIZATIONS}/${id}/statistics`;
+    expect(api.conforms(await request(s.app).get(stats(t.org.id)).set(auth)).status).toBe(403); // no active entity
+    await s.switchEntity(auth, t.org.id);
+    const ok = api.conforms(await request(s.app).get(stats(t.org.id)).set(auth));
+    expect(ok.status).toBe(200);
+    expect(ok.body.data).toEqual({ organizationId: t.org.id, schoolsCount: 1, groupsCount: 1, studentsCount: 0 });
+    expect(api.conforms(await request(s.app).get(stats(other.id)).set(auth)).body.error.code).toBe('ACCESS_DENIED'); // 403: not the active organization
+    api.conforms(await request(s.app).get(stats('not-a-uuid')).set(auth)); // 400
+    api.conforms(await request(s.app).get(stats(t.org.id))); // 401
+    const searched = api.conforms(await request(s.app).get(`${ENTITY_SCHOOLS}?search=${encodeURIComponent(school.code)}`).set(auth));
+    expect(searched.body.data.map((x: { id: string }) => x.id)).toEqual([school.id]);
+  });
+
+  it('0.72.0: the organization dashboard and the school manager reads, with sessions WITH an active entity', async () => {
+    const s = await createReportSelectorsApi();
+    const { t } = s;
+    const school = await t.newSchool('مدرسة لوحة المتابعة');
+    const other = await t.otherOrg('مؤسسة الفرقان');
+    const om = await s.multiOrganizationManager([t.org.id, other.id]);
+    const auth = await s.login(om);
+    const dashboard = (id: string) => `${ENTITY_ORGANIZATIONS}/${id}/dashboard`;
+    expect(api.conforms(await request(s.app).get(dashboard(t.org.id)).set(auth)).status).toBe(403); // no active entity
+    await s.switchEntity(auth, t.org.id);
+    const ok = api.conforms(await request(s.app).get(dashboard(t.org.id)).set(auth));
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.schools.total).toBe(ok.body.data.schools.active + ok.body.data.schools.pending + ok.body.data.schools.inactive + ok.body.data.schools.rejected);
+    expect(api.conforms(await request(s.app).get(dashboard(other.id)).set(auth)).status).toBe(403);
+    api.conforms(await request(s.app).get(dashboard('not-a-uuid')).set(auth)); // 400
+    api.conforms(await request(s.app).get(dashboard(t.org.id))); // 401
+
+    const manager = `${ENTITY_SCHOOLS}/${school.id}/manager`;
+    expect(api.conforms(await request(s.app).get(manager).set(auth)).body.data).toEqual({ schoolId: school.id, manager: null });
+    const user = await t.h.createUser({ role: 'SCHOOL_MANAGER' });
+    await t.service.assignSchoolManager({ schoolId: school.id, userId: user.id, actorId: t.orgAdmin.id });
+    expect(api.conforms(await request(s.app).get(manager).set(auth)).body.data.manager.userId).toBe(user.id);
+    const history = api.conforms(await request(s.app).get(`${manager}/history`).set(auth));
+    expect(history.status).toBe(200);
+    expect(history.body.data).toHaveLength(1);
+    const foreign = await t.newSchool('مدرسة أخرى', other.id);
+    expect(api.conforms(await request(s.app).get(`${ENTITY_SCHOOLS}/${foreign.id}/manager`).set(auth)).status).toBe(403);
+    expect(api.conforms(await request(s.app).get(`${ENTITY_SCHOOLS}/${foreign.id}/manager/history`).set(auth)).status).toBe(403);
+    api.conforms(await request(s.app).get(`${ENTITY_SCHOOLS}/not-a-uuid/manager`).set(auth)); // 400
+    api.conforms(await request(s.app).get(manager)); // 401
+  });
+
+  it('0.76.0: the School Manager dashboard (200 with today\'s figures, 403 for another school, 400, 401)', async () => {
+    const s = await createReportSelectorsApi();
+    const { t } = s;
+    const school = await t.newSchool('مدرسة لوحة المدير');
+    const manager = await t.newSchoolManager(school.id);
+    const teacher = await t.newTeacher(school.id, manager.id);
+    const group = await t.newGroup(school.id, manager.id, { teacherId: teacher.id });
+    const parent = await t.newParent(school.id, manager.id);
+    const student = await t.registerStudent(school.id, parent.id, manager.id);
+    await t.groups.assignStudent(group.id, student.id, manager.id);
+    const start = new Date('2026-10-14T12:00:00Z');
+    s.classSessionRepo.rows.set('00000000-0000-4000-8000-0000000000d1', {
+      id: '00000000-0000-4000-8000-0000000000d1', schoolId: school.id, groupId: group.id, teacherId: teacher.id, slotId: 'slot-d1', occurrenceDate: '2026-10-14', scheduledStart: start,
+      scheduledEnd: new Date('2026-10-14T13:00:00Z'), status: 'IN_PROGRESS', createdAt: new Date('2026-10-14T11:45:00Z'), startedAt: start, completedAt: null, cancelledAt: null,
+      cancelledBy: null, cancelSource: null, cancelReason: null, slotRetireReason: null,
+    });
+    const auth = await s.login(manager);
+    const ok = api.conforms(await request(s.app).get(`${ENTITY_SCHOOLS}/${school.id}/dashboard`).set(auth));
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.teacherAttendance).toMatchObject({ pending: 1, total: 1 });
+    expect(ok.body.data.studentAttendance).toMatchObject({ pending: 1, total: 1 });
+    const other = await t.newSchool('مدرسة أخرى');
+    expect(api.conforms(await request(s.app).get(`${ENTITY_SCHOOLS}/${other.id}/dashboard`).set(auth)).status).toBe(403);
+    api.conforms(await request(s.app).get(`${ENTITY_SCHOOLS}/not-a-uuid/dashboard`).set(auth)); // 400
+    api.conforms(await request(s.app).get(`${ENTITY_SCHOOLS}/${school.id}/dashboard`)); // 401
+  });
+
   it('exercised every documented operation of Module 16', () => {
-    expect(api.operationCount('16')).toBe(21);
+    // 21 + `GET /organizations/{id}/statistics` (0.71.0) + `GET /organizations/{id}/dashboard`, `GET /schools/{id}/manager` and `/manager/history` (0.72.0) + `GET /schools/{id}/dashboard` (0.76.0).
+    expect(api.operationCount('16')).toBe(26);
     api.assertAllExercised('16');
   });
 });

@@ -6,6 +6,7 @@ import { normalizeAddressText } from '../../../15-unified-address/public';
 import type { AdministrativeUnitPort } from '../ports/administrative-unit-port';
 import { normalizeApplicantName } from '../../domain/value-objects/applicant-name';
 import { ApplicantAccountResolver } from './applicant-account-resolver';
+import type { ActingContext } from './school-management-access';
 import type { ApplicantInput } from './school-service';
 
 export interface RegisterOrganizationInput {
@@ -87,9 +88,15 @@ export class OrganizationRegistrationService {
     });
   }
 
-  /** The organizations the caller manages (ORGANIZATION_MANAGER role AND an organization link); nothing else. */
-  async listOrganizationsForActor(actorId: string, page: PageRequest, tx?: TransactionContext): Promise<PageResult<OrganizationDto>> {
-    const ids = (await this.holdsOrganizationManagerRole(actorId, tx)) ? await this.organizations.listAdministeredOrganizationIds(actorId, tx) : [];
+  /**
+   * The organizations the caller manages (ORGANIZATION_MANAGER role AND an organization link); nothing else. With a session (`actor`), the list follows the ENTITY the session acts in:
+   * an Organization Manager sees ONLY the selected organization (and only while they still administer it), never the union of every organization they administer; no selected
+   * organization (or another acting role) yields an empty page. The narrowing happens before pagination, so `total` counts only the active organization. Without `actor` (system
+   * callers and older wiring) the original link-based list applies.
+   */
+  async listOrganizationsForActor(actorId: string, page: PageRequest, tx?: TransactionContext, actor?: ActingContext): Promise<PageResult<OrganizationDto>> {
+    const administered = (await this.holdsOrganizationManagerRole(actorId, tx)) ? await this.organizations.listAdministeredOrganizationIds(actorId, tx) : [];
+    const ids = actor === undefined ? administered : actor.role === 'ORGANIZATION_MANAGER' && typeof actor.activeEntityId === 'string' ? administered.filter((id) => id === actor.activeEntityId) : [];
     const slice = ids.slice((page.page - 1) * page.pageSize, page.page * page.pageSize);
     const items = await Promise.all(slice.map((id) => this.organizations.requireById(id, tx)));
     return buildPageResult(items, ids.length, page);

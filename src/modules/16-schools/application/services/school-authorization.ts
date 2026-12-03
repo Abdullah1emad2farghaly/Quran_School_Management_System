@@ -16,6 +16,8 @@ export const SchoolPermissions = {
   SET_ADMINISTRATIVE_UNIT: 'schools.school.set-administrative-unit',
   ASSIGN_MANAGER: 'schools.manager.assign',
   REVOKE_MANAGER: 'schools.manager.revoke',
+  /** 0.72.0: read the school's current manager and the assignment history (the roles that assign and revoke managers). */
+  READ_MANAGER: 'schools.manager.read',
   /** Region Manager assignments: ONLY the Organization Manager of that organization (scope target ORGANIZATION). */
   REGION_ASSIGN: 'schools.region-manager.assign',
   REGION_REVOKE: 'schools.region-manager.revoke',
@@ -61,6 +63,7 @@ export function registerSchoolAuthorization(deps: SchoolAuthorizationDeps): void
     SchoolPermissions.SET_ADMINISTRATIVE_UNIT,
     SchoolPermissions.ASSIGN_MANAGER,
     SchoolPermissions.REVOKE_MANAGER,
+    SchoolPermissions.READ_MANAGER,
   ]) {
     deps.policies.register({ code, roles: orgOrRegion, scope: 'MANAGEMENT' });
   }

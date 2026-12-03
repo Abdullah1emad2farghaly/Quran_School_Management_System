@@ -42,6 +42,21 @@ describe('school request notifications', () => {
     await w.redeliver(event);
     expect(w.notificationsOf(ids.manager1)).toHaveLength(1);
   });
+  it('0.75.0: a School Manager removed from a school is told (that manager only, with the school name); a retry creates nothing twice', async () => {
+    const event = await w.deliver(SchoolEventTypes.SCHOOL_MANAGER_REVOKED, { assignmentId: '00000000-0000-4000-8000-0000000000a1', schoolId: ids.school, userId: ids.applicant, actorId: ids.manager1 });
+    await w.redeliver(event);
+    expect(w.allNotifications()).toHaveLength(1);
+    const [n] = w.notificationsOf(ids.applicant);
+    expect(n?.type).toBe('SCHOOL_MANAGER_REVOKED');
+    expect(n?.body).toContain('Nour School');
+    expect(n?.body).toContain('removed from managing');
+    expect(w.notificationsOf(ids.manager1)).toHaveLength(0); // not the Organization Manager who removed them
+  });
+  it('0.75.0: a manager removal naming an unknown school or no user notifies nobody', async () => {
+    await w.deliver(SchoolEventTypes.SCHOOL_MANAGER_REVOKED, { schoolId: '00000000-0000-4000-8000-0000000000ff', userId: ids.applicant });
+    await w.deliver(SchoolEventTypes.SCHOOL_MANAGER_REVOKED, { schoolId: ids.school });
+    expect(w.allNotifications()).toHaveLength(0);
+  });
   it('an unknown school or a payload without an id does nothing', async () => {
     await w.deliver(SchoolEventTypes.SCHOOL_APPROVED, { schoolId: '00000000-0000-4000-8000-0000000000ff' });
     await w.deliver(SchoolEventTypes.SCHOOL_APPROVED, {});
@@ -68,6 +83,22 @@ describe('group change notifications', () => {
     expect(parent.some((n) => n.body.includes('Asr'))).toBe(true);
     expect(w.notificationsOf(ids.teacherUser1)).toHaveLength(1);
     expect(w.notificationsOf(ids.teacherUser2)).toHaveLength(1);
+  });
+  it('0.75.0: a move with a reason gives the parent of THAT student ONE notification (from, to, reason); each group Teacher still hears their side', async () => {
+    const reason = 'Moved to a level that suits his memorization';
+    const out = await w.deliver(GroupEventTypes.GROUP_STUDENT_UNASSIGNED, { groupId: ids.group1, studentId: ids.studentA, reason: 'MOVED', toGroupId: ids.group2, moveReason: reason });
+    const into = await w.deliver(GroupEventTypes.GROUP_STUDENT_ASSIGNED, { groupId: ids.group2, studentId: ids.studentA, fromGroupId: ids.group1, moveReason: reason });
+    await w.redeliver(out);
+    await w.redeliver(into);
+    const parent = w.notificationsOf(ids.parentA);
+    expect(parent).toHaveLength(1);
+    expect(parent[0]?.type).toBe('GROUP_STUDENT_MOVED');
+    expect(parent[0]?.body).toContain('Ali Ahmed');
+    expect(parent[0]?.body).toMatch(/Fajr.*Asr/u); // from «Fajr» to «Asr», in that order
+    expect(parent[0]?.body).toContain(reason);
+    expect(w.notificationsOf(ids.parentB)).toHaveLength(0);
+    expect(w.notificationsOf(ids.teacherUser1).map((n) => n.type)).toEqual(['GROUP_STUDENT_UNASSIGNED']);
+    expect(w.notificationsOf(ids.teacherUser2).map((n) => n.type)).toEqual(['GROUP_STUDENT_ASSIGNED']);
   });
   it('removal caused by archiving the group says so to the parent, and the Teacher is still told', async () => {
     await w.deliver(GroupEventTypes.GROUP_STUDENT_UNASSIGNED, { groupId: ids.group1, studentId: ids.studentB, reason: 'GROUP_ARCHIVED' });

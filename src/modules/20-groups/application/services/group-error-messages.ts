@@ -18,6 +18,7 @@ export const GROUP_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
   { code: GroupErrorCodes.GROUP_STUDENT_NOT_ACTIVE, message: { ar: 'لا يمكن إضافة إلا طالب نشط إلى مجموعة.', en: 'Only an active student can be added to a group.' } },
   { code: GroupErrorCodes.GROUP_STUDENT_ALREADY_ASSIGNED, message: { ar: 'الطالب موجود بالفعل في مجموعة؛ انقله أو أزله أولًا.', en: 'The student is already in a group; move or remove them first.' } },
   { code: GroupErrorCodes.GROUP_STUDENT_NOT_ASSIGNED, message: { ar: 'الطالب ليس في هذه المجموعة.', en: 'The student is not in this group.' } },
+  { code: GroupErrorCodes.GROUP_MOVE_REASON_REQUIRED, message: { ar: 'يجب ذكر سبب نقل الطالب (نص لا يتجاوز 500 حرف).', en: 'A reason for moving the student is required (text of at most 500 characters).' } },
   { code: GroupErrorCodes.GROUP_MOVE_TARGET_INVALID, message: { ar: 'مجموعة الوجهة غير صالحة: يجب أن تكون مجموعة نشطة أخرى في نفس المدرسة.', en: 'The target group is not valid: it must be another active group of the same school.' } },
   { code: GroupErrorCodes.GROUP_CONCURRENT_MODIFICATION, message: { ar: 'تم تعديل المجموعة بواسطة عملية أخرى؛ أعد المحاولة.', en: 'The group was changed by another operation; try again.' } },
 ];

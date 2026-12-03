@@ -18,3 +18,4 @@ export { SequelizeParentRepository } from '../infrastructure/persistence/sequeli
 export { SequelizeParentSchoolLinkRepository } from '../infrastructure/persistence/sequelize/repositories/sequelize-parent-school-link-repository';
 export { createParentRouter, PARENT_LIST_SPEC, type ParentRouterDeps } from '../presentation/http/parent-routes';
 export { parentApiDoc } from '../presentation/http/parent.openapi';
+export type { ParentChildrenCounter } from '../application/ports/parent-children-counter';

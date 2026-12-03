@@ -50,3 +50,7 @@ The migration invents nothing: existing accounts keep `full_name = NULL`. `npm r
 - **Name correction:** the personal name cannot be edited through the Parents API (it is the account's canonical name, shared by all roles); an account-level correction workflow does not exist yet and was not invented.
 - **D-3** (role assignment / user deactivation) still blocks global Parent deactivation and any role removal.
 - A Parent linked to no school keeps their account and can read `GET /parents/me`.
+
+## `childrenCount` on `GET /parents/schools/{schoolId}` (0.78.0)
+Each Parent of the school list carries `childrenCount`: how many students the Parent has in THAT school, in every status (ACTIVE, INACTIVE, ARCHIVED; the same definition as the Parents list report). Children in other schools are never counted or revealed. Schema `ParentWithChildrenCount`. `GET /parents/{id}`, `GET /parents/me` and write responses are unchanged.
+- Students belong to Module 19 (which depends on this module): new port `ParentChildrenCounter` (`application/ports/parent-children-counter.ts`), wired in `src/config/parent-children-counter.ts` to `StudentService.countStudentsOfParentsInSchool`. ONE grouped read per page. A router built without the counter returns 0.

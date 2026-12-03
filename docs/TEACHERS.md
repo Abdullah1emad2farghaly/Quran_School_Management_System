@@ -58,3 +58,12 @@ Parent + Teacher (and ORGANIZATION_MANAGER/SCHOOL_MANAGER + Teacher) share ONE a
 - The PROVISIONAL rules are confirmed (see above); the Excel import of Teachers (Module 36) will use `registerTeacher`.
 - Group assignment and the "a group has at most one teacher" invariant belong to Module 20.
 - D-3 (role assignment / user deactivation): global Teacher deactivation (§33; approved decisions 5 and 7) is not implemented.
+
+## Organization Teacher list (0.72.0)
+`GET /teachers/organizations/{organizationId}`: every Teacher whose record belongs to the organization (`teachers.organization_id`), ONE row per Teacher (never duplicated by schools or groups), including Teachers with no current school link (`schoolIds: []`). `schoolIds` = ACTIVE school links only. Paginated (`page`, `pageSize`, `sort=createdAt|-createdAt`), `filter[schoolId]` (an ACTIVE link to that school; the school must belong to the organization, otherwise 403). No search or name sort (names are on the accounts, Module 08). Only for an ORGANIZATION_MANAGER acting in exactly that organization (route guard `organizations.organization.read` + a check in `TeacherService.listTeachersOfOrganization` before anything is read). Repository: `TeacherRepository.listByOrganization` (SQL counts and pages in the database). No Teacher permission was added.
+
+## School Manager dashboard read (additive, 0.76.0)
+`TeacherService.countTeachersOfSchool(schoolId)` (+ `TeacherRepository.countBySchool`, in-memory and SQL): `COUNT(*)` of the Teachers with an ACTIVE link to the school (the same set `GET /teachers/schools/{schoolId}` lists). No rule changed.
+
+## `schoolIds` for the School Manager (0.78.1)
+In `GET /teachers/{id}` and `GET /teachers/schools/{schoolId}`, when the session acts as SCHOOL_MANAGER, `schoolIds` holds only the session's ACTIVE school (`activeEntityId` from the verified token; the route guard has already proven the Teacher is linked to it). The Teacher's other schools are not revealed. Every other role (REGION_MANAGER keeps all the Teacher's schools), `GET /teachers/me` (the Teacher's own profile) and the registration response are unchanged. Presentation-layer only (`teacher-handlers.ts`, `teacher-routes.ts`): no service, permission or query change.

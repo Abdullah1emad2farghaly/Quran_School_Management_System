@@ -68,6 +68,20 @@ export interface SchoolManagerAssignmentDto {
   readonly isActive: boolean;
 }
 
+/** The account of a School Manager as stored by Module 08 (0.72.0): null when the account no longer exists (never invented). */
+export interface SchoolManagerUserDto {
+  readonly id: string;
+  readonly fullName: string | null;
+  readonly phone: string;
+  /** The account's own state (an INACTIVE account keeps its history). */
+  readonly isActive: boolean;
+}
+
+/** One manager assignment with the manager's account (0.72.0, `GET /schools/{id}/manager[/history]`). */
+export interface SchoolManagerViewDto extends SchoolManagerAssignmentDto {
+  readonly user: SchoolManagerUserDto | null;
+}
+
 export function toSchoolManagerAssignmentDto(a: SchoolManagerAssignment): SchoolManagerAssignmentDto {
   const s = a.snapshot;
   return {

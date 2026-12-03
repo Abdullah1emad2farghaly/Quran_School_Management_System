@@ -137,6 +137,45 @@ export class StudentService {
     return buildPageResult(await this.toDtos(items, tx), total, input.page);
   }
 
+  /**
+   * Read-only, for choosing a student (Module 38 report selectors): the Students of `schoolId` in ANY status (ACTIVE, INACTIVE and ARCHIVED, unless `status` narrows it), with the optional
+   * organization guard, name search and id list applied IN THE QUERY before counting and paging. Only identification fields leave (no National ID, Parent or address). The caller has already
+   * proven the school is inside its scope.
+   */
+  async listStudentsOfSchoolForSelection(schoolId: string, input: ListStudentsForSelectionInput, tx?: TransactionContext): Promise<PageResult<StudentSelectionDto>> {
+    const { items, total } = await this.students.listBySchool(
+      schoolId,
+      {
+        ...this.query(input),
+        ...(input.organizationId !== undefined ? { organizationId: input.organizationId } : {}),
+        ...(input.search !== undefined && input.search !== '' ? { search: input.search } : {}),
+        ...(input.ids !== undefined ? { ids: input.ids } : {}),
+      },
+      tx,
+    );
+    return buildPageResult(
+      items.map((student) => {
+        const s = student.snapshot;
+        return { id: s.id, schoolId: s.schoolId, organizationId: s.organizationId, fullName: s.fullName, status: s.status, joinDate: s.joinDate };
+      }),
+      total,
+      input.page,
+    );
+  }
+
+  /** Read-only, ONE `COUNT(*)`: the ACTIVE students of the organization inside the given schools (organization statistics). An empty list of schools counts nothing. */
+  async countActiveStudentsOfSchools(organizationId: string, schoolIds: readonly string[], tx?: TransactionContext): Promise<number> {
+    return this.students.countActiveByOrganizationSchools(organizationId, [...new Set(schoolIds)], tx);
+  }
+
+  /**
+   * Read-only, for the School Manager dashboard (Module 16, 0.76.0): those of `studentIds` that belong to `schoolId` and are ACTIVE now (INACTIVE and ARCHIVED students are left
+   * out; an unknown id is left out). The caller has already authorized the school. Writes nothing.
+   */
+  listActiveStudentIdsInSchool(schoolId: string, studentIds: readonly string[], tx?: TransactionContext): Promise<string[]> {
+    return this.students.listActiveIdsInSchool(schoolId, studentIds, tx);
+  }
+
   /** The caller's own children (the PARENT role: the Parent record is derived from the verified user id, no id is accepted). */
   async listChildrenOfParentUser(userId: string, input: ListStudentsInput, tx?: TransactionContext): Promise<PageResult<StudentDto>> {
     const parent = await this.parents.findByUserId(userId, tx);
@@ -264,6 +303,24 @@ export class StudentService {
     return children.sort((a, b) => a.fullName.localeCompare(b.fullName) || a.id.localeCompare(b.id));
   }
 
+  /**
+   * Read-only, for the Parent LIST report (Module 38, 0.74.0): the children of a PAGE of Parents, only inside the given schools (the requester's scope), in one query per 100 rows
+   * (never one per Parent). Any lifecycle status; the status itself is not exposed (same rule as the PARENT report).
+   */
+  async listChildrenOfParentsForReport(
+    query: { readonly parentIds: readonly string[]; readonly schoolIds: readonly string[] },
+    tx?: TransactionContext,
+  ): Promise<Array<StudentChildReportDto & { readonly parentId: string }>> {
+    if (query.parentIds.length === 0 || query.schoolIds.length === 0) return [];
+    const children: Array<StudentChildReportDto & { readonly parentId: string }> = [];
+    for (let page = 1; ; page += 1) {
+      const { items, total } = await this.students.listByParentsInSchools(query.parentIds, query.schoolIds, { sort: 'fullName', direction: 'asc', page: { page, pageSize: 100 } }, tx);
+      children.push(...items.map((s) => ({ id: s.snapshot.id, parentId: s.snapshot.parentId as string, schoolId: s.snapshot.schoolId, fullName: s.snapshot.fullName, joinDate: s.snapshot.joinDate })));
+      if (items.length === 0 || children.length >= total) break;
+    }
+    return children;
+  }
+
   async findById(studentId: string, tx?: TransactionContext): Promise<StudentDto | undefined> {
     const student = await this.students.findById(studentId, tx);
     return student ? this.toDto(student, tx) : undefined;
@@ -284,6 +341,16 @@ export class StudentService {
    */
   countStudentsOfParentInSchool(parentId: string, schoolId: string, tx: TransactionContext): Promise<number> {
     return this.students.countByParentInSchool(parentId, schoolId, tx);
+  }
+
+  /**
+   * Read-only (0.78.0, `childrenCount` of `GET /parents/schools/{schoolId}`): per Parent, how many students they have in `schoolId`, in EVERY status (the definition of the
+   * Parents list report's `childrenCount`); children in other schools are never counted. ONE grouped query; a Parent without students maps to 0. The caller has authorized the school.
+   */
+  async countStudentsOfParentsInSchool(parentIds: readonly string[], schoolId: string, tx?: TransactionContext): Promise<Map<string, number>> {
+    const rows = await this.students.countByParentsInSchool(parentIds, schoolId, tx);
+    const counts = new Map(rows.map((r) => [r.parentId, r.total]));
+    return new Map(parentIds.map((id) => [id, counts.get(id) ?? 0]));
   }
 
   // ---------------------------------------------------------------------------------------------- internals
@@ -324,13 +391,34 @@ export class StudentService {
 export type StudentLookup = Pick<StudentService, 'findById' | 'findScopeById' | 'listReportFacts'>;
 
 /** Read-only lookup for the Parent report (Module 38). */
-export type StudentChildrenReportLookup = Pick<StudentService, 'listChildrenOfParentForReport'>;
+export type StudentChildrenReportLookup = Pick<StudentService, 'listChildrenOfParentForReport' | 'listChildrenOfParentsForReport'>;
 
 /** A child of a Parent as the Parent report needs it: no lifecycle status. */
 export interface StudentChildReportDto {
   readonly id: string;
   readonly schoolId: string;
   readonly fullName: string;
+  /** `YYYY-MM-DD` (Africa/Cairo). */
+  readonly joinDate: string;
+}
+
+/** Input of `listStudentsOfSchoolForSelection`: the usual list input plus the query-level narrowing. */
+export interface ListStudentsForSelectionInput extends ListStudentsInput {
+  /** Only students of this organization (query-level guard). */
+  readonly organizationId?: string;
+  /** Substring of the full name. */
+  readonly search?: string;
+  /** Only these student ids (an empty list matches nothing). */
+  readonly ids?: readonly string[];
+}
+
+/** What a selection list needs to identify a student: no National ID, Parent or address. */
+export interface StudentSelectionDto {
+  readonly id: string;
+  readonly schoolId: string;
+  readonly organizationId: string;
+  readonly fullName: string;
+  readonly status: StudentStatus;
   /** `YYYY-MM-DD` (Africa/Cairo). */
   readonly joinDate: string;
 }

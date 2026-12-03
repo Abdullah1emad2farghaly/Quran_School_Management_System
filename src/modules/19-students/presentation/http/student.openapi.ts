@@ -86,6 +86,17 @@ const historySchema = s.object(
 );
 
 const addressExample = { administrativeUnitId: UNIT_ID, villageName: 'برمشا', since: '2026-10-18T09:30:00.000Z' };
+/** 0.78.0: the FULL view of the read endpoints: the Student plus their current group. */
+const studentWithGroupSchema = s.object(
+  {
+    ...(studentSchema.properties ?? {}),
+    groupId: s.uuid({ nullable: true, description: 'The group the student is currently in (open assignment period, this school); null when in no group.' }),
+    groupName: s.string({ nullable: true, description: 'The name of that group; null when the student is in no group.', example: 'حلقة الفجر' }),
+  },
+  [...(studentSchema.required ?? []), 'groupId', 'groupName'],
+  { description: 'A Student with their current group.' },
+);
+const studentReadExample = (overrides: Record<string, unknown> = {}): Record<string, unknown> => studentExample({ groupId: '33333333-3333-4333-8333-333333333333', groupName: 'حلقة الفجر', ...overrides });
 const studentExample = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: STUDENT_ID,
   schoolId: SCHOOL_ID,
@@ -192,7 +203,7 @@ export const studentApiDoc: ModuleApiDoc = {
         reference: REFERENCE,
       },
       query: listQueryParameters(STUDENT_LIST_SPEC),
-      success: { status: 200, description: 'A page of the caller\'s children.', paginated: true, data: ref('Student'), example: studentExample() },
+      success: { status: 200, description: 'A page of the caller\'s children, each with `groupId` / `groupName` (current group, null when none).', paginated: true, data: ref('StudentWithGroup'), example: studentReadExample() },
       errors: [NOT_ALLOWED],
     },
     {
@@ -204,7 +215,7 @@ export const studentApiDoc: ModuleApiDoc = {
       authorization: schoolManager(StudentPermissions.LIST, 'The school in the path (the caller must be its active manager).'),
       pathParams: schoolIdParam,
       query: listQueryParameters(STUDENT_LIST_SPEC),
-      success: { status: 200, description: 'A page of Students.', paginated: true, data: ref('Student'), example: studentExample() },
+      success: { status: 200, description: 'A page of Students, each with `groupId` / `groupName`: the group the student is currently in (null when in no group).', paginated: true, data: ref('StudentWithGroup'), example: studentReadExample() },
       errors: [NOT_ALLOWED],
     },
     {
@@ -216,7 +227,7 @@ export const studentApiDoc: ModuleApiDoc = {
       authorization: schoolManager(StudentPermissions.LIST_BY_PARENT, 'A Parent linked to a school the caller actively manages (proven by the Module 17 MANAGEMENT/PARENT scope resolver from server data).'),
       pathParams: parentIdParam,
       query: listQueryParameters(STUDENT_LIST_SPEC),
-      success: { status: 200, description: 'A page of the Parent\'s Students in the caller\'s schools.', paginated: true, data: ref('Student'), example: studentExample() },
+      success: { status: 200, description: 'A page of the Parent\'s Students in the caller\'s schools, each with `groupId` / `groupName`.', paginated: true, data: ref('StudentWithGroup'), example: studentReadExample() },
       errors: [NOT_ALLOWED],
     },
     {
@@ -237,7 +248,7 @@ export const studentApiDoc: ModuleApiDoc = {
       },
       pathParams: studentIdParam,
       // The body is the full student (School Manager, Parent) or the minimal view (Teacher): documented as `anyOf` both.
-      success: { status: 200, description: 'The Student: the full view (School Manager, the Student\'s Parent) or the minimal Teacher view.', data: { anyOf: [ref('Student'), ref('StudentTeacherView')] }, example: studentExample() },
+      success: { status: 200, description: 'The Student: the full view with `groupId` / `groupName` (School Manager, the Student\'s Parent) or the minimal Teacher view (unchanged).', data: { anyOf: [ref('StudentWithGroup'), ref('StudentTeacherView')] }, example: studentReadExample() },
       errors: [NOT_ALLOWED, notFound],
     },
     {
@@ -289,6 +300,7 @@ export const studentApiDoc: ModuleApiDoc = {
   schemas: {
     StudentAddress: addressSchema,
     Student: studentSchema,
+    StudentWithGroup: studentWithGroupSchema,
     StudentTeacherView: teacherStudentSchema,
     StudentHistoryEntry: historySchema,
   },

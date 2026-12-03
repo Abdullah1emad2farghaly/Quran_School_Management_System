@@ -1,5 +1,5 @@
 import type { TransactionContext } from '../../../00-shared-kernel/public';
-import type { TeacherListQuery, TeacherRepository } from '../../application/ports/teacher-repository';
+import type { TeacherListQuery, TeacherRepository, TeacherOrganizationListQuery } from '../../application/ports/teacher-repository';
 import type { TeacherSchoolLinkRepository } from '../../application/ports/teacher-school-link-repository';
 import { Teacher, type TeacherSnapshot } from '../../domain/entities/teacher';
 import { TeacherSchoolLink, type TeacherSchoolLinkSnapshot } from '../../domain/entities/teacher-school-link';
@@ -32,6 +32,10 @@ export class InMemoryTeacherRepository implements TeacherRepository {
   lockById(id: string, tx: TransactionContext): Promise<Teacher | undefined> {
     return this.findById(id, tx);
   }
+  async countBySchool(schoolId: string, _tx?: TransactionContext): Promise<number> {
+    const ids = new Set(this.activeTeacherIdsOfSchool(schoolId));
+    return [...this.rows.values()].filter((r) => ids.has(r.id)).length;
+  }
   async listBySchool(query: TeacherListQuery, _tx?: TransactionContext): Promise<{ items: Teacher[]; total: number }> {
     const ids = new Set(this.activeTeacherIdsOfSchool(query.schoolId));
     const key = (r: TeacherSnapshot) => r.createdAt.getTime();
@@ -41,6 +45,20 @@ export class InMemoryTeacherRepository implements TeacherRepository {
       .sort((a, b) => {
         const ka = key(a);
         const kb = key(b);
+        return ka < kb ? -sign : ka > kb ? sign : a.id < b.id ? -1 : 1;
+      });
+    const start = (query.page.page - 1) * query.page.pageSize;
+    return { items: all.slice(start, start + query.page.pageSize).map((r) => Teacher.rehydrate(r)), total: all.length };
+  }
+
+  async listByOrganization(query: TeacherOrganizationListQuery, _tx?: TransactionContext): Promise<{ items: Teacher[]; total: number }> {
+    const inSchool = query.schoolId !== undefined ? new Set(this.activeTeacherIdsOfSchool(query.schoolId)) : undefined;
+    const sign = query.direction === 'asc' ? 1 : -1;
+    const all = [...this.rows.values()]
+      .filter((r) => r.organizationId === query.organizationId && (!inSchool || inSchool.has(r.id)))
+      .sort((a, b) => {
+        const ka = a.createdAt.getTime();
+        const kb = b.createdAt.getTime();
         return ka < kb ? -sign : ka > kb ? sign : a.id < b.id ? -1 : 1;
       });
     const start = (query.page.page - 1) * query.page.pageSize;

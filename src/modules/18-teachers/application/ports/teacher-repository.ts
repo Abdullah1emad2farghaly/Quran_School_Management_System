@@ -11,6 +11,15 @@ export interface TeacherListQuery {
   readonly page: PageRequest;
 }
 
+/** The Teachers of ONE organization (0.72.0), optionally only those with an ACTIVE link to one of its schools. */
+export interface TeacherOrganizationListQuery {
+  readonly organizationId: string;
+  readonly schoolId?: string;
+  readonly sort: TeacherSortKey;
+  readonly direction: 'asc' | 'desc';
+  readonly page: PageRequest;
+}
+
 export interface TeacherRepository {
   /** Inserts a new Teacher. The unique index on `user_id` is the final guard: one Teacher record per account. */
   insert(teacher: Teacher, tx: TransactionContext): Promise<void>;
@@ -23,4 +32,8 @@ export interface TeacherRepository {
   lockById(id: string, tx: TransactionContext): Promise<Teacher | undefined>;
   /** Teachers with an ACTIVE link to the school. */
   listBySchool(query: TeacherListQuery, tx?: TransactionContext): Promise<{ items: Teacher[]; total: number }>;
+  /** Read-only `COUNT(*)`: the Teachers with an ACTIVE link to the school (the same set `listBySchool` lists). */
+  countBySchool(schoolId: string, tx?: TransactionContext): Promise<number>;
+  /** Teachers whose record belongs to the organization (one row per Teacher, so never duplicated), with or without school links; `schoolId` narrows to an ACTIVE link. Counted and paged by the database. */
+  listByOrganization(query: TeacherOrganizationListQuery, tx?: TransactionContext): Promise<{ items: Teacher[]; total: number }>;
 }

@@ -26,9 +26,17 @@ describe('login', () => {
     expect(result.tokenType).toBe('Bearer');
     expect(result.accessTokenExpiresAt).toEqual(new Date(h.clock.now().getTime() + 15 * 60_000));
     expect(result.refreshTokenExpiresAt).toEqual(new Date(h.clock.now().getTime() + REFRESH_TOKEN_TTL_SECONDS * 1000));
-    expect(result.user).toEqual({ id: u.id, phone: `+20${u.phone.slice(1)}` });
+    expect(result.user).toEqual({ id: u.id, phone: `+20${u.phone.slice(1)}`, fullName: null }); // an account without a name: null (0.72.1)
     expect(result.roles).toEqual(['TEACHER']);
     expect(await h.service.authenticate(result.accessToken)).toMatchObject({ userId: u.id });
+  });
+
+  it('0.72.1: returns the account\'s canonical full name with the user, on login and on refresh', async () => {
+    const h = createSessionHarness();
+    const u = await h.createUser({ role: 'TEACHER', fullName: 'محمد أحمد علي' } as never);
+    const result = await h.service.login({ phone: u.phone, password: u.password });
+    expect(result.user).toEqual({ id: u.id, phone: `+20${u.phone.slice(1)}`, fullName: 'محمد أحمد علي' });
+    expect((await h.service.refresh(result.refreshToken)).user.fullName).toBe('محمد أحمد علي');
   });
 
   it('returns schoolId: the school the user manages as School Manager, and null for everyone else', async () => {

@@ -44,6 +44,8 @@ export interface SchoolListQuery {
   readonly schoolIds?: readonly string[];
   /** ENTITY scope: when present the result is further restricted to the schools of this administrative unit AND its descendants (a Region Manager's assigned area). Never widens visibility. */
   readonly scopeUnitId?: string;
+  /** Optional free text: a substring of the school NAME or of its CODE. Applied in the same WHERE as the visibility rules, before counting and paging (it never widens visibility). */
+  readonly search?: string;
   readonly sort: SchoolSortKey;
   readonly direction: 'asc' | 'desc';
   readonly page: PageRequest;

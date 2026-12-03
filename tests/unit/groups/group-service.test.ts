@@ -204,13 +204,32 @@ describe('students in groups: ONE group at a time, same school, ACTIVE students 
     const b = await t.newGroup(school.id, manager.id, { name: 'B' });
     const s = await t.registerStudent(school.id, parent.id, manager.id);
     await t.groups.assignStudent(a.id, s.id, manager.id);
-    await t.groups.moveStudent(a.id, s.id, b.id, manager.id);
+    await t.groups.moveStudent(a.id, s.id, b.id, manager.id, 'نقل لمستوى مناسب');
     const periods = await t.groups.listAssignmentHistoryOfStudent(s.id);
     expect(periods.map((p) => [p.groupName, p.endReason])).toEqual([['A', 'MOVED'], ['B', null]]);
     expect((await t.groups.listStudentsOfGroup(a.id, page)).items).toEqual([]);
     expect((await t.groups.listStudentsOfGroup(b.id, page)).items.map((x) => x.studentId)).toEqual([s.id]);
     const types = t.h.store.messages.filter((m) => m.aggregateType === 'GroupAssignment').map((m) => m.eventType);
     expect(types).toEqual(['GroupStudentAssigned', 'GroupStudentUnassigned', 'GroupStudentAssigned']);
+  });
+
+  it('0.75.0: a move REQUIRES a reason (missing, blank or not text: refused before anything changes); the reason and both groups travel in the move events', async () => {
+    const { t, school, manager, parent } = await setup();
+    const a = await t.newGroup(school.id, manager.id, { name: 'A' });
+    const b = await t.newGroup(school.id, manager.id, { name: 'B' });
+    const s = await t.registerStudent(school.id, parent.id, manager.id);
+    await t.groups.assignStudent(a.id, s.id, manager.id);
+    for (const bad of ['', '   ', undefined, null, 42]) {
+      expect(await codeOf(t.groups.moveStudent(a.id, s.id, b.id, manager.id, bad as never))).toBe(bad === 42 ? 'INVALID_GROUP_REASON' : 'GROUP_MOVE_REASON_REQUIRED');
+    }
+    expect(await codeOf(t.groups.moveStudent(a.id, s.id, b.id, manager.id, 'x'.repeat(501)))).toBe('INVALID_GROUP_REASON');
+    expect((await t.groups.listStudentsOfGroup(a.id, page)).items.map((x) => x.studentId)).toEqual([s.id]); // nothing moved
+    await t.groups.moveStudent(a.id, s.id, b.id, manager.id, '  نقل   لمستوى يناسب حفظه ');
+    const moves = t.h.store.messages.filter((m) => m.aggregateType === 'GroupAssignment').slice(-2);
+    expect(moves.map((m) => [m.eventType, typeof m.payload === 'string' ? JSON.parse(m.payload) : m.payload])).toMatchObject([
+      ['GroupStudentUnassigned', { groupId: a.id, studentId: s.id, reason: 'MOVED', toGroupId: b.id, moveReason: 'نقل لمستوى يناسب حفظه' }],
+      ['GroupStudentAssigned', { groupId: b.id, studentId: s.id, fromGroupId: a.id, moveReason: 'نقل لمستوى يناسب حفظه' }],
+    ]);
   });
 
   it('refuses invalid move targets and a student that is not in the source group; a failed move changes nothing', async () => {
@@ -221,13 +240,13 @@ describe('students in groups: ONE group at a time, same school, ACTIVE students 
     const b = await t.newGroup(school.id, manager.id);
     const other = await t.newGroup(school2.id, manager2.id);
     const s = await t.registerStudent(school.id, parent.id, manager.id);
-    expect(await codeOf(t.groups.moveStudent(a.id, s.id, b.id, manager.id))).toBe('GROUP_STUDENT_NOT_ASSIGNED');
+    expect(await codeOf(t.groups.moveStudent(a.id, s.id, b.id, manager.id, 'نقل لمستوى مناسب'))).toBe('GROUP_STUDENT_NOT_ASSIGNED');
     await t.groups.assignStudent(a.id, s.id, manager.id);
-    expect(await codeOf(t.groups.moveStudent(a.id, s.id, a.id, manager.id))).toBe('GROUP_MOVE_TARGET_INVALID');
-    expect(await codeOf(t.groups.moveStudent(a.id, s.id, UNKNOWN, manager.id))).toBe('GROUP_MOVE_TARGET_INVALID');
-    expect(await codeOf(t.groups.moveStudent(a.id, s.id, other.id, manager.id))).toBe('GROUP_MOVE_TARGET_INVALID'); // another school
+    expect(await codeOf(t.groups.moveStudent(a.id, s.id, a.id, manager.id, 'نقل لمستوى مناسب'))).toBe('GROUP_MOVE_TARGET_INVALID');
+    expect(await codeOf(t.groups.moveStudent(a.id, s.id, UNKNOWN, manager.id, 'نقل لمستوى مناسب'))).toBe('GROUP_MOVE_TARGET_INVALID');
+    expect(await codeOf(t.groups.moveStudent(a.id, s.id, other.id, manager.id, 'نقل لمستوى مناسب'))).toBe('GROUP_MOVE_TARGET_INVALID'); // another school
     await t.groups.archiveGroup(b.id, null, manager.id);
-    expect(await codeOf(t.groups.moveStudent(a.id, s.id, b.id, manager.id))).toBe('GROUP_MOVE_TARGET_INVALID'); // archived target
+    expect(await codeOf(t.groups.moveStudent(a.id, s.id, b.id, manager.id, 'نقل لمستوى مناسب'))).toBe('GROUP_MOVE_TARGET_INVALID'); // archived target
     expect((await t.groups.listAssignmentHistoryOfStudent(s.id)).length).toBe(1);
     expect((await t.groups.listStudentsOfGroup(a.id, page)).items.length).toBe(1);
   });
@@ -373,7 +392,7 @@ describe('studentsCount: the students CURRENTLY in the group, counted once, 0 wh
     expect(await counts()).toEqual({ [g1.id]: 2, [g2.id]: 0 });
     expect((await t.groups.getGroup(g1.id)).studentsCount).toBe(2);
 
-    await t.groups.moveStudent(g1.id, s1.id, g2.id, manager.id); // the old period ended: counted only in the new group, never twice
+    await t.groups.moveStudent(g1.id, s1.id, g2.id, manager.id, 'نقل لمستوى مناسب'); // the old period ended: counted only in the new group, never twice
     expect(await counts()).toEqual({ [g1.id]: 1, [g2.id]: 1 });
     await t.groups.unassignStudent(g1.id, s2.id, manager.id);
     expect(await counts()).toEqual({ [g1.id]: 0, [g2.id]: 1 });

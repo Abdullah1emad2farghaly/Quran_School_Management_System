@@ -24,4 +24,23 @@ export interface ClassSessionRepository {
   listOpenSlotIds(tx?: TransactionContext): Promise<string[]>;
   listByGroup(groupId: string, filter: SessionListFilter, page: PageRequest, tx?: TransactionContext): Promise<{ items: ClassSession[]; total: number }>;
   listByTeacher(teacherId: string, filter: SessionListFilter, page: PageRequest, tx?: TransactionContext): Promise<{ items: ClassSession[]; total: number }>;
+  /**
+   * Read-only (School Manager dashboard): the sessions of ONE school on ONE business date whose scheduled start is at or before `now`, CANCELLED ones included (0.77.2: the
+   * dashboard counts a persisted Teacher ABSENT of a cancelled session and leaves cancelled sessions out of the student figures), oldest start first, with their status.
+   * Plain read, nothing is locked or written.
+   */
+  listStartedOfSchoolOnDate(schoolId: string, occurrenceDate: string, now: Date, tx?: TransactionContext): Promise<StartedSessionRow[]>;
+  /** Read-only (0.77.0): those of `groupIds` that have a session whose status is OPEN or IN_PROGRESS right now. An empty list matches nothing. */
+  listGroupIdsWithOpenSession(groupIds: readonly string[], tx?: TransactionContext): Promise<string[]>;
+  /** Read-only (0.77.2): `COUNT(DISTINCT group_id)` of the school's sessions whose status is IN_PROGRESS right now (OPEN, COMPLETED and CANCELLED are not counted). */
+  countGroupsWithSessionInProgressOfSchool(schoolId: string, tx?: TransactionContext): Promise<number>;
+}
+
+/** The columns the dashboard needs of a session whose scheduled start has arrived (any status, CANCELLED included). */
+export interface StartedSessionRow {
+  readonly id: string;
+  readonly groupId: string;
+  readonly teacherId: string;
+  readonly scheduledStart: Date;
+  readonly status: SessionStatus;
 }

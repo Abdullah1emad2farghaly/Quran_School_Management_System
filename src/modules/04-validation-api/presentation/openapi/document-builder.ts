@@ -187,13 +187,15 @@ function successResponse(op: OperationDoc): OpenAPIV3.ResponseObject {
     };
   }
   const dataSchema: SchemaOrRef = s.paginated ? { type: 'array', items: s.data as SchemaOrRef } : (s.data as SchemaOrRef);
+  // `paginated`: data is the page (an array); `pageMeta`: data is one object whose inner list is paged. Both carry the standard `meta`.
+  const withMeta = s.paginated === true || s.pageMeta === true;
   const schema: OpenAPIV3.SchemaObject = {
     type: 'object',
-    required: s.paginated ? ['success', 'data', 'meta'] : ['success', 'data'],
+    required: withMeta ? ['success', 'data', 'meta'] : ['success', 'data'],
     properties: {
       success: { type: 'boolean', enum: [true] },
       data: dataSchema,
-      ...(s.paginated ? { meta: { $ref: '#/components/schemas/PaginationMeta' } } : {}),
+      ...(withMeta ? { meta: { $ref: '#/components/schemas/PaginationMeta' } } : {}),
       requestId: { type: 'string' },
     },
   };
@@ -207,7 +209,7 @@ function successResponse(op: OperationDoc): OpenAPIV3.ResponseObject {
         examples: {
           success: {
             summary: 'Success',
-            value: { success: true, data: exampleData, ...(s.paginated ? { meta: { page: 1, pageSize: 20, total: 1, totalPages: 1 } } : {}), requestId: EXAMPLE_REQUEST_ID },
+            value: { success: true, data: exampleData, ...(withMeta ? { meta: { page: 1, pageSize: 20, total: 1, totalPages: 1 } } : {}), requestId: EXAMPLE_REQUEST_ID },
           },
         },
       },

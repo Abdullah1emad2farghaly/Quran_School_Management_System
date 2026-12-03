@@ -92,3 +92,6 @@ npm run test:db             # needs MariaDB
 npm test
 npm run build
 ```
+
+## School Manager dashboard read (additive, 0.76.0)
+`AttendanceService.listStatusesOfSessions(sessionIds)` (+ `AttendanceRepository.listStatusesOfSessions`, in-memory and SQL): `{ sessionId, subjectType, subjectId, status }` of every PERSISTED record of the given sessions (served by `uq_attendance_session_subject`). A subject without a record is simply not returned; nothing is inferred. No attendance rule, write path or the automatic Teacher-absence rule changed; no new import (the boundary test is unchanged).

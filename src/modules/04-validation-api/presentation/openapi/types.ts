@@ -54,6 +54,11 @@ export interface SuccessDoc {
   /** An example of `data` (of ONE item when `paginated`). */
   readonly example?: unknown;
   readonly paginated?: boolean;
+  /**
+   * `data` is ONE object (not an array) but the envelope ALSO carries the standard `meta` (`PaginationMeta`: page, pageSize, total, totalPages) of a list INSIDE that object (for example the
+   * rows of a report). Documents `meta` as required, with an example. Not used together with `paginated`.
+   */
+  readonly pageMeta?: boolean;
   /** Documents `Cache-Control: no-store` (token and OTP answers). */
   readonly noStore?: boolean;
   /**

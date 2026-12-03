@@ -10,6 +10,7 @@ import {
 import type { OutboxService } from '../../../06-domain-events-outbox/public';
 import { initialPasswordFromPhone, normalizePhone, type IdentityService } from '../../../08-identity-core/public';
 import type { RoleService } from '../../../09-roles-permissions/public';
+import { authorizationError } from '../../../12-authorization-engine/public';
 import type { SchoolLookup } from '../../../16-schools/public';
 import type { ParentLookup } from '../../../17-parents/public';
 import { Teacher } from '../../domain/entities/teacher';
@@ -38,6 +39,18 @@ export interface TeacherRegistrationResult {
 
 export interface ListTeachersInput {
   readonly schoolId: string;
+  readonly sort?: TeacherSortKey;
+  readonly direction?: 'asc' | 'desc';
+  readonly page: PageRequest;
+}
+
+/** `GET /organizations/{id}/teachers` (0.72.0): the organization comes from the route, which has already proven it is the session's ACTIVE organization. */
+export interface ListOrganizationTeachersInput {
+  readonly organizationId: string;
+  /** The session's acting context (role + active entity), from the verified token. Must be ORGANIZATION_MANAGER acting in exactly `organizationId`. */
+  readonly actor: { readonly role: string | null; readonly activeEntityId?: string | null } | undefined;
+  /** Only Teachers with an ACTIVE link to this school; the school must belong to the organization (otherwise 403 ACCESS_DENIED). */
+  readonly schoolId?: string;
   readonly sort?: TeacherSortKey;
   readonly direction?: 'asc' | 'desc';
   readonly page: PageRequest;
@@ -161,6 +174,11 @@ export class TeacherService {
     return this.toDto(teacher, tx);
   }
 
+  /** Read-only, ONE `COUNT(*)` (School Manager dashboard, 0.76.0): the Teachers with an ACTIVE link to `schoolId`, the same set `listTeachersOfSchool` lists. The caller has already authorized the school. */
+  countTeachersOfSchool(schoolId: string, tx?: TransactionContext): Promise<number> {
+    return this.teachers.countBySchool(schoolId, tx);
+  }
+
   /** The Teachers with an ACTIVE link to `schoolId` (the route has already proven the caller manages that school). */
   async listTeachersOfSchool(input: ListTeachersInput, tx?: TransactionContext): Promise<PageResult<TeacherListItemDto>> {
     const { items, total } = await this.teachers.listBySchool(
@@ -171,6 +189,33 @@ export class TeacherService {
     // `groupsCount`: the ACTIVE groups each Teacher has in THIS school, for the whole page in ONE grouped query (the school scope is the one the route already authorized).
     const groupCounts = items.length > 0 ? await this.groupDependencies.countGroupsOfTeachersInSchool(items.map((t) => t.id), input.schoolId, tx) : new Map<string, number>();
     const dtos = await Promise.all(items.map(async (teacher) => ({ ...toTeacherDto({ teacher, ...(await this.accountOf(teacher.userId, tx)), links: links.get(teacher.id) ?? [] }), groupsCount: groupCounts.get(teacher.id) ?? 0 })));
+    return buildPageResult(dtos, total, input.page);
+  }
+
+  /**
+   * Every Teacher of ONE organization (0.72.0): the Teacher record's own organization, so Teachers with no current school link are included and a Teacher appears
+   * once however many groups or schools they have. `schoolIds` lists their ACTIVE school links (never invented). Counted and paged by the database.
+   */
+  async listTeachersOfOrganization(input: ListOrganizationTeachersInput, tx?: TransactionContext): Promise<PageResult<TeacherDto>> {
+    // Checked here, independently of the route guard and before anything is read: no context, another role, no entity or another organization is 403.
+    const actor = input.actor;
+    if (!actor || actor.role !== 'ORGANIZATION_MANAGER' || typeof actor.activeEntityId !== 'string' || actor.activeEntityId !== input.organizationId) throw authorizationError('ACCESS_DENIED');
+    if (input.schoolId !== undefined) {
+      const school = await this.schools.findById(input.schoolId, tx);
+      if (!school || school.organizationId !== input.organizationId) throw authorizationError('ACCESS_DENIED');
+    }
+    const { items, total } = await this.teachers.listByOrganization(
+      {
+        organizationId: input.organizationId,
+        ...(input.schoolId !== undefined ? { schoolId: input.schoolId } : {}),
+        sort: input.sort ?? 'createdAt',
+        direction: input.direction ?? 'desc',
+        page: input.page,
+      },
+      tx,
+    );
+    const links = await this.links.listActiveByTeachers(items.map((t) => t.id), tx);
+    const dtos = await Promise.all(items.map(async (teacher) => toTeacherDto({ teacher, ...(await this.accountOf(teacher.userId, tx)), links: links.get(teacher.id) ?? [] })));
     return buildPageResult(dtos, total, input.page);
   }
 

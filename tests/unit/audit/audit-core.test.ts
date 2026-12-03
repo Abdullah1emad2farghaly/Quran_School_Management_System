@@ -83,7 +83,8 @@ describe('recorder, handler and scoped reads', () => {
       scopes: { organizationOfSchool: async (s) => { lookups.push(s); return s === S1 ? ORG1 : s === S2 ? ORG2 : null; } },
       clock: { now: () => new Date('2026-11-16T10:00:00Z') },
     });
-    const directory = { organizationIdsOf: async (u: string) => (u === 'orgmgr' ? [ORG1] : []), schoolIdsOf: async (u: string) => (u === 'schoolmgr' ? [S2] : []) };
+    // 0.72.0: 'orgmgr' administers ORG1 AND ORG2 and 'schoolmgr' manages S1 and S2, so the ACTIVE entity is what decides what they see.
+    const directory = { organizationIdsOf: async (u: string) => (u === 'orgmgr' ? [ORG1, ORG2] : []), schoolIdsOf: async (u: string) => (u === 'schoolmgr' ? [S1, S2] : []) };
     return { repository, recorder, lookups, query: new AuditQueryService({ repository, scopes: directory }) };
   }
   const listQuery = { page: { page: 1, pageSize: 50 }, sort: [{ key: 'timestamp', direction: 'desc' as const }], filters: {} };
@@ -121,28 +122,59 @@ describe('recorder, handler and scoped reads', () => {
   it('Main Admin reads all; an Organization Manager only their organization; a School Manager only their school', async () => {
     const h = await seeded();
     expect((await h.query.list({ userId: 'admin', activeRole: 'MAIN_ADMIN' }, listQuery, {})).items).toHaveLength(3);
-    const org = (await h.query.list({ userId: 'orgmgr', activeRole: 'ORGANIZATION_MANAGER' }, listQuery, {})).items;
+    const org = (await h.query.list({ userId: 'orgmgr', activeRole: 'ORGANIZATION_MANAGER', activeEntityId: ORG1 }, listQuery, {})).items;
     expect(org).toHaveLength(1);
     expect(org[0]!.organizationId).toBe(ORG1);
-    const sch = (await h.query.list({ userId: 'schoolmgr', activeRole: 'SCHOOL_MANAGER' }, listQuery, {})).items;
+    const sch = (await h.query.list({ userId: 'schoolmgr', activeRole: 'SCHOOL_MANAGER', activeEntityId: S2 }, listQuery, {})).items;
     expect(sch).toHaveLength(1);
     expect(sch[0]!.schoolId).toBe(S2);
   });
   it('every other role, a stranger and no active role see nothing', async () => {
     const h = await seeded();
     for (const role of ['TEACHER', 'STUDENT', 'PARENT', 'SUBSCRIPTION_COLLECTOR', 'GOVERNORATE_MANAGER', null]) expect((await h.query.list({ userId: 'x', activeRole: role }, listQuery, {})).items).toHaveLength(0);
-    expect((await h.query.list({ userId: 'stranger', activeRole: 'ORGANIZATION_MANAGER' }, listQuery, {})).items).toHaveLength(0);
+    expect((await h.query.list({ userId: 'stranger', activeRole: 'ORGANIZATION_MANAGER', activeEntityId: ORG1 }, listQuery, {})).items).toHaveLength(0);
+  });
+  it('0.72.0: an Organization / School Manager sees ONLY the active entity; no entity, an empty one or one they do not hold sees nothing (never the union)', async () => {
+    const h = await seeded();
+    for (const entity of [undefined, null, '', randomUUID()]) {
+      const viewer = { userId: 'orgmgr', activeRole: 'ORGANIZATION_MANAGER', ...(entity !== undefined ? { activeEntityId: entity } : {}) };
+      expect((await h.query.list(viewer, listQuery, {})).items, String(entity)).toHaveLength(0);
+    }
+    // the same account, acting in ORG1 then ORG2: each time only that organization's record
+    expect((await h.query.list({ userId: 'orgmgr', activeRole: 'ORGANIZATION_MANAGER', activeEntityId: ORG1 }, listQuery, {})).items.map((r) => r.organizationId)).toEqual([ORG1]);
+    expect((await h.query.list({ userId: 'orgmgr', activeRole: 'ORGANIZATION_MANAGER', activeEntityId: ORG2 }, listQuery, {})).items.map((r) => r.organizationId)).toEqual([ORG2]);
+    expect((await h.query.list({ userId: 'schoolmgr', activeRole: 'SCHOOL_MANAGER', activeEntityId: S1 }, listQuery, {})).items.map((r) => r.schoolId)).toEqual([S1]);
+    expect((await h.query.list({ userId: 'schoolmgr', activeRole: 'SCHOOL_MANAGER', activeEntityId: S2 }, listQuery, {})).items.map((r) => r.schoolId)).toEqual([S2]);
+    for (const entity of [undefined, null, '', randomUUID()]) {
+      const viewer = { userId: 'schoolmgr', activeRole: 'SCHOOL_MANAGER', ...(entity !== undefined ? { activeEntityId: entity } : {}) };
+      expect((await h.query.list(viewer, listQuery, {})).items, String(entity)).toHaveLength(0);
+    }
+  });
+  it('0.72.0: actorName is the current name from the lookup, null for a system event or an account that no longer exists', async () => {
+    const repository = new InMemoryAuditRepository();
+    const recorder = new AuditRecorder({ repository, scopes: { organizationOfSchool: async () => ORG1 }, clock: { now: () => new Date('2026-11-16T10:00:00Z') } } as never);
+    const named = randomUUID();
+    const deleted = randomUUID();
+    await recorder.record(ev('SubscriptionPaid', { schoolId: S1 }, { metadata: { actorUserId: named } as never }));
+    await recorder.record(ev('SubscriptionWaived', { schoolId: S1 }, { metadata: { actorUserId: deleted } as never }));
+    await recorder.record(ev('UserCreated', { userId: U }, { aggregateType: 'User', aggregateId: U }));
+    const query = new AuditQueryService({ repository, scopes: { organizationIdsOf: async () => [], schoolIdsOf: async () => [] }, actors: { findManyByIds: async (ids) => ids.filter((id) => id === named).map((id) => ({ id, fullName: 'محمد أحمد علي' })) } });
+    const items = (await query.list({ userId: 'admin', activeRole: 'MAIN_ADMIN' }, listQuery, {})).items;
+    const byActor = new Map(items.map((r) => [r.actorUserId, r.actorName]));
+    expect(byActor.get(named)).toBe('محمد أحمد علي');
+    expect(byActor.get(deleted)).toBeNull();
+    expect(items.filter((r) => r.actorUserId === null).every((r) => r.actorName === null)).toBe(true);
   });
   it('a filter narrows but never widens the scope', async () => {
     const h = await seeded();
-    expect((await h.query.list({ userId: 'orgmgr', activeRole: 'ORGANIZATION_MANAGER' }, listQuery, { organizationId: ORG2 })).items).toHaveLength(0);
+    expect((await h.query.list({ userId: 'orgmgr', activeRole: 'ORGANIZATION_MANAGER', activeEntityId: ORG1 }, listQuery, { organizationId: ORG2 })).items).toHaveLength(0);
   });
   it('get: unscoped, foreign and unknown records answer the same 404; Main Admin reads an unscoped one', async () => {
     const h = await seeded();
     const all = [...h.repository.records.values()];
     const unscoped = all.find((r) => r.organizationId === null && r.schoolId === null)!;
     const foreign = all.find((r) => r.organizationId === ORG2)!;
-    const org = { userId: 'orgmgr', activeRole: 'ORGANIZATION_MANAGER' };
+    const org = { userId: 'orgmgr', activeRole: 'ORGANIZATION_MANAGER', activeEntityId: ORG1 };
     for (const id of [unscoped.id, foreign.id, randomUUID()]) await expect(h.query.get(org, id)).rejects.toMatchObject({ code: 'AUDIT_RECORD_NOT_FOUND' });
     expect((await h.query.get({ userId: 'admin', activeRole: 'MAIN_ADMIN' }, unscoped.id)).id).toBe(unscoped.id);
   });

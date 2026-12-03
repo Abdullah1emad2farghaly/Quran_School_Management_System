@@ -182,6 +182,11 @@ export class SequelizeSchoolRepository implements SchoolRepository {
         where.push('administrative_unit_id = :adminUnitId');
       }
     }
+    if (query.search !== undefined && query.search !== '') {
+      // Name or code substring; LIKE metacharacters in the client's text are matched literally (MariaDB's default escape character is the backslash).
+      where.push('(name LIKE :search OR code LIKE :search)');
+      replacements.search = `%${query.search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    }
     const cte = subtrees.length > 0 ? `WITH RECURSIVE ${subtrees.map((t) => t.replace(/^\s*WITH RECURSIVE\s+/, '')).join(', ')} ` : '';
     const clause = where.length > 0 ? ` WHERE ${where.join(' AND ')}` : '';
     // The sort column comes from this whitelist, never from the client.

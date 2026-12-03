@@ -1,7 +1,7 @@
 import { QueryTypes, UniqueConstraintError, type Sequelize } from 'sequelize';
 import type { TransactionContext } from '../../../../../00-shared-kernel/public';
 import { sequelizeTransactionOf } from '../../../../../02-database/public';
-import type { TeacherListQuery, TeacherRepository } from '../../../../application/ports/teacher-repository';
+import type { TeacherListQuery, TeacherOrganizationListQuery, TeacherRepository } from '../../../../application/ports/teacher-repository';
 import { Teacher } from '../../../../domain/entities/teacher';
 import { teacherError } from '../../../../domain/errors/teacher-errors';
 
@@ -60,6 +60,14 @@ export class SequelizeTeacherRepository implements TeacherRepository {
     return (await this.find(`${SELECT} WHERE p.id = :value FOR UPDATE`, id, tx))[0];
   }
 
+  async countBySchool(schoolId: string, tx?: TransactionContext): Promise<number> {
+    const rows = await this.db.query<{ total: number | string }>(
+      'SELECT COUNT(*) AS total FROM teachers p JOIN teacher_schools ps ON ps.teacher_id = p.id AND ps.school_id = :schoolId AND ps.active = 1',
+      { replacements: { schoolId }, type: QueryTypes.SELECT, transaction: sequelizeTransactionOf(tx) ?? null },
+    );
+    return Number(rows[0]?.total ?? 0);
+  }
+
   async listBySchool(query: TeacherListQuery, tx?: TransactionContext): Promise<{ items: Teacher[]; total: number }> {
     const transaction = sequelizeTransactionOf(tx) ?? null;
     const join = 'JOIN teacher_schools ps ON ps.teacher_id = p.id AND ps.school_id = :schoolId AND ps.active = 1';
@@ -71,6 +79,23 @@ export class SequelizeTeacherRepository implements TeacherRepository {
     });
     const rows = await this.db.query<TeacherRow>(`${SELECT} ${join} ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, p.id ASC LIMIT :limit OFFSET :offset`, {
       replacements: { schoolId: query.schoolId, limit: query.page.pageSize, offset: (query.page.page - 1) * query.page.pageSize },
+      type: QueryTypes.SELECT,
+      transaction,
+    });
+    return { items: rows.map((r) => this.toTeacher(r)), total: Number(counted[0]?.total ?? 0) };
+  }
+
+  async listByOrganization(query: TeacherOrganizationListQuery, tx?: TransactionContext): Promise<{ items: Teacher[]; total: number }> {
+    const transaction = sequelizeTransactionOf(tx) ?? null;
+    // The organization is ALWAYS in the WHERE clause, before counting and paging; the optional school is an extra ACTIVE-link condition (EXISTS: one row per Teacher).
+    const where =
+      'WHERE p.organization_id = :organizationId' +
+      (query.schoolId !== undefined ? ' AND EXISTS (SELECT 1 FROM teacher_schools ps WHERE ps.teacher_id = p.id AND ps.school_id = :schoolId AND ps.active = 1)' : '');
+    const replacements = { organizationId: query.organizationId, ...(query.schoolId !== undefined ? { schoolId: query.schoolId } : {}) };
+    const direction = query.direction === 'asc' ? 'ASC' : 'DESC';
+    const counted = await this.db.query<{ total: number | string }>(`SELECT COUNT(*) AS total FROM teachers p ${where}`, { replacements, type: QueryTypes.SELECT, transaction });
+    const rows = await this.db.query<TeacherRow>(`${SELECT} ${where} ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, p.id ASC LIMIT :limit OFFSET :offset`, {
+      replacements: { ...replacements, limit: query.page.pageSize, offset: (query.page.page - 1) * query.page.pageSize },
       type: QueryTypes.SELECT,
       transaction,
     });

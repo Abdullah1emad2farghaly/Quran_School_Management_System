@@ -5,6 +5,7 @@ import type { RevisionReport } from '../dto/revision-report';
 import type { PaymentReport } from '../dto/payment-report';
 import type { GroupReport } from '../dto/group-report';
 import type { ParentReport } from '../dto/parent-report';
+import type { ParentListReport } from '../dto/parent-list-report';
 import type { TeacherReport } from '../dto/teacher-report';
 import type { StudentReport } from '../dto/student-report';
 
@@ -437,3 +438,26 @@ export function teacherReportCsvTable(report: TeacherReport, language: ReportLan
   }
   return { sheetName: t.teacherReportSheet, headers: [t.section, t.student, t.group, t.item, t.measure, t.value], rows };
 }
+
+const PL = {
+  ar: { sheet: 'تقرير أولياء الأمور', parent: 'ولي الأمر', phone: 'الهاتف', schools: 'المدارس', children: 'الأبناء', childrenCount: 'عدد الأبناء', total: 'إجمالي أولياء الأمور' },
+  en: { sheet: 'Parents report', parent: 'Parent', phone: 'Phone', schools: 'Schools', children: 'Children', childrenCount: 'Children (count)', total: 'Total parents' },
+} as const;
+
+/**
+ * The Parent LIST report (0.74.0) as one table, the same for CSV and XLSX: one row per Parent (name, phone, their schools and children INSIDE the scope, joined with « | »),
+ * then a totals row. Built from the SAME report the JSON returns (the files hold every Parent of the scope).
+ */
+export function parentListReportTable(report: ParentListReport, language: ReportLanguage): ReportTable {
+  const t = PL[language];
+  const rows: Array<Array<string | number>> = report.rows.map((r) => [
+    r.name ?? '',
+    r.phone ?? '',
+    r.schools.map((s) => s.schoolName ?? '').filter((n) => n !== '').join(' | '),
+    r.children.map((c) => (c.schoolName ? `${c.name} (${c.schoolName})` : c.name)).join(' | '),
+    r.childrenCount,
+  ]);
+  rows.push([t.total, '', '', '', report.totals.parents]);
+  return { sheetName: t.sheet, headers: [t.parent, t.phone, t.schools, t.children, t.childrenCount], rows };
+}
+
