@@ -1,4 +1,5 @@
 require('dotenv').config();
+const { buildDatabaseDialectOptions } = require('./ssl.cjs');
 
 const base = {
   username: process.env.DATABASE_USER,
@@ -9,6 +10,8 @@ const base = {
   dialect: 'mysql',
   timezone: '+00:00', // timestamps are stored in UTC
   logging: false,
+  // Same TLS / connect-timeout rules as the application (see ssl.cjs). With DATABASE_SSL unset or "false" there is no TLS.
+  dialectOptions: buildDatabaseDialectOptions(process.env),
 };
 
 module.exports = { development: base, test: base, production: base };

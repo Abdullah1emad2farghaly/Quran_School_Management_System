@@ -8,7 +8,7 @@ const { formatNamedParameters } = require('sequelize/lib/utils') as {
   formatNamedParameters: (sql: string, params: Record<string, unknown>, dialect: string) => string;
 };
 
-const db = { host: 'h', port: 3307, name: 'n', user: 'u', password: 'p' };
+const db = { host: 'h', port: 3307, name: 'n', user: 'u', password: 'p', ssl: { enabled: false, caPath: undefined }, connectTimeoutMs: 10000 };
 const INSTANT = new Date('2026-10-09T10:00:00.123Z');
 const originalTz = process.env.TZ;
 afterEach(() => {

@@ -12,3 +12,11 @@ export {
   DB_COLLATION,
   type ConnectionOverrides,
 } from '../infrastructure/services/sequelize-options';
+export {
+  loadDatabaseCa,
+  isLoopbackDatabaseHost,
+  databaseConfigurationWarnings,
+  DatabaseSslConfigurationError,
+  MAX_CA_FILE_BYTES,
+  type DatabaseConfigurationWarning,
+} from '../infrastructure/services/database-ssl';

@@ -11,6 +11,8 @@ const MIN_PRODUCTION_SECRET_LENGTH = 32;
 const OTP_SENDERS: readonly OtpSenderKind[] = ['disabled', 'dev-file'];
 const PROXY_KEYWORDS = ['loopback', 'linklocal', 'uniquelocal'];
 const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
+const DEFAULT_DATABASE_CONNECT_TIMEOUT_MS = 10_000;
+const MAX_DATABASE_SSL_CA_PATH_LENGTH = 1024;
 
 function deepFreeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -129,7 +131,21 @@ export function loadConfig(source: EnvSource): AppConfig {
     name: read('DATABASE_NAME') ?? '',
     user: read('DATABASE_USER') ?? '',
     password: source.DATABASE_PASSWORD ?? '',
+    ssl: { enabled: false, caPath: undefined as string | undefined },
+    connectTimeoutMs: readInt('DATABASE_CONNECT_TIMEOUT_MS', DEFAULT_DATABASE_CONNECT_TIMEOUT_MS, 1000, 120_000),
   };
+  const rawDatabaseSsl = read('DATABASE_SSL');
+  if (rawDatabaseSsl !== undefined) {
+    if (rawDatabaseSsl === 'true') database.ssl.enabled = true;
+    else if (rawDatabaseSsl !== 'false') issues.push('DATABASE_SSL: must be "true" or "false"');
+  }
+  // The file itself is checked where it is loaded (Module 02); this only validates the shape of the value.
+  const rawDatabaseSslCa = read('DATABASE_SSL_CA');
+  if (rawDatabaseSslCa !== undefined) {
+    if (rawDatabaseSslCa.length > MAX_DATABASE_SSL_CA_PATH_LENGTH || rawDatabaseSslCa.includes('\0')) {
+      issues.push('DATABASE_SSL_CA: must be a file path');
+    } else database.ssl.caPath = rawDatabaseSslCa;
+  }
 
   // JWT
   const jwt = {

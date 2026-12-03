@@ -1,4 +1,4 @@
-import { closeDatabase } from '../config/database';
+import { closeDatabase, initializeDatabaseConfiguration } from '../config/database';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { registerAuditEventHandlers } from '../config/audit';
@@ -12,6 +12,7 @@ import { startRealtime, stopRealtime } from '../config/realtime';
 import { registerSessionEventHandlers, startSessionExpiryScheduler, stopSessionExpiryScheduler } from '../config/sessions';
 import { createApp } from './bootstrap/create-app';
 
+initializeDatabaseConfiguration();
 const app = createApp();
 const server = app.listen(env.port, () => {
   logger.info('server listening', { port: env.port, environment: env.nodeEnv });

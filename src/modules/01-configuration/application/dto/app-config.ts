@@ -20,6 +20,17 @@ export interface AppConfig {
     readonly name: string;
     readonly user: string;
     readonly password: string;
+    /**
+     * TLS to the database. `enabled` comes from `DATABASE_SSL` (default false: plain connection, the local XAMPP/MariaDB setup).
+     * When enabled the server certificate AND hostname are always verified; there is deliberately no setting to turn that off.
+     * `caPath` (`DATABASE_SSL_CA`) is an optional PEM file for servers whose certificate is not already trusted by Node.js.
+     */
+    readonly ssl: {
+      readonly enabled: boolean;
+      readonly caPath: string | undefined;
+    };
+    /** `DATABASE_CONNECT_TIMEOUT_MS` (default 10000, the mysql2 default): how long a new connection may take to be established. */
+    readonly connectTimeoutMs: number;
   };
   readonly jwt: {
     readonly accessSecret: string;

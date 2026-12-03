@@ -16,7 +16,7 @@ npm run dev            # http://localhost:3000/api/v1/health
 `npm run dev` · `build` · `start` · `typecheck` · `test` · `test:unit` · `test:integration` · `db:migrate` · `db:seed`
 
 ## Database
-Create a MySQL database matching `DATABASE_NAME`, then `npm run db:migrate`. Schema changes go through migrations in `database/migrations` only.
+Create a MySQL database matching `DATABASE_NAME`, then `npm run db:migrate`. For a provider that requires TLS set `DATABASE_SSL=true` (see docs/CONFIGURATION.md); the default `false` is the plain local connection. Schema changes go through migrations in `database/migrations` only.
 
 ## API
 Base path `/api/v1`. Localization: `ar` (default), `en`. See `docs/ARCHITECTURE.md`.

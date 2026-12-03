@@ -14,6 +14,9 @@ On any invalid value the server refuses to start and prints **all** problems at 
 | LOG_LEVEL | info (silent when NODE_ENV=test) | silent, error, warn, info, debug |
 | DATABASE_HOST / PORT | 127.0.0.1 / 3306 | port 1–65535 |
 | DATABASE_NAME / USER / PASSWORD | empty | **required in production** |
+| DATABASE_SSL | `false` | `true` or `false`. `true` = TLS to the database (needed by managed providers such as Enzonic). Certificate AND hostname are always verified; there is no setting to turn that off |
+| DATABASE_SSL_CA | empty | optional path to a PEM CA file (relative paths resolve against the working directory). Leave empty when the provider's certificate is already trusted by Node.js. Used only when `DATABASE_SSL=true`; a missing, empty, oversized (> 1 MiB) or non-PEM file stops the start with a clear message |
+| DATABASE_CONNECT_TIMEOUT_MS | `10000` | 1000–120000. How long a new connection may take; raise it (e.g. 30000) if the provider's database needs time to wake up. At the default nothing is passed to the driver |
 | JWT_ACCESS_SECRET / JWT_REFRESH_SECRET | empty | **required in production**, ≥ 32 chars, must differ |
 | VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT | empty | Web Push (Module 31): all three or none; none = push disabled, in-app notifications still work. Generate with `npx web-push generate-vapid-keys`. The private key is a secret (redacted in logs). Subject: `mailto:` or `https:` |
 | SOCKET_IO_ENABLED / SOCKET_IO_PATH / SOCKET_IO_PING_INTERVAL_MS / SOCKET_IO_PING_TIMEOUT_MS / SOCKET_IO_MAX_CONNECTIONS_PER_USER | true / `/socket.io` / 25000 / 20000 / 20 | Real-time notifications over Socket.IO (Module 31, see `docs/NOTIFICATIONS.md`). Portable: same HTTP server, no hosting-specific value. `false` = Web Push and the notification APIs only. |
@@ -27,4 +30,6 @@ On any invalid value the server refuses to start and prints **all** problems at 
 
 Use `redactConfig(config)` whenever configuration must be logged.
 
-Note: `database/config.cjs` (sequelize-cli) reads the same `DATABASE_*` variables directly because the CLI runs outside the app.
+Note: `database/config.cjs` (sequelize-cli) reads the same `DATABASE_*` variables directly because the CLI runs outside the app. Its TLS and timeout rules live in `database/ssl.cjs`, which mirrors the application's (`02-database/.../database-ssl.ts` and `sequelize-options.ts`); `tests/unit/database/database-ssl-parity.test.ts` fails if the two drift apart. With `DATABASE_SSL=false` (or unset) neither path adds any TLS option: the local XAMPP/MariaDB setup is unchanged.
+
+At startup (server only) a **warning, never a blocker**, is logged when `NODE_ENV=production`, the database host is not a loopback address and `DATABASE_SSL=false`; another when `DATABASE_SSL_CA` is set while TLS is off.

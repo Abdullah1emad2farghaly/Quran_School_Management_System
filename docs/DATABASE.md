@@ -111,3 +111,6 @@ Release 0.43.1 (Module 33 enhancements) changes NO schema: group statistics read
 - `region_manager_locks` `(user_id, organization_id)`: anchor rows locked `FOR UPDATE` by every assignment attempt (serializes overlap checks).
 - `auth_sessions.active_entity_id CHAR(36) NULL` (no FK: validated against live memberships on every request).
 - `legacy_role_migration_exceptions`: every active legacy administrative role row, revoked by the migration because no organization or area was ever stored (`NO_ORGANIZATION_OR_AREA_RECORDED`). `user_roles` CHECK now lists the live roles including `REGION_MANAGER` and accepts the three retired codes only on revoked rows.
+
+## TLS to the database (0.78.3)
+`DATABASE_SSL=true` makes the application (`createSequelize`) and sequelize-cli (`database/config.cjs`) connect over TLS with `rejectUnauthorized: true` and `verifyIdentity: true` (mysql2 only checks the hostname when `verifyIdentity` is set). Use the provider's exact hostname as `DATABASE_HOST`: an IP address does not match a hostname certificate. `DATABASE_SSL_CA` is optional (PEM file) for certificates Node.js does not already trust. `new Sequelize(` exists only in `createSequelize`, and `database/config.cjs` is the only other connection configuration. See CONFIGURATION.md for the variables.

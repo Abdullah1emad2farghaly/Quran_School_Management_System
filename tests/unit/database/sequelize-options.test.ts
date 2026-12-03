@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DB_COLLATION, buildSequelizeOptions } from '../../../src/modules/02-database/public';
 
-const db = { host: 'h', port: 3307, name: 'n', user: 'u', password: 'p' };
+const db = { host: 'h', port: 3307, name: 'n', user: 'u', password: 'p', ssl: { enabled: false, caPath: undefined }, connectTimeoutMs: 10000 };
 
 describe('buildSequelizeOptions', () => {
   it('targets MariaDB/MySQL with UTC timestamps and utf8mb4', () => {
