@@ -13,18 +13,92 @@ const { TABLE_OPTIONS } = require('../helpers.cjs');
  * to its Module 14 row (real FK, RESTRICT) so a school's organization country (a Module 14 id) can be compared with a unit's country.
  *
  * Integrity is enforced by the database, not only by services:
- *  - one DEFAULT scheme per country (unique generated key), valid_to >= valid_from;
+ *  - one DEFAULT scheme per country: UNIQUE (country_id, default_flag) where default_flag = NULLIF(is_default, 0) is 1 for the default
+ *    scheme and NULL otherwise (NULLs never collide, so any number of non-default schemes stays allowed); valid_to >= valid_from;
  *  - a division type belongs to one scheme; a rule's parent and child type must belong to the rule's scheme (composite foreign keys);
  *  - a unit's scheme must belong to the unit's country, its type to the unit's scheme (composite foreign keys), and its parent must be in
  *    the SAME scheme (self composite foreign key; hence also the same country). The allowed parent -> child TYPE rule, terminal types and
  *    cycles cannot be expressed as a foreign key: they are enforced by the application (`UnitHierarchyValidator`) and parent_id is never
  *    updated (units are inserted under an existing parent; there is no move operation), so a cycle cannot arise;
- *  - a unit cannot be its own parent; names are unique per (parent or scheme root, type);
+ *  - a unit cannot be its own parent; names are unique per (parent or scheme root, type): UNIQUE (parent_id, type, name) for children
+ *    and UNIQUE (scheme_id, type, name, root_flag) for roots, where root_flag is 1 for a root (parent_id NULL) and NULL for a child;
+ *  - GENERATED COLUMNS: MariaDB (10.5 and later, verified on 10.11 and 11.4) rejects, with error 1901, any generated-column expression
+ *    that reads a CHAR(n) column through IF / COALESCE / IS NULL / CONCAT, although MariaDB 10.4 and MySQL accept it. The ids are CHAR(36)
+ *    and are foreign-key targets, so the generated columns only use the numeric is_default and a plain comparison of parent_id with a
+ *    constant (a NULL parent_id gives NULL, hence the ELSE branch), which every supported engine accepts;
+ *  - RETRYABLE: this migration is not transactional (DDL auto-commits). If a run fails halfway, the tables it created are dropped
+ *    before the error is rethrown; and a retry first removes the leftovers of an earlier failed run (see prepareRetry): only this
+ *    migration's own nine tables, only if they are empty and no other table references them. Nothing else is touched;
  *  - nothing is ever physically deleted by the application: every foreign key is RESTRICT, retirement is status = INACTIVE.
  */
+
+/** The nine tables this migration creates, in creation order (dropped in reverse order). Nothing else is ever dropped here. */
+const OWNED_TABLES = [
+  'administrative_countries',
+  'administrative_country_translations',
+  'administrative_schemes',
+  'administrative_division_types',
+  'administrative_division_type_translations',
+  'administrative_division_type_rules',
+  'administrative_units',
+  'administrative_unit_translations',
+  'administrative_unit_identifiers',
+];
+
+/**
+ * A failed earlier run (DDL is not transactional) can leave some of OWNED_TABLES behind, which would make a retry fail with "table
+ * already exists". Remove them, but only when that is provably lossless: every leftover is empty and no table outside the set refers to
+ * one of them. Otherwise stop with a clear message instead of dropping anything.
+ */
+async function prepareRetry(queryInterface) {
+  const q = (statement, replacements) => queryInterface.sequelize.query(statement, { replacements, type: 'SELECT' });
+  const existing = (
+    await q('SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN (:tables)', { tables: OWNED_TABLES })
+  ).map((row) => row.name);
+  if (existing.length === 0) return;
+  for (const table of existing) {
+    const [row] = await q(`SELECT COUNT(*) AS total FROM \`${table}\``);
+    if (Number(row.total) > 0) {
+      throw new Error(`Migration 20261125100000: table ${table} already exists and contains rows; refusing to drop it. Resolve it manually.`);
+    }
+  }
+  const outside = await q(
+    'SELECT table_name AS name FROM information_schema.referential_constraints WHERE constraint_schema = DATABASE() AND referenced_table_name IN (:tables) AND table_name NOT IN (:tables)',
+    { tables: OWNED_TABLES },
+  );
+  if (outside.length > 0) {
+    throw new Error(`Migration 20261125100000: ${outside[0].name} references the leftover tables; refusing to drop them. Resolve it manually.`);
+  }
+  for (const table of [...OWNED_TABLES].reverse()) {
+    if (existing.includes(table)) await queryInterface.dropTable(table);
+  }
+}
+
 module.exports = {
   async up(queryInterface) {
-    const sql = (statement) => queryInterface.sequelize.query(statement);
+    await prepareRetry(queryInterface);
+    const created = [];
+    try {
+      await createTables(queryInterface, created);
+    } catch (error) {
+      for (const table of [...created].reverse()) await queryInterface.dropTable(table);
+      throw error;
+    }
+  },
+
+  async down(queryInterface) {
+    for (const table of [...OWNED_TABLES].reverse()) {
+      await queryInterface.dropTable(table);
+    }
+  },
+};
+
+async function createTables(queryInterface, created) {
+    const sql = async (statement) => {
+      await queryInterface.sequelize.query(statement);
+      const match = /^CREATE TABLE (\w+)/.exec(statement);
+      if (match) created.push(match[1]);
+    };
     const options = `ENGINE=${TABLE_OPTIONS.engine} DEFAULT CHARSET=${TABLE_OPTIONS.charset} COLLATE=${TABLE_OPTIONS.collate}`;
 
     await sql(`CREATE TABLE administrative_countries (
@@ -74,13 +148,13 @@ module.exports = {
       is_active TINYINT(1) NOT NULL DEFAULT 1,
       valid_from DATE NULL,
       valid_to DATE NULL,
-      default_country_key CHAR(36) AS (IF(is_default = 1, country_id, NULL)) STORED,
+      default_flag TINYINT AS (NULLIF(is_default, 0)) STORED,
       created_at DATETIME(3) NOT NULL,
       updated_at DATETIME(3) NOT NULL,
       PRIMARY KEY (id),
       UNIQUE KEY uq_admin_schemes_code_version (country_id, code, version),
       UNIQUE KEY uq_admin_schemes_id_country (id, country_id),
-      UNIQUE KEY uq_admin_schemes_one_default (default_country_key),
+      UNIQUE KEY uq_admin_schemes_one_default (country_id, default_flag),
       CONSTRAINT fk_admin_schemes_country FOREIGN KEY (country_id) REFERENCES administrative_countries (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
       CONSTRAINT ck_admin_schemes_validity CHECK (valid_from IS NULL OR valid_to IS NULL OR valid_to >= valid_from),
       CONSTRAINT ck_admin_schemes_code CHECK (code REGEXP '^[a-z0-9_]+$')
@@ -145,12 +219,13 @@ module.exports = {
       valid_from DATE NULL,
       valid_to DATE NULL,
       status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
-      parent_key CHAR(36) AS (COALESCE(parent_id, scheme_id)) STORED,
+      root_flag TINYINT AS (IF(parent_id <> '', NULL, 1)) STORED,
       created_at DATETIME(3) NOT NULL,
       updated_at DATETIME(3) NOT NULL,
       PRIMARY KEY (id),
       UNIQUE KEY uq_admin_units_id_scheme (id, scheme_id),
-      UNIQUE KEY uq_admin_units_name (parent_key, division_type_id, name),
+      UNIQUE KEY uq_admin_units_root_name (scheme_id, division_type_id, name, root_flag),
+      UNIQUE KEY uq_admin_units_child_name (parent_id, division_type_id, name),
       KEY ix_admin_units_country (country_id),
       KEY ix_admin_units_scheme_type (scheme_id, division_type_id),
       KEY ix_admin_units_parent (parent_id, status),
@@ -198,21 +273,4 @@ module.exports = {
       KEY ix_admin_unit_identifiers_value (identifier_type, identifier_value),
       CONSTRAINT fk_admin_unit_identifiers_unit FOREIGN KEY (administrative_unit_id) REFERENCES administrative_units (id) ON DELETE RESTRICT ON UPDATE RESTRICT
     ) ${options}`);
-  },
-
-  async down(queryInterface) {
-    for (const table of [
-      'administrative_unit_identifiers',
-      'administrative_unit_translations',
-      'administrative_units',
-      'administrative_division_type_rules',
-      'administrative_division_type_translations',
-      'administrative_division_types',
-      'administrative_schemes',
-      'administrative_country_translations',
-      'administrative_countries',
-    ]) {
-      await queryInterface.dropTable(table);
-    }
-  },
-};
+}

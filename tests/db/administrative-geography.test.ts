@@ -211,3 +211,99 @@ describe('seeding and queries on MariaDB', () => {
     });
   });
 });
+
+/**
+ * The two generated keys that enforce "one default scheme per country" and "unique unit names per parent / scheme root".
+ * MariaDB (>= 10.5) rejects generated-column expressions that read a CHAR(n) column through IF / COALESCE / IS NULL, so the keys are
+ * built from the numeric is_default and a comparison of parent_id with a constant (see the migration header). These tests pin the
+ * exact integrity guarantees on the real engine.
+ */
+describe('generated keys: one default scheme per country, unique unit names per parent or root', () => {
+  const now = 'UTC_TIMESTAMP(3)';
+  const country = (id: string, iso2: string, iso3: string) =>
+    `INSERT INTO administrative_countries (id, iso2, iso3, default_locale, is_active, created_at, updated_at) VALUES ('${id}', '${iso2}', '${iso3}', 'en', 1, ${now}, ${now})`;
+  const scheme = (id: string, countryId: string, code: string, isDefault: number) =>
+    `INSERT INTO administrative_schemes (id, country_id, code, name, version, is_default, is_active, created_at, updated_at) VALUES ('${id}', '${countryId}', '${code}', 'n', 'v1', ${isDefault}, 1, ${now}, ${now})`;
+  const type = (id: string, schemeId: string, code: string, level: number) =>
+    `INSERT INTO administrative_division_types (id, scheme_id, code, level, is_terminal, is_active, created_at, updated_at) VALUES ('${id}', '${schemeId}', '${code}', ${level}, 0, 1, ${now}, ${now})`;
+  const unit = (id: string, schemeId: string, countryId: string, typeId: string, parentId: string | null, name: string) =>
+    `INSERT INTO administrative_units (id, country_id, scheme_id, division_type_id, parent_id, name, status, created_at, updated_at)
+     VALUES ('${id}', '${countryId}', '${schemeId}', '${typeId}', ${parentId ? `'${parentId}'` : 'NULL'}, '${name}', 'ACTIVE', ${now}, ${now})`;
+
+  it('schemes: several non-default schemes and ONE default are allowed; a second default is rejected by the database; other countries are independent', async () => {
+    await withFixture(async ({ run, fails, q }) => {
+      const [a, b] = [randomUUID(), randomUUID()];
+      await run(country(a, 'QA', 'QAA'));
+      await run(country(b, 'QB', 'QBB'));
+      await run(scheme(randomUUID(), a, 'n1', 0));
+      await run(scheme(randomUUID(), a, 'n2', 0));
+      await run(scheme(randomUUID(), a, 'n3', 0)); // many non-default schemes for one country
+      const defaultA = randomUUID();
+      await run(scheme(defaultA, a, 'def', 1)); // one default
+      await fails(scheme(randomUUID(), a, 'def2', 1)); // a second default for the same country
+      await run(scheme(randomUUID(), a, 'n4', 0)); // non-default after the default is still fine
+      await run(scheme(randomUUID(), b, 'def', 1)); // a default for ANOTHER country
+      await fails(`UPDATE administrative_schemes SET is_default = 1 WHERE country_id = '${a}' AND code = 'n1'`); // promoting a second one
+      await run(`UPDATE administrative_schemes SET is_default = 0 WHERE id = '${defaultA}'`); // switching the default: demote ...
+      await run(`UPDATE administrative_schemes SET is_default = 1 WHERE country_id = '${a}' AND code = 'n1'`); // ... then promote
+      const flags = await q<{ code: string; default_flag: number | null }>(`SELECT code, default_flag FROM administrative_schemes WHERE country_id = '${a}' ORDER BY code`);
+      expect(flags.find((r) => r.code === 'n1')?.default_flag).toBe(1);
+      expect(flags.find((r) => r.code === 'n2')?.default_flag).toBeNull();
+      expect(flags.filter((r) => r.default_flag === 1)).toHaveLength(1);
+    });
+  });
+
+  it('units: roots and children are unique per (parent or scheme root, type, name); the same name under different parents is allowed', async () => {
+    await withFixture(async ({ run, fails, q }) => {
+      const [c1, s1, c2, s2] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+      const [region, town, otherRegion] = [randomUUID(), randomUUID(), randomUUID()];
+      await run(country(c1, 'QA', 'QAA'));
+      await run(scheme(s1, c1, 'def', 1));
+      await run(type(region, s1, 'region', 1));
+      await run(type(town, s1, 'town', 2));
+      await run(country(c2, 'QB', 'QBB'));
+      await run(scheme(s2, c2, 'def', 1));
+      await run(type(otherRegion, s2, 'region', 1));
+      // several roots (different names) are allowed
+      const [p1, p2] = [randomUUID(), randomUUID()];
+      await run(unit(p1, s1, c1, region, null, 'P1'));
+      await run(unit(p2, s1, c1, region, null, 'P2'));
+      await run(unit(randomUUID(), s1, c1, region, null, 'P3'));
+      // a duplicate root (same scheme, same type, same name) is rejected, even though parent_id is NULL
+      await fails(unit(randomUUID(), s1, c1, region, null, 'P1'));
+      // the same root name in another scheme/country is a different root space
+      await run(unit(randomUUID(), s2, c2, otherRegion, null, 'P1'));
+      // the same child name under DIFFERENT parents is allowed; under the SAME parent and type it is rejected
+      await run(unit(randomUUID(), s1, c1, town, p1, 'Same'));
+      await run(unit(randomUUID(), s1, c1, town, p2, 'Same'));
+      await fails(unit(randomUUID(), s1, c1, town, p1, 'Same'));
+      // a child may carry the name of a root of the same scheme (different key space, as before)
+      await run(unit(randomUUID(), s1, c1, town, p2, 'P1'));
+      // the key flag: 1 for a root, NULL for a child
+      const rows = await q<{ name: string; parent_id: string | null; root_flag: number | null }>(`SELECT name, parent_id, root_flag FROM administrative_units WHERE scheme_id = '${s1}'`);
+      expect(rows.filter((r) => r.parent_id === null).every((r) => r.root_flag === 1)).toBe(true);
+      expect(rows.filter((r) => r.parent_id !== null).every((r) => r.root_flag === null)).toBe(true);
+    });
+  });
+
+  it('indexes, generated columns and constraints exist exactly as designed (no CHAR generated column left)', async () => {
+    await withFixture(async ({ q }) => {
+      const generated = await q<{ table_name: string; column_name: string; extra: string }>(
+        `SELECT table_name, column_name, extra FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name LIKE 'administrative\\_%' AND extra LIKE '%GENERATED%' ORDER BY table_name, column_name`,
+      );
+      expect(generated.map((g) => `${g.table_name}.${g.column_name}`)).toEqual(['administrative_schemes.default_flag', 'administrative_units.root_flag']);
+      const keyColumns = async (table: string, key: string) =>
+        (await q<{ c: string }>(`SELECT column_name AS c FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = '${table}' AND index_name = '${key}' AND non_unique = 0 ORDER BY seq_in_index`)).map((r) => r.c);
+      expect(await keyColumns('administrative_schemes', 'uq_admin_schemes_one_default')).toEqual(['country_id', 'default_flag']);
+      expect(await keyColumns('administrative_units', 'uq_admin_units_root_name')).toEqual(['scheme_id', 'division_type_id', 'name', 'root_flag']);
+      expect(await keyColumns('administrative_units', 'uq_admin_units_child_name')).toEqual(['parent_id', 'division_type_id', 'name']);
+      const fks = await q<{ n: string; rule: string }>(
+        `SELECT constraint_name AS n, delete_rule AS rule FROM information_schema.referential_constraints WHERE constraint_schema = DATABASE() AND constraint_name IN ('fk_admin_units_scheme', 'fk_admin_units_type', 'fk_admin_units_parent', 'fk_admin_schemes_country', 'fk_admin_rules_parent', 'fk_admin_rules_child') ORDER BY constraint_name`,
+      );
+      expect(fks).toHaveLength(6);
+      expect(fks.every((f) => f.rule === 'RESTRICT')).toBe(true);
+      const checks = await q<{ n: string }>(`SELECT constraint_name AS n FROM information_schema.check_constraints WHERE constraint_schema = DATABASE() AND constraint_name LIKE 'ck\\_admin\\_%'`);
+      expect(checks.length).toBeGreaterThanOrEqual(12);
+    });
+  });
+});

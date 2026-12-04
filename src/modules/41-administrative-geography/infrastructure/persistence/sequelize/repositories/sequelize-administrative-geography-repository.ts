@@ -253,7 +253,7 @@ export class SequelizeAdministrativeGeographyRepository implements Administrativ
 
   async findUnitByNaturalKey(key: { schemeId: string; parentId: string | null; divisionTypeId: string; name: string }, tx?: TransactionContext) {
     const rows = await this.select(
-      'SELECT * FROM administrative_units WHERE scheme_id = :schemeId AND division_type_id = :divisionTypeId AND name = :name AND parent_key = COALESCE(:parentId, :schemeId)',
+      'SELECT * FROM administrative_units WHERE scheme_id = :schemeId AND division_type_id = :divisionTypeId AND name = :name AND parent_id <=> :parentId',
       key,
       tx,
     );
