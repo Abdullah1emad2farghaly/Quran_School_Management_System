@@ -1,10 +1,11 @@
 import { SystemClock } from '../modules/00-shared-kernel/public';
-import { AttendanceService, SequelizeAttendanceRepository, createMarkTeacherAbsentOnSessionEndHandler, registerAttendanceAuthorization } from '../modules/26-attendance/public';
+import { AttendanceService, SequelizeAttendanceRepository, TeacherAbsenceScheduler, createMarkTeacherAbsentOnSessionEndHandler, registerAttendanceAuthorization } from '../modules/26-attendance/public';
 import { getAuthorizationPolicyRegistry } from './authorization';
 import { getClassSessionService } from './class-sessions';
 import { getEvaluationService } from './evaluations';
 import { getSequelize, getUnitOfWork } from './database';
 import { getGroupService } from './groups';
+import { logger } from './logger';
 import { getEventHandlerRegistry, getOutboxService } from './outbox';
 import { getSchoolManagementAccess, getSchoolService } from './schools';
 import { getSmartGuard } from './smart-guard';
@@ -39,11 +40,29 @@ registerAttendanceAuthorization({ policies: getAuthorizationPolicyRegistry() });
 
 let handlersRegistered = false;
 /**
- * Call once at startup, before startOutbox(): the ONE automatic rule. A Teacher who has not recorded their attendance when their session is COMPLETED, or who cancels the
- * session, is ABSENT in it (recorded by the system from Module 24's events). Students are never marked automatically.
+ * Call once at startup, before startOutbox(): the cancellation half of the ONE automatic rule. A Teacher who cancels the session is ABSENT in it (recorded by the system from
+ * Module 24's event). The other half (no check-in 30 minutes after the end) is `startTeacherAbsenceScheduler`. Students are never marked automatically.
  */
 export function registerAttendanceEventHandlers(): void {
   if (handlersRegistered) return;
   handlersRegistered = true;
   getEventHandlerRegistry().register(createMarkTeacherAbsentOnSessionEndHandler(getAttendanceService));
+}
+
+let teacherAbsenceScheduler: TeacherAbsenceScheduler | undefined;
+
+/**
+ * Starts the background job (polls every 30 seconds, no Redis): a Teacher who has not recorded their attendance 30 minutes after the scheduled end of a COMPLETED session is
+ * ABSENT in it (recorded by the system). The Teacher may record attendance until then, so this is no longer done when the session is COMPLETED.
+ */
+export function startTeacherAbsenceScheduler(): void {
+  if (teacherAbsenceScheduler) return;
+  teacherAbsenceScheduler = new TeacherAbsenceScheduler(getAttendanceService(), logger);
+  teacherAbsenceScheduler.start();
+}
+
+export async function stopTeacherAbsenceScheduler(): Promise<void> {
+  if (!teacherAbsenceScheduler) return;
+  await teacherAbsenceScheduler.stop();
+  teacherAbsenceScheduler = undefined;
 }

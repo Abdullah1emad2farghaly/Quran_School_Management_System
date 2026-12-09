@@ -145,9 +145,11 @@ describe('GET/PATCH/DELETE of a school\'s Parents', () => {
     expect(patched.body.data).toMatchObject({ name: 'أحمد محمد علي', address: { villageName: 'مطاي' }, phone: '+201001234567' });
     expect((await t.parents.listAddressHistory(id)).map((h) => h.villageName)).toEqual(['برمشا', 'مطاي']);
     expect((await request(app).patch(`${PARENTS}/${id}`).set(authA).send({})).body.error.code).toBe('PARENT_UPDATE_EMPTY');
-    // the personal name is the account's canonical name: it cannot be changed through the Parents API
-    expect((await request(app).patch(`${PARENTS}/${id}`).set(authA).send({ name: 'محمود خالد سعيد' })).body.error.code).toBe('PARENT_UPDATE_EMPTY');
-    expect((await request(app).get(`${PARENTS}/${id}`).set(authA)).body.data.name).toBe('أحمد محمد علي');
+    // 0.81.0: the name lives on the account; the manager of the ONLY school of the account may correct it
+    const renamed = await request(app).patch(`${PARENTS}/${id}`).set(authA).send({ name: 'محمود خالد سعيد' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.data).toMatchObject({ name: 'محمود خالد سعيد', address: { villageName: 'مطاي' } });
+    expect((await request(app).get(`${PARENTS}/${id}`).set(authA)).body.data.name).toBe('محمود خالد سعيد');
 
     const removed = await request(app).delete(`${PARENTS}/${id}/schools/${schoolA.id}`).set(authA);
     expect(removed.status).toBe(200);

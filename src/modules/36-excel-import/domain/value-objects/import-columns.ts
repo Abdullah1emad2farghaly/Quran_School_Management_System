@@ -1,9 +1,10 @@
 import { foldWord } from './cell-text';
 
-/** The Excel columns of Master Specification §75, in their approved order. */
+/** The Excel columns of Master Specification §75, in their approved order (0.80.0: the Student Gender column follows the Student National ID). */
 export const IMPORT_COLUMN_KEYS = [
   'studentName',
   'studentNationalId',
+  'studentGender',
   'parentName',
   'parentPhone',
   'parentAddress',
@@ -27,7 +28,7 @@ export interface LocalizedPair {
 
 export interface ImportColumn {
   readonly key: ImportColumnKey;
-  /** §75: columns 1-11 are required; the Group Schedule (12) is optional. */
+  /** §75: columns 1-12 are required (since 0.80.0 the Student Gender is column 3); the Group Schedule (13) is optional. */
   readonly required: boolean;
   /** The header written in the downloadable template (the required mark `*` is added by the writer). */
   readonly header: LocalizedPair;
@@ -62,6 +63,15 @@ export const IMPORT_COLUMNS: readonly ImportColumn[] = [
     help: { ar: '14 رقمًا بالضبط (الأرقام العربية والإنجليزية مقبولة).', en: 'Exactly 14 digits (Arabic and English digits are accepted).' },
     example: { ar: '30001010123456', en: '30001010123456' },
     text: true,
+  },
+  {
+    key: 'studentGender',
+    required: true,
+    header: { ar: 'نوع الطالب', en: 'Student Gender' },
+    aliases: ['النوع', 'الجنس', 'جنس الطالب', 'Gender', 'Sex'],
+    help: { ar: 'القيم المقبولة: ذكر أو أنثى (MALE أو FEMALE).', en: 'Accepted values: MALE or FEMALE (Arabic: ذكر / أنثى).' },
+    example: { ar: 'ذكر', en: 'MALE' },
+    text: false,
   },
   {
     key: 'parentName',

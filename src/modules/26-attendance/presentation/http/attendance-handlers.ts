@@ -1,11 +1,11 @@
 import type { ActingContext } from '../../../16-schools/public';
 import type { PageRequest, PageResult } from '../../../00-shared-kernel/public';
 import type { AttendanceService } from '../../application/services/attendance-service';
-import { serializeBatch, serializeRecord, serializeSessionAttendance } from './attendance-serializer';
+import { serializeBatch, serializeRecord, serializeSessionAttendance, serializeSubstituteChange } from './attendance-serializer';
 
 export type AttendanceHandlerService = Pick<
   AttendanceService,
-  'recordStudentAttendance' | 'checkInTeacher' | 'setTeacherAttendanceByManager' | 'setStudentAttendanceByManager' | 'getSessionAttendance' | 'listStudentAttendance' | 'findGroupIdOfSession'
+  'recordStudentAttendance' | 'checkInTeacher' | 'setTeacherAttendanceByManager' | 'setStudentAttendanceByManager' | 'getSessionAttendance' | 'listStudentAttendance' | 'findGroupIdOfSession' | 'assignSubstitute' | 'removeSubstitute'
 >;
 
 export interface AttendanceListRequest {
@@ -33,5 +33,8 @@ export function createAttendanceHandlers(getService: () => AttendanceHandlerServ
       return { ...page, items: page.items.map(serializeRecord) };
     },
     groupIdOfSession: (sessionId: string) => getService().findGroupIdOfSession(sessionId),
+    /** 0.82.0 */
+    assignSubstitute: async (sessionId: string, userId: string, body: unknown) => serializeSubstituteChange(await getService().assignSubstitute(sessionId, userId, { teacherId: obj(body).teacherId, reason: obj(body).reason })),
+    removeSubstitute: async (sessionId: string, userId: string, body: unknown) => serializeSubstituteChange(await getService().removeSubstitute(sessionId, userId, { reason: obj(body).reason })),
   };
 }

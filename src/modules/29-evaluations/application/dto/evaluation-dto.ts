@@ -100,7 +100,7 @@ export interface SessionEvaluationStatusDto {
   readonly scheduledEnd: Date;
   /** Exactly 15 minutes before the scheduled end: when the warning is due. */
   readonly warningDueAt: Date;
-  /** 15 minutes after the scheduled end: the last instant the Teacher can still record missing evaluations. */
+  /** 30 minutes after the scheduled end: the last instant the Teacher can still record or modify evaluations. */
   readonly graceEndsAt: Date;
   readonly students: readonly StudentEvaluationStatusDto[];
   /** The students that are PRESENT, have an assignment and still have no evaluation: the warning is due only when this is not empty (and the session is not cancelled). */

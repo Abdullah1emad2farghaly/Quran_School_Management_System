@@ -1,8 +1,9 @@
 import type { PageRequest, PageResult } from '../../../00-shared-kernel/public';
 import type { TeacherService } from '../../application/services/teacher-service';
+import type { AccountEditRequester } from '../../../17-parents/public';
 import { serializeTeacher, serializeTeacherListItem, serializeTeacherSchoolLink } from './teacher-serializer';
 
-export type TeacherHandlerService = Pick<TeacherService, 'registerTeacher' | 'getTeacher' | 'getOwnProfile' | 'listTeachersOfSchool' | 'listTeachersOfOrganization' | 'removeSchoolLink'>;
+export type TeacherHandlerService = Pick<TeacherService, 'registerTeacher' | 'getTeacher' | 'getOwnProfile' | 'listTeachersOfSchool' | 'listTeachersOfOrganization' | 'removeSchoolLink' | 'updateTeacher' | 'resetTeacherPassword'>;
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const obj = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
@@ -59,6 +60,22 @@ export function createTeacherHandlers(getService: () => TeacherHandlerService) {
     listTeachersOfOrganization: async (input: { organizationId: string; actor: { role: string | null; activeEntityId?: string | null } | undefined; schoolId?: string; sort: { key: string; direction: 'asc' | 'desc' }; page: PageRequest }): Promise<PageResult<ReturnType<typeof serializeTeacher>>> => {
       const page = await getService().listTeachersOfOrganization({ organizationId: input.organizationId, actor: input.actor, ...(input.schoolId !== undefined ? { schoolId: input.schoolId } : {}), direction: input.sort.direction, page: input.page });
       return { ...page, items: page.items.map(serializeTeacher) };
+    },
+
+    /** 0.81.0: correct the name / phone; the response narrows `schoolIds` exactly like `GET /teachers/{id}`. */
+    updateTeacher: async (teacherId: string, body: unknown, requester: AccountEditRequester, viewer?: TeacherViewer) => {
+      const b = obj(body);
+      const json = serializeTeacher(
+        await getService().updateTeacher(teacherId, { ...(b.name !== undefined ? { name: b.name } : {}), ...(b.phone !== undefined ? { phone: b.phone } : {}), requester }),
+      );
+      return { ...json, schoolIds: schoolIdsFor(json.schoolIds, viewer) };
+    },
+
+    /** 0.81.0: the new temporary password is returned ONCE, together with the Teacher (never any stored secret). */
+    resetTeacherPassword: async (teacherId: string, requester: AccountEditRequester, viewer?: TeacherViewer) => {
+      const result = await getService().resetTeacherPassword(teacherId, requester);
+      const json = serializeTeacher(result.teacher);
+      return { teacher: { ...json, schoolIds: schoolIdsFor(json.schoolIds, viewer) }, temporaryPassword: result.temporaryPassword, mustChangePassword: true };
     },
 
     removeSchoolLink: async (teacherId: string, schoolId: string, actorId: string) =>

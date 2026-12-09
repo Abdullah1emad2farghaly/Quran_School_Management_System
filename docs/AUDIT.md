@@ -45,3 +45,9 @@ The catalog gained two events, `PaymentRecorded` and `PaymentReversed` (module `
 - Named types: Organization, School, Student, Parent, Teacher, Group, User. Labels for all 30 aggregate types: `src/modules/35-history-audit/domain/value-objects/audit-entity-types.ts` (a test reads every aggregate type declared in `src/modules` and fails if one has no label).
 - Resolution: port `AuditNameDirectory` (Module 35), implemented in the composition root `src/config/audit-names.ts` (Module 35 still depends on no business module). One call per page, only with the ids of records the caller may already see, de-duplicated; users and groups batched; one read per distinct organization/school/student/parent/teacher id (at most the page size). A failing lookup leaves that name null; it never fails the request.
 - The actor's phone is NOT added (it was not exposed before).
+
+## 0.81.0
+`UserPasswordReset`, `UserPhoneChanged` and `UserFullNameCorrected` are audited as `CORRECTION` (module `identity`, actor from the request context). They carry no school, so a School Manager's school-filtered list does not show them.
+
+## 0.82.0
+`ClassSessionSubstituteAssigned` and `ClassSessionSubstituteRemoved` are audited as `RELATIONSHIP_CHANGE` of module `sessions` (actor = the School Manager).

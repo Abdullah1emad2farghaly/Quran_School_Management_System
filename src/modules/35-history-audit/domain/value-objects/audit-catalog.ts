@@ -24,6 +24,10 @@ export const AUDITED_EVENTS: Readonly<Record<string, AuditedEvent>> = Object.fre
   UserDeactivated: { module: 'identity', action: 'DEACTIVATE' },
   UserActivated: { module: 'identity', action: 'ACTIVATE' },
   UserPasswordChanged: { module: 'identity', action: 'UPDATE' },
+  // 0.81.0: manager corrections of a Parent / Teacher account (the actor is the School Manager, from the request context; the payload never carries the phone or a password)
+  UserPasswordReset: { module: 'identity', action: 'CORRECTION' },
+  UserPhoneChanged: { module: 'identity', action: 'CORRECTION' },
+  UserFullNameCorrected: { module: 'identity', action: 'CORRECTION' },
   PasswordResetCompleted: { module: 'identity', action: 'UPDATE' },
   RoleAssigned: { module: 'roles', action: 'ROLE_CHANGE' },
   RoleRevoked: { module: 'roles', action: 'ROLE_CHANGE' },
@@ -60,6 +64,9 @@ export const AUDITED_EVENTS: Readonly<Record<string, AuditedEvent>> = Object.fre
   GroupScheduleSlotCreated: { module: 'schedules', action: 'CREATE' },
   GroupScheduleSlotRetired: { module: 'schedules', action: 'STATUS_CHANGE' },
   ClassSessionCancelled: { module: 'sessions', action: 'STATUS_CHANGE' },
+  // 0.82.0: a School Manager assigned / removed the substitute Teacher of one session
+  ClassSessionSubstituteAssigned: { module: 'sessions', action: 'RELATIONSHIP_CHANGE' },
+  ClassSessionSubstituteRemoved: { module: 'sessions', action: 'RELATIONSHIP_CHANGE' },
   // attendance, memorization, revision (26, 27, 28): corrections and assignment changes
   AttendanceCorrected: { module: 'attendance', action: 'CORRECTION' },
   MemorizationAssignmentDefined: { module: 'memorization', action: 'CREATE' },

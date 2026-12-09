@@ -44,6 +44,8 @@ function listRequest(req: Request): AttendanceListRequest {
  *   POST /attendance/sessions/:id/teacher/check-in attendance.teacher.check-in the session's TEACHER records themself PRESENT, through Smart Guard
  *   PUT  /attendance/sessions/:id/teacher         attendance.record.correct  SCHOOL_MANAGER records or corrects the Teacher's attendance (no GPS)
  *   PUT  /attendance/sessions/:id/students/:studentId attendance.record.correct SCHOOL_MANAGER records or corrects one student's attendance (no GPS)
+ *   POST /attendance/sessions/:id/substitute          attendance.substitute.manage SCHOOL_MANAGER assigns a substitute Teacher (group's Teacher -> ABSENT), 0.82.0
+ *   POST /attendance/sessions/:id/substitute/remove   attendance.substitute.manage SCHOOL_MANAGER removes the substitute (group's Teacher -> PRESENT), 0.82.0
  * There is deliberately NO endpoint that deletes attendance, marks a STUDENT automatically, or reads the correction history yet (Module 35). The caller always
  * comes from the verified token; the group of a session is loaded on the server.
  */
@@ -66,5 +68,9 @@ export function createAttendanceRouter(deps: AttendanceRouterDeps): Router {
   router.post('/sessions/:id/teacher/check-in', auth, validate(id, reason), guard(AttendancePermissions.CHECK_IN_TEACHER, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.checkInTeacher(req.params.id as string, callerUserId(req), req.body))));
   router.put('/sessions/:id/teacher', auth, validate(id, status, reason), guard(AttendancePermissions.CORRECT, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.setTeacherByManager(req.params.id as string, callerUserId(req), req.body))));
   router.put('/sessions/:id/students/:studentId', auth, validate(id, studentId, status, reason), guard(AttendancePermissions.CORRECT, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.setStudentByManager(req.params.id as string, req.params.studentId as string, callerUserId(req), req.body))));
+  // 0.82.0: the substitute Teacher of ONE session (School Manager; Module 24 owns the substitution rules, this module records the group's Teacher in the same transaction).
+  const substituteTeacher: ValidationChain = body('teacherId').isString().withMessage('INVALID_VALUE').bail().isUUID().withMessage('INVALID_VALUE');
+  router.post('/sessions/:id/substitute', auth, validate(id, substituteTeacher, reason), guard(AttendancePermissions.MANAGE_SUBSTITUTE, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.assignSubstitute(req.params.id as string, callerUserId(req), req.body))));
+  router.post('/sessions/:id/substitute/remove', auth, validate(id, reason), guard(AttendancePermissions.MANAGE_SUBSTITUTE, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.removeSubstitute(req.params.id as string, callerUserId(req), req.body))));
   return router;
 }

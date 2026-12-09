@@ -5,6 +5,7 @@ import type { StudentListQuery, StudentRepository } from '../../../../applicatio
 import { Student } from '../../../../domain/entities/student';
 import type { StudentHistoryEntry } from '../../../../domain/entities/student-history-entry';
 import { studentError } from '../../../../domain/errors/student-errors';
+import type { StudentGender } from '../../../../domain/value-objects/student-gender';
 import type { StudentStatus } from '../../../../domain/value-objects/student-status';
 
 type Queryable = Pick<Sequelize, 'query'>;
@@ -19,6 +20,7 @@ interface StudentRow {
   parentId: string;
   fullName: string;
   nationalId: string;
+  gender: StudentGender | null;
   joinDate: string;
   status: StudentStatus;
   createdBy: string;
@@ -37,20 +39,25 @@ interface HistoryRow {
   newStatus: StudentStatus | null;
   previousFullName: string | null;
   newFullName: string | null;
+  previousGender: StudentGender | null;
+  newGender: StudentGender | null;
   previousJoinDate: string | null;
   newJoinDate: string | null;
+  previousNationalId: string | null;
+  newNationalId: string | null;
 }
 
 // join_date is selected as text so the business date never shifts with the driver's time zone handling.
 const SELECT = `
   SELECT s.id, s.school_id AS schoolId, s.organization_id AS organizationId, s.parent_id AS parentId, s.full_name AS fullName,
-         s.national_id AS nationalId, DATE_FORMAT(s.join_date, '%Y-%m-%d') AS joinDate, s.status, s.created_by AS createdBy,
+         s.national_id AS nationalId, s.gender, DATE_FORMAT(s.join_date, '%Y-%m-%d') AS joinDate, s.status, s.created_by AS createdBy,
          s.created_at AS createdAt, s.updated_at AS updatedAt, s.version
     FROM students s`;
 const SELECT_HISTORY = `
   SELECT id, student_id AS studentId, action, actor_id AS actorId, occurred_at AS occurredAt, reason, previous_status AS previousStatus,
          new_status AS newStatus, previous_full_name AS previousFullName, new_full_name AS newFullName,
-         DATE_FORMAT(previous_join_date, '%Y-%m-%d') AS previousJoinDate, DATE_FORMAT(new_join_date, '%Y-%m-%d') AS newJoinDate
+         previous_gender AS previousGender, new_gender AS newGender, DATE_FORMAT(previous_join_date, '%Y-%m-%d') AS previousJoinDate, DATE_FORMAT(new_join_date, '%Y-%m-%d') AS newJoinDate,
+         previous_national_id AS previousNationalId, new_national_id AS newNationalId
     FROM student_history`;
 /** Whitelisted: the public sort key is mapped here, never interpolated from the client. */
 const SORT_COLUMN = { createdAt: 's.created_at', joinDate: 's.join_date', fullName: 's.full_name' } as const;
@@ -64,8 +71,8 @@ export class SequelizeStudentRepository implements StudentRepository {
     const s = student.snapshot;
     try {
       await this.db.query(
-        `INSERT INTO students (id, school_id, organization_id, parent_id, full_name, national_id, join_date, status, created_by, version, created_at, updated_at)
-         VALUES (:id, :schoolId, :organizationId, :parentId, :fullName, :nationalId, :joinDate, :status, :createdBy, 1, :createdAt, :updatedAt)`,
+        `INSERT INTO students (id, school_id, organization_id, parent_id, full_name, national_id, gender, join_date, status, created_by, version, created_at, updated_at)
+         VALUES (:id, :schoolId, :organizationId, :parentId, :fullName, :nationalId, :gender, :joinDate, :status, :createdBy, 1, :createdAt, :updatedAt)`,
         { replacements: { ...s }, transaction: sequelizeTransactionOf(tx) ?? null },
       );
     } catch (error) {
@@ -77,19 +84,29 @@ export class SequelizeStudentRepository implements StudentRepository {
 
   async update(student: Student, tx: TransactionContext): Promise<void> {
     const s = student.snapshot;
-    // The parent, the school and the National ID are deliberately absent: they never change.
-    const [, affected] = await this.db.query(
-      'UPDATE students SET full_name = :fullName, join_date = :joinDate, status = :status, updated_at = :updatedAt, version = version + 1 WHERE id = :id AND version = :version',
-      { replacements: { id: s.id, version: s.version, fullName: s.fullName, joinDate: s.joinDate, status: s.status, updatedAt: s.updatedAt }, type: QueryTypes.UPDATE, transaction: sequelizeTransactionOf(tx) ?? null },
-    );
+    // The parent and the school are deliberately absent: they never change. The National ID can be corrected since 0.81.0 (the unique index stays the final guard).
+    let affected: unknown;
+    try {
+      [, affected] = await this.db.query(
+        'UPDATE students SET full_name = :fullName, national_id = :nationalId, gender = :gender, join_date = :joinDate, status = :status, updated_at = :updatedAt, version = version + 1 WHERE id = :id AND version = :version',
+        {
+          replacements: { id: s.id, version: s.version, fullName: s.fullName, nationalId: s.nationalId, gender: s.gender, joinDate: s.joinDate, status: s.status, updatedAt: s.updatedAt },
+          type: QueryTypes.UPDATE,
+          transaction: sequelizeTransactionOf(tx) ?? null,
+        },
+      );
+    } catch (error) {
+      if (error instanceof UniqueConstraintError) throw studentError('STUDENT_NATIONAL_ID_CONFLICT');
+      throw error;
+    }
     if (Number(affected) !== 1) throw studentError('STUDENT_CONCURRENT_MODIFICATION');
   }
 
   async insertHistory(entries: readonly StudentHistoryEntry[], tx: TransactionContext): Promise<void> {
     for (const e of entries) {
       await this.db.query(
-        `INSERT INTO student_history (id, student_id, action, actor_id, occurred_at, reason, previous_status, new_status, previous_full_name, new_full_name, previous_join_date, new_join_date)
-         VALUES (:id, :studentId, :action, :actorId, :occurredAt, :reason, :previousStatus, :newStatus, :previousFullName, :newFullName, :previousJoinDate, :newJoinDate)`,
+        `INSERT INTO student_history (id, student_id, action, actor_id, occurred_at, reason, previous_status, new_status, previous_full_name, new_full_name, previous_gender, new_gender, previous_join_date, new_join_date, previous_national_id, new_national_id)
+         VALUES (:id, :studentId, :action, :actorId, :occurredAt, :reason, :previousStatus, :newStatus, :previousFullName, :newFullName, :previousGender, :newGender, :previousJoinDate, :newJoinDate, :previousNationalId, :newNationalId)`,
         { replacements: { ...e }, transaction: sequelizeTransactionOf(tx) ?? null },
       );
     }
@@ -209,6 +226,7 @@ export class SequelizeStudentRepository implements StudentRepository {
       parentId: r.parentId,
       fullName: r.fullName,
       nationalId: r.nationalId,
+      gender: r.gender ?? null,
       joinDate: r.joinDate,
       status: r.status,
       createdBy: r.createdBy,

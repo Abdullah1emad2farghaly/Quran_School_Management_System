@@ -9,5 +9,6 @@ export const SESSION_REVOKE_REASONS = [
   'SESSION_EXPIRED', // the session's refresh token expired (30 days without a refresh)
   'DEVICE_REVOKED', // the user revoked this session from "My devices"
   'PASSWORD_CHANGED', // the user changed their password from another session: every OTHER session is revoked
+  'PHONE_CHANGED', // 0.81.0: a manager corrected the account's login phone: every session is revoked
 ] as const;
 export type SessionRevokeReason = (typeof SESSION_REVOKE_REASONS)[number];

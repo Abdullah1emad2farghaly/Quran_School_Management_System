@@ -109,6 +109,32 @@ export class User extends AggregateRoot<string> {
     this.record(IdentityEventTypes.USER_ACTIVATED, clock);
   }
 
+  /**
+   * 0.81.0: a manager issued a NEW temporary password for this account (the old one is unknown to everyone and is never shown). The account must change it
+   * before normal use (`mustChangePassword`), exactly like a newly created account. Module 10 revokes every session on `UserPasswordReset`.
+   */
+  resetPasswordHash(passwordHash: string, clock: Clock): void {
+    this.state = { ...this.state, passwordHash, mustChangePassword: true, updatedAt: clock.now() };
+    this.record(IdentityEventTypes.USER_PASSWORD_RESET, clock);
+  }
+
+  /** 0.81.0: corrects the login phone (already normalized; uniqueness is the service's and the database's job). Returns false when it is the same phone (nothing recorded). */
+  changePhone(phone: string, clock: Clock): boolean {
+    const normalized = normalizePhone(phone);
+    if (normalized === this.state.phone) return false;
+    this.state = { ...this.state, phone: normalized, updatedAt: clock.now() };
+    this.record(IdentityEventTypes.USER_PHONE_CHANGED, clock);
+    return true;
+  }
+
+  /** 0.81.0: replaces the canonical personal name (already normalized by the service). Returns false when it is the same name (nothing recorded). */
+  correctFullName(fullName: string, clock: Clock): boolean {
+    if (fullName === this.state.fullName) return false;
+    this.state = { ...this.state, fullName, updatedAt: clock.now() };
+    this.record(IdentityEventTypes.USER_FULL_NAME_CORRECTED, clock);
+    return true;
+  }
+
   replacePasswordHash(passwordHash: string, clock: Clock): void {
     const now = clock.now();
     this.state = { ...this.state, passwordHash, mustChangePassword: false, updatedAt: now };

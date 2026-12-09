@@ -4,7 +4,9 @@ import type { ParentSortKey } from '../../application/ports/parent-repository';
 import { serializeParent, serializeParentSchoolLink } from './parent-serializer';
 import type { ParentChildrenCounter } from '../../application/ports/parent-children-counter';
 
-export type ParentHandlerService = Pick<ParentService, 'registerParent' | 'getParent' | 'getOwnProfile' | 'listParentsOfSchool' | 'updateParent' | 'removeSchoolLink'>;
+import type { AccountEditRequester } from '../../application/ports/person-account-edit-guard';
+
+export type ParentHandlerService = Pick<ParentService, 'registerParent' | 'getParent' | 'getOwnProfile' | 'listParentsOfSchool' | 'updateParent' | 'removeSchoolLink' | 'resetParentPassword'>;
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const obj = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
@@ -36,9 +38,27 @@ export function createParentHandlers(getService: () => ParentHandlerService, get
       return { ...page, items: page.items.map((p) => ({ ...serializeParent(p), childrenCount: counts.get(p.id) ?? 0 })) };
     },
 
-    updateParent: async (parentId: string, actorId: string, body: unknown) => {
+    /** 0.81.0: `name` and `phone` are passed on too; `requester` is the verified session (the service decides whether the account may be changed). */
+    updateParent: async (parentId: string, actorId: string, body: unknown, requester?: AccountEditRequester) => {
       const b = obj(body);
-      return serializeParent(await getService().updateParent(parentId, { ...(b.villageName !== undefined ? { villageName: b.villageName } : {}) }, actorId));
+      return serializeParent(
+        await getService().updateParent(
+          parentId,
+          {
+            ...(b.villageName !== undefined ? { villageName: b.villageName } : {}),
+            ...(b.name !== undefined ? { name: b.name } : {}),
+            ...(b.phone !== undefined ? { phone: b.phone } : {}),
+            ...(requester ? { requester } : {}),
+          },
+          actorId,
+        ),
+      );
+    },
+
+    /** 0.81.0: the new temporary password is returned ONCE, together with the Parent (never any stored secret). */
+    resetParentPassword: async (parentId: string, requester: AccountEditRequester) => {
+      const result = await getService().resetParentPassword(parentId, requester);
+      return { parent: serializeParent(result.parent), temporaryPassword: result.temporaryPassword, mustChangePassword: true };
     },
 
     removeSchoolLink: async (parentId: string, schoolId: string, actorId: string) =>

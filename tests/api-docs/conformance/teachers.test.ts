@@ -56,8 +56,24 @@ describe('Module 18 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(await request(app).get(`${TEACHERS}/${UNKNOWN}`).set(authA)); // 403 (never reveals existence)
     api.conforms(await request(app).get(`${TEACHERS}/not-a-uuid`).set(authA)); // 400
 
+    // 0.81.0: the account is linked to schools A AND B: manager A cannot change its name or phone (422), but may reset its password (200, shown once)
+    expect(api.conforms(await request(app).patch(`${TEACHERS}/${id}`).set(authA).send({ name: 'محمود خالد سعيد' })).body.error.code).toBe('TEACHER_ACCOUNT_SHARED');
+    api.conforms(await request(app).patch(`${TEACHERS}/${id}`).set(authA).send({})); // 400 nothing to change
+    api.conforms(await request(app).patch(`${TEACHERS}/${id}`).set(authA).send({ name: 'خالد أحمد' })); // 400 name
+    api.conforms(await request(app).patch(`${TEACHERS}/${UNKNOWN}`).set(authA).send({ name: 'خالد أحمد حسن' })); // 403
+    api.conforms(await request(app).patch(`${TEACHERS}/${id}`).send({ name: 'خالد أحمد حسن' })); // 401
+    const reset = api.conforms(await request(app).post(`${TEACHERS}/${id}/reset-password`).set(authA));
+    expect(reset.status).toBe(200);
+    expect(reset.body.data.temporaryPassword).toMatch(/^[0-9]{8}$/);
+    api.conforms(await request(app).post(`${TEACHERS}/${UNKNOWN}/reset-password`).set(authA)); // 403
+    api.conforms(await request(app).post(`${TEACHERS}/${id}/reset-password`)); // 401
+
     // remove one school link (the teacher keeps the link to school B)
     expect(api.conforms(await request(app).delete(`${TEACHERS}/${id}/schools/${schoolA.id}`).set(authA)).status).toBe(200);
+    // 0.81.0: now the account belongs to school B only: its manager corrects the name and the phone (200)
+    const corrected = api.conforms(await request(app).patch(`${TEACHERS}/${id}`).set(authB).send({ name: 'خالد أحمد حسين', phone: '01001239999' }));
+    expect(corrected.status).toBe(200);
+    expect(corrected.body.data).toMatchObject({ name: 'خالد أحمد حسين', phone: '+201001239999' });
     api.conforms(await request(app).delete(`${TEACHERS}/${id}/schools/${schoolA.id}`).set(authA)); // 404 not linked any more
     api.conforms(await request(app).delete(`${TEACHERS}/${id}/schools/${schoolB.id}`).set(authA)); // 403 not A's school
     api.conforms(await request(app).delete(`${TEACHERS}/${id}/schools/not-a-uuid`).set(authA)); // 400
@@ -86,8 +102,8 @@ describe('Module 18 endpoints conform to their OpenAPI documentation (real respo
   });
 
   it('exercised every documented operation of Module 18', () => {
-    // 5 + `GET /teachers/organizations/{organizationId}` (0.72.0).
-    expect(api.operationCount('18')).toBe(6);
+    // 5 + `GET /teachers/organizations/{organizationId}` (0.72.0) + `PATCH /teachers/{id}` and `POST /teachers/{id}/reset-password` (0.81.0).
+    expect(api.operationCount('18')).toBe(8);
     api.assertAllExercised('18');
   });
 });

@@ -17,6 +17,12 @@ export const TeacherErrorCodes = {
   TEACHER_CONCURRENT_MODIFICATION: 'TEACHER_CONCURRENT_MODIFICATION',
   /** The Teacher still has groups in the school: the relationship cannot be removed. */
   TEACHER_HAS_GROUPS_IN_SCHOOL: 'TEACHER_HAS_GROUPS_IN_SCHOOL',
+  /** 0.81.0: a teacher update must carry something to change (the name or the phone). */
+  TEACHER_UPDATE_EMPTY: 'TEACHER_UPDATE_EMPTY',
+  /** 0.81.0: the account holds a role other than PARENT / TEACHER: a School Manager never changes its password, name or phone. */
+  TEACHER_ACCOUNT_PRIVILEGED: 'TEACHER_ACCOUNT_PRIVILEGED',
+  /** 0.81.0: the account is also linked to schools the requester does not manage: its name and phone (shared by all of them) cannot be changed here. */
+  TEACHER_ACCOUNT_SHARED: 'TEACHER_ACCOUNT_SHARED',
 } as const;
 export type TeacherErrorCode = (typeof TeacherErrorCodes)[keyof typeof TeacherErrorCodes];
 
@@ -31,6 +37,9 @@ const KIND: Record<TeacherErrorCode, ErrorKind> = {
   TEACHER_ACCOUNT_INACTIVE: 'BUSINESS_RULE',
   TEACHER_CONCURRENT_MODIFICATION: 'CONFLICT',
   TEACHER_HAS_GROUPS_IN_SCHOOL: 'BUSINESS_RULE',
+  TEACHER_UPDATE_EMPTY: 'VALIDATION',
+  TEACHER_ACCOUNT_PRIVILEGED: 'BUSINESS_RULE',
+  TEACHER_ACCOUNT_SHARED: 'BUSINESS_RULE',
 };
 
 export function teacherError(code: TeacherErrorCode): AppError {

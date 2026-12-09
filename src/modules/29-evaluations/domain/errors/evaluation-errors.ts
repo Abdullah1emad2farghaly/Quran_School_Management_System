@@ -21,8 +21,7 @@ export const EvaluationErrorCodes = {
   /** A student who is not currently assigned to the session's group is outside the eligible roster. */
   EVALUATION_STUDENT_NOT_IN_GROUP: 'EVALUATION_STUDENT_NOT_IN_GROUP',
   /** After the session ended only MISSING evaluations can be recorded: an evaluation that already exists can no longer be touched. */
-  EVALUATION_GRACE_CREATE_ONLY: 'EVALUATION_GRACE_CREATE_ONLY',
-  /** The write window (the session plus the 15-minute grace period) is closed for good. */
+  /** The write window (the session plus the 30-minute period after its end) is closed for good. */
   EVALUATION_WRITE_WINDOW_CLOSED: 'EVALUATION_WRITE_WINDOW_CLOSED',
   /** No evaluation for a cancelled session. */
   EVALUATION_SESSION_CANCELLED: 'EVALUATION_SESSION_CANCELLED',
@@ -48,7 +47,6 @@ const KIND: Record<EvaluationErrorCode, ErrorKind> = {
   EVALUATION_NO_APPLICABLE_ASSIGNMENT: 'BUSINESS_RULE',
   EVALUATION_STUDENT_ABSENT: 'BUSINESS_RULE',
   EVALUATION_STUDENT_NOT_IN_GROUP: 'BUSINESS_RULE',
-  EVALUATION_GRACE_CREATE_ONLY: 'BUSINESS_RULE',
   EVALUATION_WRITE_WINDOW_CLOSED: 'BUSINESS_RULE',
   EVALUATION_SESSION_CANCELLED: 'BUSINESS_RULE',
   EVALUATION_READ_NOT_ALLOWED: 'FORBIDDEN',

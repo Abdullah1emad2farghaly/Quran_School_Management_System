@@ -32,7 +32,7 @@ export interface PreviewSlot {
 export interface AnalyzedRow {
   readonly rowNumber: number;
   readonly status: RowStatus;
-  readonly student: { readonly name: string; readonly nationalId: string; readonly decision: EntityDecision | null };
+  readonly student: { readonly name: string; readonly nationalId: string; readonly gender: 'MALE' | 'FEMALE' | null; readonly decision: EntityDecision | null };
   readonly parent: { readonly name: string; readonly phone: string; readonly address: string; readonly decision: EntityDecision | null };
   readonly teacher: { readonly name: string; readonly phone: string; readonly decision: EntityDecision | null };
   readonly group: {
@@ -72,6 +72,8 @@ export interface PlannedRow {
   readonly rowNumber: number;
   readonly studentName: string;
   readonly nationalId: string;
+  /** 0.80.0: applied only to a NEW student; an existing student is never changed by an import. */
+  readonly gender: 'MALE' | 'FEMALE';
   readonly parentName: string;
   readonly parentPhone: string;
   readonly parentAddress: string;

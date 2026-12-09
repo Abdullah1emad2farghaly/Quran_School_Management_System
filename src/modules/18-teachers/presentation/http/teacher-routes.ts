@@ -7,6 +7,7 @@ import { SCHOOL_TARGET_TYPE } from '../../../16-schools/public';
 import { TEACHER_TARGET_TYPE, TeacherPermissions } from '../../application/services/teacher-authorization';
 import { createTeacherHandlers, type TeacherViewer, type TeacherHandlerService } from './teacher-handlers';
 import { sessionAuthRequired } from './session-required';
+import type { AccountEditRequester } from '../../../17-parents/public';
 
 export interface TeacherRouterDeps {
   readonly getService: () => TeacherHandlerService;
@@ -26,6 +27,8 @@ const handle =
 const text = (field: string, max: number): ValidationChain =>
   body(field).isString().withMessage('INVALID_VALUE').bail().trim().notEmpty().withMessage('REQUIRED_FIELD').isLength({ max }).withMessage('INVALID_VALUE');
 const requiredUuid = (field: string): ValidationChain => body(field).isString().withMessage('INVALID_VALUE').bail().isUUID().withMessage('INVALID_VALUE');
+const optionalText = (field: string, max: number): ValidationChain =>
+  body(field).optional({ values: 'null' }).isString().withMessage('INVALID_VALUE').bail().isLength({ max }).withMessage('INVALID_VALUE');
 
 /** `GET /teachers/organizations/:organizationId` (0.72.0): newest first by default; `filter[schoolId]` narrows to Teachers with an ACTIVE link to that school of the organization. */
 export const ORGANIZATION_TEACHER_LIST_SPEC: ListQuerySpec = {
@@ -47,12 +50,21 @@ export const TEACHER_LIST_SPEC: ListQuerySpec = {
  *   GET    /teachers/schools/:schoolId        teachers.teacher.list           SCHOOL_MANAGER of the school        the Teachers linked to the school (paginated)
  *   GET    /teachers/organizations/:organizationId  organizations.organization.read  ORGANIZATION_MANAGER acting in THAT organization  every Teacher of the organization (paginated, 0.72.0)
  *   GET    /teachers/:id                      teachers.teacher.read           SCHOOL_MANAGER of a linked school   one Teacher
+ *   PATCH  /teachers/:id                      teachers.teacher.update         SCHOOL_MANAGER of a linked school   correct the name / phone (0.81.0; account rules in the service)
+ *   POST   /teachers/:id/reset-password       teachers.teacher.reset-password same                                issue a new temporary password (0.81.0; shown once)
  *   DELETE /teachers/:id/schools/:schoolId    teachers.school-link.remove     SCHOOL_MANAGER of that school       end the Teacher-to-School link (account and other links untouched)
- * There is deliberately no update (name and phone are the account's) and no deactivate/delete of a Teacher (decision D-3 is open).
+ * There is deliberately no deactivate/delete of a Teacher (decision D-3 is open).
  * ORGANIZATION_MANAGER and MAIN_ADMIN have no Teacher permission; the Organization Manager reads the Teacher LIST of their active organization through the organization read permission (0.72.0). The actor always comes from the verified token.
  */
 /** 0.78.1: the reading session's ACTIVE role and entity, from the verified token (never the request). */
 const viewerOf = (req: Request): TeacherViewer => ({ role: req.auth?.activeRole ?? undefined, ...(req.auth && req.auth.activeEntityId !== undefined ? { activeEntityId: req.auth.activeEntityId } : {}) });
+
+/** 0.81.0: the verified session that asks for an account change (never taken from the request). */
+const requesterOf = (req: Request): AccountEditRequester => ({
+  userId: sessionAuthRequired(req),
+  role: req.auth?.activeRole ?? null,
+  ...(req.auth && req.auth.activeEntityId !== undefined ? { activeEntityId: req.auth.activeEntityId } : {}),
+});
 
 export function createTeacherRouter(deps: TeacherRouterDeps): Router {
   const router = Router();
@@ -113,6 +125,22 @@ export function createTeacherRouter(deps: TeacherRouterDeps): Router {
     validate(teacherId),
     guard(TeacherPermissions.READ, onTeacher),
     handle(async (req, res) => sendSuccess(res, await h.getTeacher(req.params.id as string, viewerOf(req)))),
+  );
+
+  router.patch(
+    '/:id',
+    auth,
+    validate(teacherId, optionalText('name', 200), optionalText('phone', 40)),
+    guard(TeacherPermissions.UPDATE, onTeacher),
+    handle(async (req, res) => sendSuccess(res, await h.updateTeacher(req.params.id as string, req.body, requesterOf(req), viewerOf(req)))),
+  );
+
+  router.post(
+    '/:id/reset-password',
+    auth,
+    validate(teacherId),
+    guard(TeacherPermissions.RESET_PASSWORD, onTeacher),
+    handle(async (req, res) => sendSuccess(res, await h.resetTeacherPassword(req.params.id as string, requesterOf(req), viewerOf(req)))),
   );
 
   router.delete(

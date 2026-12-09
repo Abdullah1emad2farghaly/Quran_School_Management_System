@@ -31,13 +31,14 @@ const sessionSchema = s.object(
     cancelSource: { type: 'string', nullable: true, enum: [...CANCEL_SOURCES, null], description: 'TEACHER, or SCHEDULE_SLOT_RETIRED (the system, because the group\'s schedule slot was retired before the session started); null while not cancelled.' },
     cancelReason: s.string({ nullable: true, description: 'The Teacher\'s reason (never empty); null for a system cancellation or a session that is not cancelled.' }),
     slotRetireReason: { type: 'string', nullable: true, enum: [...SLOT_RETIREMENT_REASONS, null], description: 'For SCHEDULE_SLOT_RETIRED: why the slot was retired (REPLACED, REMOVED, GROUP_ARCHIVED).' },
+    substituteTeacherId: s.uuid({ nullable: true, description: '0.82.0: the substitute Teacher a School Manager assigned to THIS session only (the group\'s Teacher did not come), or null. While set, the substitute performs every Teacher action of the session; `teacherId` stays the group\'s Teacher. Assigned / removed with `PUT` / `DELETE /attendance/sessions/{id}/substitute`.' }),
   },
-  ['id', 'schoolId', 'groupId', 'teacherId', 'slotId', 'occurrenceDate', 'scheduledStart', 'scheduledEnd', 'status', 'createdAt', 'startedAt', 'completedAt', 'cancelledAt', 'cancelledBy', 'cancelSource', 'cancelReason', 'slotRetireReason'],
+  ['id', 'schoolId', 'groupId', 'teacherId', 'slotId', 'occurrenceDate', 'scheduledStart', 'scheduledEnd', 'status', 'createdAt', 'startedAt', 'completedAt', 'cancelledAt', 'cancelledBy', 'cancelSource', 'cancelReason', 'slotRetireReason', 'substituteTeacherId'],
 );
 
 const sessionExample = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: SESSION_ID, schoolId: SCHOOL_ID, groupId: GROUP_ID, teacherId: TEACHER_ID, slotId: SLOT_ID, occurrenceDate: '2026-11-02', scheduledStart: '2026-11-02T16:00:00.000Z', scheduledEnd: '2026-11-02T17:00:00.000Z',
-  status: 'OPEN', createdAt: '2026-11-02T15:45:00.000Z', startedAt: null, completedAt: null, cancelledAt: null, cancelledBy: null, cancelSource: null, cancelReason: null, slotRetireReason: null, ...over,
+  status: 'OPEN', createdAt: '2026-11-02T15:45:00.000Z', startedAt: null, completedAt: null, cancelledAt: null, cancelledBy: null, cancelSource: null, cancelReason: null, slotRetireReason: null, substituteTeacherId: null, ...over,
 });
 
 const NOT_ALLOWED: ErrorDoc = {
@@ -74,7 +75,7 @@ export const classSessionApiDoc: ModuleApiDoc = {
   operations: [
     op({
       method: 'get', path: '/mine', operationId: 'listOwnClassSessions', summary: 'My sessions (Teacher)',
-      description: 'The calling Teacher\'s sessions, newest first by default (`sort=scheduledStart`, `-` for descending), optionally filtered with `filter[status]`. The Teacher is derived from the access token. Empty for a Teacher without sessions.',
+      description: 'The calling Teacher\'s sessions (those of their groups and, since 0.82.0, those where they are the current substitute: `substituteTeacherId`), newest first by default (`sort=scheduledStart`, `-` for descending), optionally filtered with `filter[status]`. The Teacher is derived from the access token. Empty for a Teacher without sessions.',
       authorization: { authentication: 'required', roles: ['TEACHER'], scope: 'The caller\'s own Teacher record (derived from the access token).', enforcement: 'Authorization Engine permission (unscoped); the Teacher record is looked up by the verified user id.', permissionId: SessionPermissions.LIST_OWN, decision: 'PROVISIONAL', reference: REFERENCE },
       query: listQueryParameters(SESSION_LIST_SPEC),
       success: { status: 200, description: 'A page of the caller\'s sessions.', paginated: true, data: ref('ClassSession'), example: sessionExample() },

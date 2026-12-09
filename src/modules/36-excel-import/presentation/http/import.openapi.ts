@@ -20,7 +20,7 @@ const bilingual = s.object({ ar: s.string({ example: 'العمود «اسم ال
 const issueSchema = s.object(
   {
     rowNumber: s.integer({ nullable: true, description: 'The sheet row, or null for a finding about the file itself.', example: 3 }),
-    column: s.string({ nullable: true, description: 'The column key (studentName, studentNationalId, parentName, parentPhone, parentAddress, groupName, teacherName, teacherPhone, learningMode, progression, startingSurah, groupSchedule), or null.', example: 'groupName' }),
+    column: s.string({ nullable: true, description: 'The column key (studentName, studentNationalId, studentGender, parentName, parentPhone, parentAddress, groupName, teacherName, teacherPhone, learningMode, progression, startingSurah, groupSchedule), or null.', example: 'groupName' }),
     severity: s.string({ enum: ['ERROR', 'CONFLICT', 'WARNING'], description: 'ERROR and CONFLICT block the confirmation; WARNING never does.' }),
     code: s.string({ description: 'A stable, language-independent code. Findings that come from another module keep that module\'s own code (for example INVALID_STUDENT_NATIONAL_ID).', example: 'EXCEL_IMPORT_REQUIRED_VALUE' }),
     params: { type: 'object', additionalProperties: true, description: 'Values used in the message.', example: {} },
@@ -36,7 +36,7 @@ const rowSchema = s.object(
   {
     rowNumber: s.integer({ example: 2 }),
     status: s.string({ enum: ['OK', 'WARNING', 'ERROR', 'CONFLICT'] }),
-    student: s.object({ name: s.string(), nationalId: s.string(), decision: decision('The student.') }, ['name', 'nationalId', 'decision']),
+    student: s.object({ name: s.string(), nationalId: s.string(), gender: s.string({ enum: ['MALE', 'FEMALE'], nullable: true, description: 'The gender read from the sheet (null when the cell is empty or not accepted). Applied only to a NEW student.', example: 'MALE' }), decision: decision('The student.') }, ['name', 'nationalId', 'gender', 'decision']),
     parent: s.object({ name: s.string(), phone: s.string(), address: s.string({ description: 'The free-text village / locality typed for the Parent; the rest of the address follows the school.' }), decision: decision('The parent.') }, ['name', 'phone', 'address', 'decision']),
     teacher: s.object({ name: s.string(), phone: s.string(), decision: decision('The teacher.') }, ['name', 'phone', 'decision']),
     group: s.object(
@@ -119,7 +119,7 @@ const summaryExample = { totalRows: 1, rowsOk: 1, rowsWithWarnings: 0, rowsWithE
 const rowExample = {
   rowNumber: 2,
   status: 'OK',
-  student: { name: 'عمر أحمد محمد', nationalId: '30001010123456', decision: 'NEW' },
+  student: { name: 'عمر أحمد محمد', nationalId: '30001010123456', gender: 'MALE', decision: 'NEW' },
   parent: { name: 'أحمد محمد علي', phone: '+201012345678', address: 'برمشا', decision: 'NEW' },
   teacher: { name: 'خالد أحمد حسن', phone: '+201098765432', decision: 'NEW' },
   group: {
@@ -157,7 +157,7 @@ const operations: OperationDoc[] = [
     operationId: 'downloadExcelImportTemplate',
     summary: 'Download the Arabic or English import template',
     description:
-      'Returns the .xlsx template: the data sheet with the 12 column headers (required ones marked with `*`) in the requested language, drop-down lists for the learning mode and progression, phone and National ID columns formatted as text, and an instructions sheet with every supported value and format (weekday names included). **Arabic** is for users who do not read English; both templates are recognized by the importer, and so are the headers of either language. `language` defaults to the language of the request (account preference, then `Accept-Language`).',
+      'Returns the .xlsx template: the data sheet with the 13 column headers (required ones marked with `*`) in the requested language, drop-down lists for the student gender, the learning mode and the progression, phone and National ID columns formatted as text, and an instructions sheet with every supported value and format (weekday names included). **Arabic** is for users who do not read English; both templates are recognized by the importer, and so are the headers of either language. `language` defaults to the language of the request (account preference, then `Accept-Language`).',
     authorization: schoolManager(ImportPermissions.DOWNLOAD_TEMPLATE, 'None (a template holds no data).'),
     query: [{ name: 'language', in: 'query', required: false, description: 'ar or en.', schema: { type: 'string', enum: ['ar', 'en'] }, example: 'ar' }],
     success: { status: 200, description: 'The .xlsx template (binary).', binary: { contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } },

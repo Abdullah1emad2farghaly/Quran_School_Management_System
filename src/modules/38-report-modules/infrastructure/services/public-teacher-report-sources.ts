@@ -6,7 +6,14 @@ import type { TeacherReportSources } from '../../application/ports/teacher-repor
 export interface PublicTeacherReportSourcesDeps {
   readonly schools: Pick<SchoolLookup, 'findById' | 'listSchoolIdsOfOrganizations'>;
   readonly teachers: Pick<TeacherLookup, 'findById' | 'listActiveSchoolIds'>;
-  readonly groups: Pick<GroupService, 'listGroupsTaughtByTeacherForReport'>;
+  readonly groups: Pick<GroupService, 'listGroupsTaughtByTeacherForReport'> & Partial<Pick<GroupService, 'listNamesByIds'>>;
+  /**
+   * 0.82.0 (optional): Module 24's read of the sessions a Teacher covered as a substitute. Typed structurally so this module does not import Module 24 (the composition root
+   * passes `ClassSessionService`).
+   */
+  readonly sessions?: {
+    countSubstituteSessionsForReport(query: { teacherId: string; schoolIds: readonly string[]; from?: Date; toExclusive?: Date }): Promise<ReadonlyArray<{ schoolId: string; groupId: string; sessions: number }>>;
+  };
 }
 
 /** The TEACHER report's own data, read ONLY through the public contracts of Modules 16, 18 and 20 (never their tables or repositories). The group figures come from the GROUP report. */
@@ -27,6 +34,14 @@ export class PublicTeacherReportSources implements TeacherReportSources {
 
   taughtGroups(query: Parameters<TeacherReportSources['taughtGroups']>[0]) {
     return this.deps.groups.listGroupsTaughtByTeacherForReport(query);
+  }
+
+  async substituteSessions(query: { teacherId: string; schoolIds: readonly string[]; from?: Date; toExclusive?: Date }) {
+    return this.deps.sessions ? this.deps.sessions.countSubstituteSessionsForReport(query) : [];
+  }
+
+  async groupNames(groupIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    return this.deps.groups.listNamesByIds ? this.deps.groups.listNamesByIds(groupIds) : new Map<string, string>();
   }
 
   async schoolNames(schoolIds: readonly string[]): Promise<ReadonlyMap<string, string>> {

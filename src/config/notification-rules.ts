@@ -16,6 +16,7 @@ import {
   createEvaluationHandler,
   createExamEventHandlers,
   createGroupChangeHandlers,
+  createSessionSubstituteHandlers,
   createSchoolRequestHandlers,
   createSessionReminderHandlers,
   createSubscriptionRuleHandlers,
@@ -79,6 +80,7 @@ export function registerNotificationRuleHandlers(): void {
     ...createExamEventHandlers(d),
     createEvaluationHandler(d),
     ...createSessionReminderHandlers(d),
+    ...createSessionSubstituteHandlers(d),
     ...createSubscriptionRuleHandlers(d),
   ]) {
     registry.register(handler);

@@ -77,7 +77,7 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
   router.post(
     '/',
     auth,
-    validate(requiredUuid('schoolId'), requiredUuid('parentId'), requiredText('fullName', 1000), requiredText('nationalId', 40), optionalText('joinDate', 40)),
+    validate(requiredUuid('schoolId'), requiredUuid('parentId'), requiredText('fullName', 1000), requiredText('nationalId', 40), requiredText('gender', 20), optionalText('joinDate', 40)),
     guard(StudentPermissions.CREATE, { target: (req) => ({ type: SCHOOL_TARGET_TYPE, id: req.body.schoolId as string }) }),
     handle(async (req, res) => sendCreated(res, await h.createStudent(sessionAuthRequired(req), req.body))),
   );
@@ -125,7 +125,7 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
   router.patch(
     '/:id',
     auth,
-    validate(studentId, optionalText('fullName', 1000), optionalText('joinDate', 40)),
+    validate(studentId, optionalText('fullName', 1000), optionalText('gender', 20), optionalText('joinDate', 40), optionalText('nationalId', 40), reason),
     guard(StudentPermissions.UPDATE, onStudent),
     handle(async (req, res) => sendSuccess(res, await h.updateStudent(req.params.id as string, sessionAuthRequired(req), req.body))),
   );

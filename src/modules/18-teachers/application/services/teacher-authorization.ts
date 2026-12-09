@@ -9,6 +9,10 @@ export const TeacherPermissions = {
   READ: 'teachers.teacher.read',
   READ_OWN: 'teachers.teacher.read-own',
   REMOVE_SCHOOL_LINK: 'teachers.school-link.remove',
+  /** 0.81.0: correct the Teacher's name / phone (the service adds the account rules). */
+  UPDATE: 'teachers.teacher.update',
+  /** 0.81.0: issue a new temporary password for the Teacher's account (never shows an existing password). */
+  RESET_PASSWORD: 'teachers.teacher.reset-password',
 } as const;
 
 /** Scope target type of a Teacher (the SCHOOL target type belongs to Module 16 and its resolver is reused as is). */
@@ -25,7 +29,7 @@ export interface TeacherAuthorizationDeps {
 /**
  * Module 18 registers what it owns (rules mirror the approved Parent rules; anything not listed stays denied):
  *   - SCHOOL_MANAGER: create a Teacher in THEIR school (scope target SCHOOL, resolved by Module 16: an active manager link to that exact school),
- *     list the Teachers of THEIR school, and read / remove the school link of a Teacher that is linked to a school they manage
+ *     list the Teachers of THEIR school, and read / update / reset the password (0.81.0) / remove the school link of a Teacher that is linked to a school they manage
  *     (scope target TEACHER, resolved below). A Teacher linked only to other schools is never reachable.
  *   - TEACHER: read their OWN profile only (`GET /teachers/me`: the record is derived from the verified token, no id is accepted).
  *   - ORGANIZATION_MANAGER and MAIN_ADMIN: NO Teacher permission. Having an organization-wide or platform role grants nothing here; an
@@ -41,6 +45,8 @@ export function registerTeacherAuthorization(deps: TeacherAuthorizationDeps): vo
   deps.policies.register({ code: TeacherPermissions.LIST, roles: schoolManager, scope: 'MANAGEMENT' });
   deps.policies.register({ code: TeacherPermissions.READ, roles: schoolManager, scope: 'MANAGEMENT' });
   deps.policies.register({ code: TeacherPermissions.REMOVE_SCHOOL_LINK, roles: schoolManager, scope: 'MANAGEMENT' });
+  deps.policies.register({ code: TeacherPermissions.UPDATE, roles: schoolManager, scope: 'MANAGEMENT' });
+  deps.policies.register({ code: TeacherPermissions.RESET_PASSWORD, roles: schoolManager, scope: 'MANAGEMENT' });
   deps.policies.register({ code: TeacherPermissions.READ_OWN, roles: ['TEACHER'], scope: 'UNSCOPED' });
 
   deps.resolvers.registerScopeResolver('MANAGEMENT', TEACHER_TARGET_TYPE, {

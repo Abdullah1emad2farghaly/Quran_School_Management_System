@@ -4,8 +4,8 @@ import type { SchoolLookup } from '../../../16-schools/public';
 import type { TeacherLookup } from '../../../18-teachers/public';
 import type { GroupService } from '../../../20-groups/public';
 import type { QuranRangeEngine } from '../../../22-quran-range-engine/public';
-import type { ClassSessionDto, ClassSessionService } from '../../../24-sessions/public';
-import { smartGuardError, type SmartGuard } from '../../../25-smart-guard/public';
+import { actingTeacherOf, type ClassSessionDto, type ClassSessionService } from '../../../24-sessions/public';
+import { POST_SESSION_WINDOW_MINUTES, smartGuardError, type SmartGuard } from '../../../25-smart-guard/public';
 import { MemorizationAssignment, subjectKeyOf } from '../../domain/entities/memorization-assignment';
 import type { AssignmentHistoryEntry } from '../../domain/entities/memorization-assignment';
 import { MemorizationRecord, type MemorizationCorrection } from '../../domain/entities/memorization-record';
@@ -202,19 +202,19 @@ export class MemorizationService {
     });
   }
 
-  /** The Teacher corrects a record of the session in progress. The original value stays in the history. */
+  /** The Teacher corrects a record of the session until 30 minutes after its scheduled end. The original value stays in the history. */
   async correctRecord(recordId: string, userId: string, input: CorrectRecordInput): Promise<RecordCorrectionResultDto> {
     const found = await this.repo.findRecord(recordId);
     if (!found) throw memorizationError('MEMORIZATION_RECORD_NOT_FOUND');
     const session = await this.guard(found.snapshot.sessionId, userId, input.gps);
-    this.assertInProgress(session, 'MEMORIZATION_CORRECTION_WINDOW_CLOSED');
+    this.assertCorrectionWindowOpen(session);
     const range = await this.calculate(input.range);
     const group = await this.groups.getGroup(session.groupId);
     return this.unitOfWork.run(async (tx) => {
       const nextAssignments = await this.repo.lockAssignmentsDefinedInSession(session.id, tx);
       const record = await this.repo.lockRecord(recordId, tx);
       if (!record) throw memorizationError('MEMORIZATION_RECORD_NOT_FOUND');
-      this.assertInProgress(session, 'MEMORIZATION_CORRECTION_WINDOW_CLOSED');
+      this.assertCorrectionWindowOpen(session);
       const assignment = record.snapshot.assignmentId ? await this.repo.findAssignment(record.snapshot.assignmentId, tx) : undefined;
       const matches = assignment ? sameQuranRange(range, assignment.snapshot.range) : null;
       const entry = record.correct({ range, matchesAssignment: matches, reason: input.reason, actorUserId: userId, clock: this.clock });
@@ -237,7 +237,8 @@ export class MemorizationService {
   async getSessionMemorization(sessionId: string, userId: string, tx?: TransactionContext): Promise<SessionMemorizationDto> {
     const session = await this.sessions.getSession(sessionId);
     const teacher = await this.teachers.findByUserId(userId, tx);
-    const isSessionTeacher = teacher !== undefined && teacher.id === session.teacherId;
+    // 0.82.0: the group's Teacher and the session's current substitute both read it.
+    const isSessionTeacher = teacher !== undefined && (teacher.id === session.teacherId || teacher.id === actingTeacherOf(session));
     if (!isSessionTeacher && !(await this.schools.isSchoolManager(userId, session.schoolId, tx))) throw memorizationError('MEMORIZATION_READ_NOT_ALLOWED');
     const view = await this.scheduledView(session, tx);
     const defined = (await this.repo.listAssignmentsDefinedInSession(session.id, tx)).map(toAssignmentDto);
@@ -268,7 +269,8 @@ export class MemorizationService {
     const withRecords = new Set(view.records.map((r) => r.studentId));
     const unrecorded = view.assignments.filter((a) => (a.studentId === null ? view.records.length === 0 : !withRecords.has(a.studentId))).map((a) => a.id);
     return {
-      sessionId: session.id, groupId: session.groupId, teacherId: session.teacherId, status: session.status, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd,
+      // 0.82.0: the ACTING Teacher (the substitute while one is assigned) receives the session reminders.
+      sessionId: session.id, groupId: session.groupId, teacherId: actingTeacherOf(session), status: session.status, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd,
       scheduled: view.assignments.length > 0, assignments: view.assignments, records: view.records, studentsWithRecords: [...withRecords], unrecordedAssignmentIds: unrecorded,
     };
   }
@@ -374,12 +376,23 @@ export class MemorizationService {
 
   private async requireSessionTeacher(userId: string, session: ClassSessionDto): Promise<string> {
     const teacher = await this.teachers.findByUserId(userId);
-    if (!teacher || teacher.id !== session.teacherId) throw memorizationError('MEMORIZATION_NOT_SESSION_TEACHER');
+    // 0.82.0: the session's ACTING Teacher (its substitute while a School Manager has assigned one).
+    if (!teacher || teacher.id !== actingTeacherOf(session)) throw memorizationError('MEMORIZATION_NOT_SESSION_TEACHER');
     return teacher.id;
   }
 
   /** In progress = status IN_PROGRESS and the scheduled end has not been reached (the scheduler may lag a few seconds behind the clock). */
-  private assertInProgress(session: ClassSessionDto, code: 'MEMORIZATION_ASSIGNMENT_WINDOW_CLOSED' | 'MEMORIZATION_CORRECTION_WINDOW_CLOSED'): void {
+  /**
+   * A record can be corrected by the Teacher until {POST_SESSION_WINDOW_MINUTES} minutes after the SCHEDULED end (0.79.0, owner decision of 2026-12-06): by the scheduled
+   * times, not by the status the job has reached, exactly like Smart Guard. A cancelled session accepts no correction. After that the record is final.
+   */
+  private assertCorrectionWindowOpen(session: ClassSessionDto): void {
+    const closesAt = session.scheduledEnd.getTime() + POST_SESSION_WINDOW_MINUTES * 60_000;
+    if (session.status === 'CANCELLED' || this.clock.now().getTime() > closesAt) throw memorizationError('MEMORIZATION_CORRECTION_WINDOW_CLOSED');
+  }
+
+  /** The NEXT-session assignment is changed only while the defining session is in progress (unchanged). */
+  private assertInProgress(session: ClassSessionDto, code: 'MEMORIZATION_ASSIGNMENT_WINDOW_CLOSED'): void {
     if (session.status !== 'IN_PROGRESS' || this.clock.now().getTime() >= session.scheduledEnd.getTime()) throw memorizationError(code);
   }
 

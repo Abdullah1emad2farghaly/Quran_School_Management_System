@@ -30,6 +30,7 @@ export async function createTeachersHarness(options: { extraStores?: readonly Ro
     identity: t.h.identity,
     roles: t.h.roles,
     parents: t.parents,
+    accountGuard: t.accountGuard,
     groupDependencies: {
       countGroupsOfTeacherInSchool: async (teacherId, schoolId, tx) => (groupGuard ? groupGuard.countGroupsOfTeacherInSchool(teacherId, schoolId, tx) : (groupCounts.get(`${teacherId}:${schoolId}`) ?? 0)),
       countGroupsOfTeachersInSchool: async (teacherIds, schoolId, tx) =>
@@ -40,6 +41,11 @@ export async function createTeachersHarness(options: { extraStores?: readonly Ro
     clock: t.h.clock,
   });
   registerTeacherAuthorization({ policies: t.policies, resolvers: t.resolvers, teachers, access: t.access });
+  // 0.81.0: the account guard also sees the Teacher links of an account.
+  t.useTeacherLinks(async (userId) => {
+    const teacher = await teachers.findByUserId(userId);
+    return teacher ? teachers.listActiveSchoolIds(teacher.id) : [];
+  });
   const useGroupGuard = (guard: TeacherGroupDependencies): void => {
     groupGuard = guard;
   };

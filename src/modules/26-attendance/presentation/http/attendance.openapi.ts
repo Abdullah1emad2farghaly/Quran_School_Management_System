@@ -57,8 +57,9 @@ const sessionAttendanceSchema = s.object(
     sessionId: s.uuid(),
     teacher: s.nullableRef('AttendanceRecord'),
     students: s.array(ref('AttendanceRecord'), { description: 'Only the students that have a record. A student without a record is UNMARKED: nothing ever marks a student automatically.' }),
+    substituteTeacherId: s.uuid({ nullable: true, description: '0.82.0: the substitute Teacher a School Manager assigned to this session, or null. `teacher` is always the record of the group\'s own Teacher.' }),
   },
-  ['sessionId', 'teacher', 'students'],
+  ['sessionId', 'teacher', 'students', 'substituteTeacherId'],
 );
 
 const recordExample = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -121,7 +122,21 @@ export const attendanceApiDoc: ModuleApiDoc = {
     description:
       `PRESENT or ABSENT for each student and for the Teacher of a class session, unique per session and subject. The session\'s Teacher records students in one atomic batch with ONE GPS reading through Smart Guard (at most ${MAX_BATCH_RECORDS} students; only students currently assigned to the group) and checks themself in as PRESENT. Students nobody marks stay UNMARKED: students are never marked automatically. ONE automatic rule exists, for the Teacher only: a Teacher who has not recorded their attendance when the session is COMPLETED, or who cancels the session, is recorded ABSENT by the system (actor role SYSTEM). The School Manager may record or correct at any time without GPS. The first marking needs no reason; CHANGING an existing record is a correction that needs a non-empty reason and is kept in an append-only history. Cancelled sessions accept no attendance. Records are never deleted.`,
   },
-  schemas: { AttendanceRecord: recordSchema, AttendanceBatchResult: batchSchema, SessionAttendance: sessionAttendanceSchema },
+  schemas: {
+    AttendanceRecord: recordSchema,
+    AttendanceBatchResult: batchSchema,
+    SessionAttendance: sessionAttendanceSchema,
+    SessionSubstituteChange: s.object(
+      {
+        sessionId: s.uuid(),
+        groupTeacherId: s.uuid({ description: 'The group\'s own Teacher (Module 18 record id).' }),
+        substituteTeacherId: s.uuid({ nullable: true, description: 'The substitute now; null after a removal.' }),
+        groupTeacherAttendance: ref('AttendanceRecord'),
+      },
+      ['sessionId', 'groupTeacherId', 'substituteTeacherId', 'groupTeacherAttendance'],
+      { description: '0.82.0: the outcome of a substitute assignment / removal.' },
+    ),
+  },
   operations: [
     op({
       method: 'get', path: '/students/:id', operationId: 'listStudentAttendance', summary: 'A student\'s attendance',
@@ -137,7 +152,7 @@ export const attendanceApiDoc: ModuleApiDoc = {
       description: 'The Teacher\'s record and the students\' records of a session. Only students with a record are listed (the others are unmarked). Read access: the **School Manager** of the school and the **Teacher assigned to the session**.',
       authorization: { authentication: 'required', roles: ['SCHOOL_MANAGER', 'TEACHER'], scope: 'SCHOOL_MANAGER: the school. TEACHER: the ACTIVE group they teach; the application further requires that the session is assigned to them.', enforcement: 'Authorization Engine permission with the MANAGEMENT/GROUP scope resolver (Module 20), then the application check (the session\'s Teacher or the school\'s School Manager).', permissionId: AttendancePermissions.READ_SESSION, decision: 'APPROVED', reference: REFERENCE },
       pathParams: idParam,
-      success: { status: 200, description: 'The session\'s attendance.', data: ref('SessionAttendance'), example: { sessionId: SESSION_ID, teacher: recordExample({ subjectType: 'TEACHER', subjectId: TEACHER_ID }), students: [recordExample()] } },
+      success: { status: 200, description: 'The session\'s attendance.', data: ref('SessionAttendance'), example: { sessionId: SESSION_ID, teacher: recordExample({ subjectType: 'TEACHER', subjectId: TEACHER_ID }), students: [recordExample()], substituteTeacherId: null } },
       errors: [NOT_ALLOWED, sessionNotFound],
     }),
     op({
@@ -176,7 +191,7 @@ export const attendanceApiDoc: ModuleApiDoc = {
         validation400(['SMART_GUARD_GPS_REQUIRED', 'SMART_GUARD_GPS_INVALID']),
         NOT_ALLOWED,
         sessionNotFound,
-        business422(['SMART_GUARD_OUTSIDE_SESSION_WINDOW', 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE', 'SMART_GUARD_GPS_ACCURACY_TOO_LOW', 'SMART_GUARD_SESSION_CANCELLED', 'SMART_GUARD_SCHOOL_NOT_ACTIVE', 'ATTENDANCE_SESSION_CANCELLED'], 'Smart Guard refused the action.'),
+        business422(['SMART_GUARD_OUTSIDE_SESSION_WINDOW', 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE', 'SMART_GUARD_GPS_ACCURACY_TOO_LOW', 'SMART_GUARD_SESSION_CANCELLED', 'SMART_GUARD_SCHOOL_NOT_ACTIVE', 'ATTENDANCE_SESSION_CANCELLED', 'ATTENDANCE_SUBSTITUTE_CHECK_IN_NOT_NEEDED'], 'Smart Guard refused the action, or (0.82.0) the caller is the session\'s substitute, who does not check in (the School Manager\'s assignment is their attendance).'),
         concurrent,
       ],
     }),
@@ -187,7 +202,13 @@ export const attendanceApiDoc: ModuleApiDoc = {
       pathParams: idParam,
       request: { description: 'The status and, for a correction, the reason.', schema: s.object({ status: statusField, reason: reasonField }, ['status']), examples: { absent: { summary: 'Teacher absent', value: { status: 'ABSENT' } } } },
       success: { status: 200, description: 'The Teacher\'s record.', data: ref('AttendanceBatchResult'), example: batchExample('RECORDED', recordExample({ subjectType: 'TEACHER', subjectId: TEACHER_ID, status: 'ABSENT', recordedByRole: 'SCHOOL_MANAGER', updatedByRole: 'SCHOOL_MANAGER' })) },
-      errors: [validation400(), NOT_ALLOWED, sessionNotFound, business422(['ATTENDANCE_SESSION_CANCELLED'], 'The session is cancelled.'), concurrent],
+      errors: [
+        validation400(),
+        NOT_ALLOWED,
+        sessionNotFound,
+        business422(['ATTENDANCE_SESSION_CANCELLED'], 'The session is cancelled.'),
+        { status: 409, codes: ['ATTENDANCE_CONCURRENT_CHANGE', 'ATTENDANCE_SUBSTITUTE_ACTIVE'], description: 'Another request changed the same record at the same time (try again), or (0.82.0) the session has a substitute: the group\'s Teacher becomes PRESENT only by removing the substitute.' },
+      ],
     }),
     op({
       method: 'put', path: '/sessions/:id/students/:studentId', operationId: 'setStudentAttendanceByManager', summary: 'Record or correct a student\'s attendance (School Manager)',
@@ -197,6 +218,56 @@ export const attendanceApiDoc: ModuleApiDoc = {
       request: { description: 'The status and, for a correction, the reason.', schema: s.object({ status: statusField, reason: reasonField }, ['status']), examples: { absent: { summary: 'Mark absent', value: { status: 'ABSENT' } } } },
       success: { status: 200, description: 'The student\'s record.', data: ref('AttendanceBatchResult'), example: batchExample('RECORDED', recordExample({ status: 'ABSENT', recordedByRole: 'SCHOOL_MANAGER', updatedByRole: 'SCHOOL_MANAGER' })) },
       errors: [validation400(), NOT_ALLOWED, sessionNotFound, business422(['ATTENDANCE_SESSION_CANCELLED', 'ATTENDANCE_STUDENT_NOT_IN_GROUP'], 'The session is cancelled, or the student has no record and is not currently assigned to the group.'), concurrent],
+    }),
+    op({
+      method: 'post', path: '/sessions/:id/substitute', operationId: 'assignSessionSubstitute', summary: 'Assign a substitute Teacher to this session only (School Manager, 0.82.0)',
+      description:
+        'The group\'s own Teacher did not come: the School Manager assigns ANOTHER Teacher of the same school to THIS session only. In ONE transaction the substitute is stored on the session (Module 24; history kept) and the group\'s Teacher is recorded ABSENT for it (a first marking, or a correction of an earlier record with the given `reason`, or `SUBSTITUTE_ASSIGNED`). From then on the substitute performs every Teacher action of this session (attendance of the students, memorization, revision, evaluations, the next assignment), through Smart Guard, and sees the group during the session window; the substitute does not check in (the assignment is their attendance) and is informed through Module 32. **Allowed** from the session\'s opening (15 minutes before the start) until 30 minutes after its scheduled end, never for a cancelled session (`CLASS_SESSION_SUBSTITUTE_WINDOW_CLOSED`); one substitute at a time (`CLASS_SESSION_SUBSTITUTE_ALREADY_ASSIGNED`); the substitute must be a Teacher actively linked to the session\'s school and not the group\'s Teacher (`CLASS_SESSION_SUBSTITUTE_NOT_ELIGIBLE`) and must have no other session or schedule slot overlapping this session (`CLASS_SESSION_SUBSTITUTE_BUSY`). In the Teacher report the session counts as covered by the substitute.',
+      authorization: { ...managerAuth, permissionId: AttendancePermissions.MANAGE_SUBSTITUTE, enforcement: 'Authorization Engine permission with the MANAGEMENT/GROUP scope resolver (Module 20). No GPS.' },
+      pathParams: idParam,
+      request: {
+        description: 'The substitute (a Teacher record id) and an optional reason.',
+        schema: s.object({ teacherId: s.uuid({ example: '1f2e3d4c-5b6a-4789-8a9b-0c1d2e3f4a5b', description: 'The substitute\'s Teacher record id (from the school\'s Teacher list).' }), reason: s.string({ nullable: true, maxLength: MAX_REASON_LENGTH, example: 'المعلم لم يحضر' }) }, ['teacherId']),
+        examples: { assign: { summary: 'Assign a substitute', value: { teacherId: '1f2e3d4c-5b6a-4789-8a9b-0c1d2e3f4a5b', reason: 'المعلم لم يحضر' } } },
+      },
+      success: {
+        status: 200,
+        description: 'The session\'s substitute and the group\'s Teacher record (ABSENT).',
+        data: ref('SessionSubstituteChange'),
+        example: { sessionId: SESSION_ID, groupTeacherId: TEACHER_ID, substituteTeacherId: '1f2e3d4c-5b6a-4789-8a9b-0c1d2e3f4a5b', groupTeacherAttendance: recordExample({ subjectType: 'TEACHER', subjectId: TEACHER_ID, status: 'ABSENT', recordedByRole: 'SCHOOL_MANAGER', updatedByRole: 'SCHOOL_MANAGER' }) },
+      },
+      errors: [
+        { status: 400, codes: ['ATTENDANCE_INVALID_RECORD', 'CLASS_SESSION_SUBSTITUTE_REASON_TOO_LONG', 'ATTENDANCE_REASON_TOO_LONG'], description: 'The substitute id is missing or the reason is too long.' },
+        NOT_ALLOWED,
+        sessionNotFound,
+        { status: 409, codes: ['CLASS_SESSION_SUBSTITUTE_ALREADY_ASSIGNED', 'CLASS_SESSION_SUBSTITUTE_BUSY', 'ATTENDANCE_CONCURRENT_CHANGE'], description: 'The session already has a substitute (remove it first), the substitute has another session or schedule slot at the same time, or a concurrent change could not be resolved.' },
+        business422(['CLASS_SESSION_SUBSTITUTE_WINDOW_CLOSED', 'CLASS_SESSION_SUBSTITUTE_NOT_ELIGIBLE', 'ATTENDANCE_SESSION_CANCELLED'], 'Outside the window (or a cancelled session), or the substitute is not a Teacher of the school / is the group\'s own Teacher.'),
+      ],
+    }),
+    op({
+      method: 'post', path: '/sessions/:id/substitute/remove', operationId: 'removeSessionSubstitute', summary: 'Remove the substitute; the group\'s Teacher is PRESENT (School Manager, 0.82.0)',
+      description:
+        'The group\'s own Teacher arrived late: the School Manager removes the substitute and, in ONE transaction, the group\'s Teacher is recorded PRESENT (a correction of the ABSENT recorded at the assignment, with the given `reason` or `SUBSTITUTE_REMOVED`). The group\'s Teacher acts again from now on; what the substitute recorded stays. The removed substitute is NOT counted as having covered the session (owner decision) and is informed through Module 32. Same window as the assignment; `CLASS_SESSION_NO_SUBSTITUTE` when the session has none.',
+      authorization: { ...managerAuth, permissionId: AttendancePermissions.MANAGE_SUBSTITUTE, enforcement: 'Authorization Engine permission with the MANAGEMENT/GROUP scope resolver (Module 20). No GPS.' },
+      pathParams: idParam,
+      request: {
+        description: 'An optional reason.',
+        schema: s.object({ reason: s.string({ nullable: true, maxLength: MAX_REASON_LENGTH, example: 'حضر المعلم متأخرًا' }) }, []),
+        examples: { remove: { summary: 'The group\'s Teacher arrived', value: { reason: 'حضر المعلم متأخرًا' } } },
+      },
+      success: {
+        status: 200,
+        description: 'No substitute any more, and the group\'s Teacher record (PRESENT).',
+        data: ref('SessionSubstituteChange'),
+        example: { sessionId: SESSION_ID, groupTeacherId: TEACHER_ID, substituteTeacherId: null, groupTeacherAttendance: recordExample({ subjectType: 'TEACHER', subjectId: TEACHER_ID, status: 'PRESENT', recordedByRole: 'SCHOOL_MANAGER', updatedByRole: 'SCHOOL_MANAGER' }) },
+      },
+      errors: [
+        { status: 400, codes: ['CLASS_SESSION_SUBSTITUTE_REASON_TOO_LONG', 'ATTENDANCE_REASON_TOO_LONG'], description: 'The reason is too long.' },
+        NOT_ALLOWED,
+        sessionNotFound,
+        concurrent,
+        business422(['CLASS_SESSION_SUBSTITUTE_WINDOW_CLOSED', 'CLASS_SESSION_NO_SUBSTITUTE', 'ATTENDANCE_SESSION_CANCELLED'], 'Outside the window (or a cancelled session), or the session has no substitute.'),
+      ],
     }),
   ],
 };

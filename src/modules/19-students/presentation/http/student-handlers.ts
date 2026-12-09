@@ -45,7 +45,7 @@ export function createStudentHandlers(getService: () => StudentHandlerService, g
     /** The actor was already authorized as the manager of `body.schoolId` by the Authorization Engine. */
     createStudent: async (actorId: string, body: unknown) => {
       const b = obj(body);
-      return serializeStudent(await getService().registerStudent({ schoolId: b.schoolId as string, parentId: b.parentId as string, fullName: b.fullName, nationalId: b.nationalId, joinDate: b.joinDate }, actorId));
+      return serializeStudent(await getService().registerStudent({ schoolId: b.schoolId as string, parentId: b.parentId as string, fullName: b.fullName, nationalId: b.nationalId, gender: b.gender, joinDate: b.joinDate }, actorId));
     },
 
     /** A TEACHER (authorized through a group assigned to them) gets the minimal view; the School Manager and the Parent get the full one. */
@@ -74,7 +74,20 @@ export function createStudentHandlers(getService: () => StudentHandlerService, g
 
     updateStudent: async (studentId: string, actorId: string, body: unknown) => {
       const b = obj(body);
-      return serializeStudent(await getService().updateStudent(studentId, { ...(b.fullName !== undefined ? { fullName: b.fullName } : {}), ...(b.joinDate !== undefined ? { joinDate: b.joinDate } : {}) }, actorId));
+      return serializeStudent(
+        await getService().updateStudent(
+          studentId,
+          {
+            ...(b.fullName !== undefined ? { fullName: b.fullName } : {}),
+            ...(b.gender !== undefined ? { gender: b.gender } : {}),
+            ...(b.joinDate !== undefined ? { joinDate: b.joinDate } : {}),
+            // 0.81.0: the National ID can be corrected (with a reason); the Parent and the school still never change (ignored if sent).
+            ...(b.nationalId !== undefined ? { nationalId: b.nationalId } : {}),
+            ...(b.reason !== undefined ? { reason: b.reason } : {}),
+          },
+          actorId,
+        ),
+      );
     },
 
     deactivateStudent: async (studentId: string, actorId: string, body: unknown) => serializeStudent(await getService().deactivateStudent(studentId, obj(body).reason, actorId)),

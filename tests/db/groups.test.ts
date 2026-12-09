@@ -171,7 +171,7 @@ async function withFixture(work: (f: Fixture) => Promise<void>, options: { failL
       groups = new GroupService({ groups: groupRepo, schools, teachers, students, unitOfWork: savepointUnitOfWork, outbox, access: { canManage: (query, t) => schools.isSchoolManager(query.userId, query.schoolId, t) } });
       const newTeacher: Fixture['newTeacher'] = async (schoolId, name = 'خالد أحمد حسن') => (await teachers.registerTeacher({ schoolId, name, phone: phoneOf() }, manager, tx)).teacher;
       const newStudent: Fixture['newStudent'] = async (schoolId, parentId, over = {}) =>
-        students!.registerStudent({ schoolId, parentId, fullName: 'عمر أحمد محمد', nationalId: nationalIdOf(), ...over }, manager, tx);
+        students!.registerStudent({ schoolId, parentId, fullName: 'عمر أحمد محمد', nationalId: nationalIdOf(), gender: 'MALE', ...over }, manager, tx);
       let groupSeq = 0;
       const newGroup: Fixture['newGroup'] = async (schoolId, over = {}) => groups!.createGroup({ schoolId, name: `حلقة ${stamp} ${++groupSeq}`, learningMode: 'GROUP', progression: 'FORWARD', startingSurah: 78, ...over } as never, manager, tx);
       await work({ tx, q, run, fails, parents, teachers, students, groups, groupRepo, newTeacher, newStudent, newGroup, school, school2, manager, organizationId: organization.id, newParent });

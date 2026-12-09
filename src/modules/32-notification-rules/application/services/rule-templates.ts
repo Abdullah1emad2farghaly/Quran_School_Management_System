@@ -36,6 +36,8 @@ export const TEMPLATE_KEYS = {
   sessionHalfTimeRevision: 'session.half-time.revision',
   sessionHalfTimeBoth: 'session.half-time.both',
   sessionEvaluationWarning: 'session.evaluation-warning',
+  sessionSubstituteAssigned: 'session.substitute-assigned',
+  sessionSubstituteRemoved: 'session.substitute-removed',
   subscriptionsCreatedCollector: 'subscription.monthly-created.collector',
   subscriptionPaidParent: 'subscription.paid.parent',
   subscriptionUnpaidParent: 'subscription.unpaid-reminder.parent',
@@ -234,6 +236,15 @@ export const RULE_TEMPLATES: readonly NotificationTemplate[] = [
   t(TEMPLATE_KEYS.subscriptionMonthEndManager, 'SUBSCRIPTION_MONTH_END_REMINDER', { ar: 'طلاب لم يدفعوا اشتراك الشهر', en: 'Students with unpaid subscriptions' }, {
     ar: 'اقترب انتهاء شهر {month}. لا يزال {count} طالبًا لم يدفعوا اشتراك مدرسة «{school}»: {students}',
     en: '{month} is ending. {count} students of the school “{school}” still have an unpaid subscription: {students}',
+  }),
+  // 0.82.0: the substitute Teacher of one session.
+  t(TEMPLATE_KEYS.sessionSubstituteAssigned, 'SESSION_SUBSTITUTE_ASSIGNED', { ar: 'تكليف بجلسة احتياطية', en: 'You are covering a session' }, {
+    ar: 'تم تكليفك معلمًا احتياطيًا لجلسة المجموعة «{group}» ({start}).',
+    en: 'You were assigned as the substitute Teacher of the session of the group “{group}” ({start}).',
+  }),
+  t(TEMPLATE_KEYS.sessionSubstituteRemoved, 'SESSION_SUBSTITUTE_REMOVED', { ar: 'إلغاء التكليف بجلسة احتياطية', en: 'You no longer cover a session' }, {
+    ar: 'تم إلغاء تكليفك معلمًا احتياطيًا لجلسة المجموعة «{group}» ({start}).',
+    en: 'You are no longer the substitute Teacher of the session of the group “{group}” ({start}).',
   }),
 ];
 

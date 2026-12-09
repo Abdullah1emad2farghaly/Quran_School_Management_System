@@ -121,19 +121,22 @@ describe('Evaluations over the real Smart Guard, sessions, assignments and atten
     await refused(record([{ studentId: s1.id, scores: ALL4() }], { userId: manager.id }), 'SMART_GUARD_NOT_SESSION_TEACHER');
   });
 
-  it('the REAL Smart Guard: the grace period accepts only the Evaluations exception; Attendance still stops at the scheduled end', async () => {
+  it('the REAL Smart Guard: for 30 minutes after the scheduled end Attendance and Evaluations are both still accepted (0.79.0), then both are closed', async () => {
     const { t, teacher, s1, s2, sessionId, record } = await setup();
     await record([{ studentId: s1.id, scores: ALL4(6) }]);
     // the job that moves the session to COMPLETED has NOT run: the window is still judged by the scheduled end (17:00Z)
     t.sessionClock.set(at('2026-11-09T17:05:00Z'));
     expect((await t.classSessions.getSession(sessionId)).status).toBe('IN_PROGRESS');
-    await refused(t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: GPS, records: [{ studentId: s1.id, status: 'PRESENT' }] }), 'SMART_GUARD_OUTSIDE_SESSION_WINDOW');
+    expect((await t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: GPS, records: [{ studentId: s1.id, status: 'PRESENT' }] })).results[0]!.outcome).toBe('RECORDED'); // Attendance too
     expect((await record([{ studentId: s2.id, scores: ALL4(7) }])).results[0]!.outcome).toBe('RECORDED'); // a missing evaluation: allowed
-    await refused(record([{ studentId: s1.id, scores: [{ category: 'TAJWEED', score: 1 }] }]), 'EVALUATION_GRACE_CREATE_ONLY'); // an existing one: no
+    expect((await record([{ studentId: s1.id, scores: [{ category: 'TAJWEED', score: 1 }] }])).results[0]!.outcome).toBe('UPDATED'); // an existing one: allowed too
     await refused(record([{ studentId: s2.id, scores: ALL4(7) }], { gps: undefined }), 'SMART_GUARD_GPS_REQUIRED'); // GPS is still mandatory
     await refused(record([{ studentId: s2.id, scores: ALL4(7) }], { gps: { ...GPS, latitude: 31 } }), 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE');
-    t.sessionClock.set(at('2026-11-09T17:15:00.001Z'));
+    t.sessionClock.set(at('2026-11-09T17:30:00Z'));
+    expect((await record([{ studentId: s1.id, scores: ALL4(5) }])).results[0]!.outcome).toBe('UPDATED'); // 30 minutes after the end, inclusive
+    t.sessionClock.set(at('2026-11-09T17:30:00.001Z'));
     await refused(record([{ studentId: s1.id, scores: ALL4() }]), 'SMART_GUARD_OUTSIDE_SESSION_WINDOW'); // closed for good
+    await refused(t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: GPS, records: [{ studentId: s1.id, status: 'PRESENT' }] }), 'SMART_GUARD_OUTSIDE_SESSION_WINDOW');
     expect(t.evaluationRepo.rows.size).toBe(2);
   });
 

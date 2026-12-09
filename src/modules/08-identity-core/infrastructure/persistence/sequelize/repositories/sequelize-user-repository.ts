@@ -61,26 +61,34 @@ export class SequelizeUserRepository implements UserRepository {
   }
 
   async update(user: User, tx: TransactionContext): Promise<void> {
-    const [, affectedRows] = await this.db.query(
-      `UPDATE users
-          SET password_hash = :passwordHash, status = :status, status_changed_at = :statusChangedAt,
-              must_change_password = :mustChangePassword, full_name = :fullName, updated_at = :updatedAt, version = version + 1
-        WHERE id = :id AND version = :version`,
-      {
-        replacements: {
-          id: user.id,
-          version: user.version,
-          passwordHash: user.passwordHash,
-          status: user.status,
-          statusChangedAt: user.statusChangedAt,
-          mustChangePassword: user.mustChangePassword ? 1 : 0,
-          fullName: user.fullName,
-          updatedAt: user.updatedAt,
+    let affectedRows: unknown;
+    try {
+      // 0.81.0: the phone is written too (a manager can correct it); the unique index on phone stays the final guard against a race.
+      [, affectedRows] = await this.db.query(
+        `UPDATE users
+            SET phone = :phone, password_hash = :passwordHash, status = :status, status_changed_at = :statusChangedAt,
+                must_change_password = :mustChangePassword, full_name = :fullName, updated_at = :updatedAt, version = version + 1
+          WHERE id = :id AND version = :version`,
+        {
+          replacements: {
+            id: user.id,
+            version: user.version,
+            phone: user.phone,
+            passwordHash: user.passwordHash,
+            status: user.status,
+            statusChangedAt: user.statusChangedAt,
+            mustChangePassword: user.mustChangePassword ? 1 : 0,
+            fullName: user.fullName,
+            updatedAt: user.updatedAt,
+          },
+          type: QueryTypes.UPDATE,
+          transaction: sequelizeTransactionOf(tx) ?? null,
         },
-        type: QueryTypes.UPDATE,
-        transaction: sequelizeTransactionOf(tx) ?? null,
-      },
-    );
+      );
+    } catch (error) {
+      if (error instanceof UniqueConstraintError) throw identityError('USER_PHONE_ALREADY_EXISTS');
+      throw error;
+    }
     if (Number(affectedRows) !== 1) throw identityError('USER_CONCURRENT_MODIFICATION');
   }
 

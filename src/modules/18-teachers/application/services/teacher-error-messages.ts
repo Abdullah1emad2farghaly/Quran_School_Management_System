@@ -11,5 +11,8 @@ export const TEACHER_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
   { code: TeacherErrorCodes.TEACHER_SCHOOL_NOT_ACTIVE, message: { ar: 'المدرسة غير موجودة أو غير نشطة.', en: 'The school does not exist or is not active.' } },
   { code: TeacherErrorCodes.TEACHER_ACCOUNT_INACTIVE, message: { ar: 'الحساب المسجّل بهذا الرقم معطّل.', en: 'The account registered with this phone number is inactive.' } },
   { code: TeacherErrorCodes.TEACHER_CONCURRENT_MODIFICATION, message: { ar: 'تم تعديل المعلم بواسطة عملية أخرى؛ أعد المحاولة.', en: 'The teacher was changed by another operation; try again.' } },
+  { code: TeacherErrorCodes.TEACHER_UPDATE_EMPTY, message: { ar: 'لا يوجد أي تعديل مطلوب: أرسل الاسم (name) أو رقم الهاتف (phone).', en: 'Nothing to update: send name or phone.' } },
+  { code: TeacherErrorCodes.TEACHER_ACCOUNT_PRIVILEGED, message: { ar: 'هذا الحساب له صلاحيات إدارية؛ لا يمكن لمدير المدرسة تغيير كلمة مروره أو اسمه أو رقم هاتفه.', en: 'This account has administrative roles; a school manager cannot change its password, name or phone.' } },
+  { code: TeacherErrorCodes.TEACHER_ACCOUNT_SHARED, message: { ar: 'هذا الحساب مرتبط أيضًا بمدارس لا تديرها؛ لا يمكن تغيير الاسم أو رقم الهاتف من هنا.', en: 'This account is also linked to schools you do not manage; its name and phone cannot be changed here.' } },
   { code: TeacherErrorCodes.TEACHER_HAS_GROUPS_IN_SCHOOL, message: { ar: 'لا يمكن إزالة ارتباط المعلم بالمدرسة لأن لديه حلقات فيها.', en: 'The teacher cannot be unlinked from this school because they still have groups in it.' } },
 ];

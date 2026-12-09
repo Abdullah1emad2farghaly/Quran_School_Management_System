@@ -22,7 +22,7 @@ export function createAttendanceFakes(opts: { session?: FakeSessionDto; evaluati
   const clock = new FixedClock(new Date('2026-11-02T16:30:00.000Z'));
   const repo = new InMemoryAttendanceRepository();
   const events: DomainEvent[] = [];
-  const state = { session: opts.session ?? fakeSession(), guardRejects: undefined as Error | undefined, guardCalls: [] as Array<{ teacherId: string; sessionId: string; gps: unknown }>, lockedSessions: [] as string[] };
+  const state = { session: opts.session ?? fakeSession(), guardRejects: undefined as Error | undefined, guardCalls: [] as Array<{ teacherId: string; sessionId: string; gps: unknown }>, lockedSessions: [] as string[], ended: [] as Array<{ id: string; schoolId: string; groupId: string; teacherId: string; occurrenceDate: string; scheduledStart: Date; scheduledEnd: Date }> };
   /** studentId -> groups the student is CURRENTLY assigned to. */
   const assigned = new Map<string, string[]>(STUDENTS.map((s) => [s, ['group-1']]));
   const managers = new Set([`${MANAGER}:school-1`]);
@@ -34,6 +34,12 @@ export function createAttendanceFakes(opts: { session?: FakeSessionDto; evaluati
       getSession: async (id: string) => { if (id !== state.session.id) throw Object.assign(new Error('CLASS_SESSION_NOT_FOUND'), { code: 'CLASS_SESSION_NOT_FOUND' }); return state.session as never; },
       findGroupIdOf: async () => state.session.groupId,
       lockSession: async (id: string) => { state.lockedSessions.push(id); return state.session as never; },
+      /** The COMPLETED sessions of `state.ended`, filtered exactly like Module 24's read: ended at or before the cutoff, strictly after the (scheduled end, id) cursor, oldest first. */
+      listCompletedSessionsEndedBetween: async (after: { scheduledEnd: Date; id: string }, endedAtOrBefore: Date, limit: number) =>
+        state.ended
+          .filter((r) => r.scheduledEnd.getTime() <= endedAtOrBefore.getTime() && (r.scheduledEnd.getTime() > after.scheduledEnd.getTime() || (r.scheduledEnd.getTime() === after.scheduledEnd.getTime() && r.id > after.id)))
+          .sort((a, b) => a.scheduledEnd.getTime() - b.scheduledEnd.getTime() || a.id.localeCompare(b.id))
+          .slice(0, limit),
     },
     smartGuard: { check: async (input: { teacherId: string; sessionId: string; gps: unknown }) => { state.guardCalls.push(input); if (state.guardRejects) throw state.guardRejects; return { sessionId: input.sessionId, schoolId: 'school-1', groupId: 'group-1', teacherId: input.teacherId }; } },
     teachers: { findByUserId: async (userId: string) => [TEACHER, OTHER_TEACHER].filter((t) => t.userId === userId).map((t) => ({ id: t.teacherId }))[0] as never },

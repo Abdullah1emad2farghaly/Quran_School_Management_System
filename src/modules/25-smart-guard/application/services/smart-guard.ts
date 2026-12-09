@@ -1,9 +1,9 @@
 import { AppError, SystemClock, type Clock } from '../../../00-shared-kernel/public';
 import type { Logger } from '../../../05-logging-request-context/public';
 import { GPS_MAX_ACCURACY_METERS, SCHOOL_GEOFENCE_RADIUS_METERS, isWithinSchoolGeofence, type SchoolService } from '../../../16-schools/public';
-import { SESSION_LEAD_MINUTES, type ClassSessionService } from '../../../24-sessions/public';
+import { SESSION_LEAD_MINUTES, actingTeacherOf, type ClassSessionService } from '../../../24-sessions/public';
 import { smartGuardError } from '../../domain/errors/smart-guard-errors';
-import { isInsideProtectedWindow, protectedWindowOf } from '../../domain/services/protected-window';
+import { POST_SESSION_WINDOW_MINUTES, isInsideProtectedWindow, protectedWindowOf } from '../../domain/services/protected-window';
 import { readGpsReading } from '../../domain/value-objects/gps-reading';
 
 export interface SmartGuardDeps {
@@ -17,10 +17,11 @@ export interface SmartGuardDeps {
 }
 
 /**
- * The most a protected action may ask the window to stay open after the scheduled end. It exists ONLY for the approved post-completion grace period of Module 29
- * (Evaluations): 15 minutes. A larger value is refused, so no module can widen the window further by mistake.
+ * How long a protected Teacher action (attendance, memorization, revision, evaluations) stays possible after the scheduled end of the session: 30 minutes, both ends inclusive
+ * (owner decision of 2026-12-06, amending Master Specification section 50; it replaces the earlier 15-minute exception that only Module 29 had). It applies to EVERY caller of
+ * `check` and cannot be changed per call. The exam entry point (`checkProtectedAction`) is not a session occurrence and supplies its own window.
  */
-export const MAX_AFTER_END_MINUTES = 15;
+export { POST_SESSION_WINDOW_MINUTES } from '../../domain/services/protected-window';
 
 export interface SmartGuardCheckInput {
   /** The caller's Teacher record id, resolved by the protected module from the verified token (never from the request). */
@@ -28,12 +29,6 @@ export interface SmartGuardCheckInput {
   readonly sessionId: string;
   /** The GPS reading sent with the action: `{ latitude, longitude, accuracyMeters }`. Anything else is refused. */
   readonly gps: unknown;
-  /**
-   * OPTIONAL, default 0. A NARROW, explicit exception (approved for Module 29 Evaluations only): keeps the time window open this many minutes after the scheduled end
-   * (inclusive). Only an action that the approved business rules allow after the session ends passes it; Attendance, Memorization and Revision never do. At most
-   * `MAX_AFTER_END_MINUTES`; anything else (negative, fractional, not a number, too large) is a programming error and throws.
-   */
-  readonly allowAfterEndMinutes?: number;
 }
 
 export interface SmartGuardProtectedActionInput {
@@ -60,8 +55,9 @@ export interface SmartGuardAllowance {
  *
  * `check` validates, in the order of §50, and throws an `AppError` with a `SMART_GUARD_*` code at the first failure (it returns only when the action is ALLOWED):
  *   ownership       the caller is the session's Teacher                         SMART_GUARD_NOT_SESSION_TEACHER
- *   correct time    session start - 15 min <= now <= session end (inclusive,    SMART_GUARD_OUTSIDE_SESSION_WINDOW
- *                   by the SCHEDULED times, not by the session status). ONLY an action that passes `allowAfterEndMinutes` (Module 29, <= 15) keeps it open after the end.
+ *   correct time    session start - 15 min <= now <= session end + 30 min        SMART_GUARD_OUTSIDE_SESSION_WINDOW
+ *                   (inclusive,
+ *                   by the SCHEDULED times, not by the session status). Since 0.79.0 the window closes 30 minutes AFTER the scheduled end for every protected action.
  *   GPS reading     present and a valid fix                                     SMART_GUARD_GPS_REQUIRED / SMART_GUARD_GPS_INVALID
  *   distance        <= 50 m from the school's official GPS                      SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE
  *   GPS accuracy    <= 20 m                                                     SMART_GUARD_GPS_ACCURACY_TOO_LOW
@@ -125,13 +121,12 @@ export class SmartGuard {
   private async evaluate(input: SmartGuardCheckInput): Promise<SmartGuardAllowance> {
     const session = await this.sessions.getSession(input.sessionId);
 
-    // Ownership
-    if (session.teacherId !== input.teacherId) throw smartGuardError('SMART_GUARD_NOT_SESSION_TEACHER');
+    // Ownership: the session's ACTING Teacher (0.82.0: its substitute while a School Manager has assigned one, otherwise the group's own Teacher).
+    const actingTeacherId = actingTeacherOf(session);
+    if (actingTeacherId !== input.teacherId) throw smartGuardError('SMART_GUARD_NOT_SESSION_TEACHER');
 
-    // Correct time: by the scheduled times, both ends inclusive. `allowAfterEndMinutes` is the Module 29 grace exception (default 0: the general window).
-    const afterEnd = input.allowAfterEndMinutes ?? 0;
-    if (!Number.isInteger(afterEnd) || afterEnd < 0 || afterEnd > MAX_AFTER_END_MINUTES) throw new Error(`allowAfterEndMinutes must be an integer from 0 to ${MAX_AFTER_END_MINUTES}`);
-    const window = protectedWindowOf(session.scheduledStart, session.scheduledEnd, SESSION_LEAD_MINUTES, afterEnd);
+    // Correct time: by the scheduled times, both ends inclusive; the window closes POST_SESSION_WINDOW_MINUTES after the scheduled end (0.79.0).
+    const window = protectedWindowOf(session.scheduledStart, session.scheduledEnd, SESSION_LEAD_MINUTES, POST_SESSION_WINDOW_MINUTES);
     if (!isInsideProtectedWindow(this.clock.now(), window)) {
       throw smartGuardError('SMART_GUARD_OUTSIDE_SESSION_WINDOW', { opensAt: window.opensAt.toISOString(), closesAt: window.closesAt.toISOString() });
     }
@@ -151,6 +146,6 @@ export class SmartGuard {
     if (session.status === 'CANCELLED') throw smartGuardError('SMART_GUARD_SESSION_CANCELLED');
     if (school.status !== 'ACTIVE') throw smartGuardError('SMART_GUARD_SCHOOL_NOT_ACTIVE');
 
-    return { sessionId: session.id, schoolId: session.schoolId, groupId: session.groupId, teacherId: session.teacherId };
+    return { sessionId: session.id, schoolId: session.schoolId, groupId: session.groupId, teacherId: actingTeacherId };
   }
 }

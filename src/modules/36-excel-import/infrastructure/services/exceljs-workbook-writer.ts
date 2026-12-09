@@ -16,6 +16,7 @@ interface Texts {
   readonly daysTitle: string;
   readonly modeList: string;
   readonly progressionList: string;
+  readonly genderList: string;
 }
 
 const TEXTS: Readonly<Record<ImportLanguage, Texts>> = {
@@ -37,6 +38,7 @@ const TEXTS: Readonly<Record<ImportLanguage, Texts>> = {
     daysTitle: 'أسماء الأيام المقبولة في جدول الحلقة',
     modeList: '"جماعي,فردي"',
     progressionList: '"للأمام,للخلف"',
+    genderList: '"ذكر,أنثى"',
   },
   en: {
     dataSheet: 'Import',
@@ -56,6 +58,7 @@ const TEXTS: Readonly<Record<ImportLanguage, Texts>> = {
     daysTitle: 'Accepted weekday names in the Group Schedule column',
     modeList: '"GROUP,INDIVIDUAL"',
     progressionList: '"FORWARD,BACKWARD"',
+    genderList: '"MALE,FEMALE"',
   },
 };
 
@@ -83,6 +86,7 @@ export class ExcelJsWorkbookWriter implements WorkbookWriter {
     const columnLetter = (key: string): string => String.fromCharCode(65 + IMPORT_COLUMNS.findIndex((c) => c.key === key));
     // ExcelJS 4.x has `worksheet.dataValidations` at runtime, but its published typings do not declare it.
     const validations = (data as unknown as { dataValidations: { add(address: string, validation: unknown): void } }).dataValidations;
+    validations.add(`${columnLetter('studentGender')}2:${columnLetter('studentGender')}${last}`, { type: 'list', allowBlank: true, formulae: [t.genderList] });
     validations.add(`${columnLetter('learningMode')}2:${columnLetter('learningMode')}${last}`, { type: 'list', allowBlank: true, formulae: [t.modeList] });
     validations.add(`${columnLetter('progression')}2:${columnLetter('progression')}${last}`, { type: 'list', allowBlank: true, formulae: [t.progressionList] });
 

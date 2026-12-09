@@ -2,7 +2,7 @@
  * Student domain events (outbox, same transaction as the change). Payloads carry identifiers and statuses ONLY: never a name, a National ID
  * or an address.
  *  - StudentRegistered: a Student record was created.
- *  - StudentUpdated: the name and/or the join date was corrected (`changedFields` names which).
+ *  - StudentUpdated: the name, the gender, the join date and/or (0.81.0) the National ID was corrected (`changedFields` names which; NATIONAL_ID never carries the number).
  *  - StudentStatusChanged: ACTIVE / INACTIVE / ARCHIVED lifecycle change.
  * Group and assignment events belong to Module 20.
  */

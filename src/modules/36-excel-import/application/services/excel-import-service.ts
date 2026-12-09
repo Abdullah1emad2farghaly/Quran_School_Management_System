@@ -290,7 +290,7 @@ export class ExcelImportService {
             throw importError(ImportErrorCodes.EXCEL_IMPORT_PREVIEW_STALE, { blocking: 1 });
           }
         } else {
-          const created = await students.registerStudent({ schoolId, parentId, fullName: row.studentName, nationalId: row.nationalId }, actorId, tx);
+          const created = await students.registerStudent({ schoolId, parentId, fullName: row.studentName, nationalId: row.nationalId, gender: row.gender }, actorId, tx);
           result.studentsCreated++;
           await groups.assignStudent(groupId, created.id, actorId, tx);
           result.assignmentsCreated++;

@@ -10,21 +10,22 @@ A School Manager imports students, parents, teachers, groups and group schedules
 2. **Upload** the filled file: `POST /excel-imports/previews` (multipart field `file`). The file is validated by content (Module 07), parsed, and **analyzed only**: nothing is written. The answer is the **preview**: a summary (new / existing users, students, parents, teachers, groups), every finding (error, conflict, warning) in Arabic and English, and the analyzed rows with their parsed schedule. The preview is kept on the server for **24 hours**, private to its creator.
 3. **Confirm** by preview id: `POST /excel-imports/previews/:id/confirm` (no second upload). **All-or-nothing.** Or **cancel**: `POST /excel-imports/previews/:id/cancel`. Read it any time: `GET /excel-imports/previews/:id?page=&pageSize=`.
 
-## Columns (§75)
+## Columns (§75; 0.80.0: the Student Gender column was added, so there are 13: the first 12 required)
 | # | Column (Arabic / English) | Required | Rule |
 |---|---|---|---|
 | 1 | اسم الطالب الكامل / Student Full Name | yes | At least 3 parts; parts 2 and 3 are the parent's first and second names (Module 19). |
 | 2 | الرقم القومي للطالب / Student National ID | yes | 14 digits, globally unique (Arabic digits accepted). |
-| 3 | اسم ولي الأمر الكامل / Parent Full Name | yes | Exactly 3 parts (Module 17). |
-| 4 | هاتف ولي الأمر / Parent Phone | yes | Identity key of the parent account (Module 08 phone rules). |
-| 5 | قرية / منطقة ولي الأمر / Parent Village / Locality | yes | ONLY the village / locality, free text (normalized like the API's `villageName`; at most 200 characters). The rest of the address comes from the school's administrative unit. Older templates (header `عنوان ولي الأمر` / `Parent Address` / `العنوان` / `Address`) are still accepted. |
-| 6 | اسم الحلقة / Group Name | yes | Unique per school (Module 20 rules). |
-| 7 | اسم المعلم / Teacher Name | yes | Exactly 3 parts (Module 18). |
-| 8 | هاتف المعلم / Teacher Phone | yes | Identity key of the teacher account. |
-| 9 | نمط التعلم / Learning Mode | yes | `GROUP`/`INDIVIDUAL` or `جماعي`/`فردي`. |
-| 10 | اتجاه التقدم / Progression Direction | yes | `FORWARD`/`BACKWARD` or `للأمام`/`للخلف`. |
-| 11 | سورة البداية / Starting Surah | yes | Surah number 1-114. |
-| 12 | جدول الحلقة / Group Schedule | no | See below. Empty = the group is imported without a schedule. |
+| 3 | نوع الطالب / Student Gender | yes | `MALE` / `FEMALE` or `ذكر` / `أنثى` (also `M` / `F`, `ذكور`, `بنت`, `إناث`; Arabic hamza and diacritics are ignored). Applied ONLY to a NEW student: an existing student (same National ID) is never changed by an import. The template has a drop-down list. Header aliases: `النوع`, `الجنس`, `Gender`, `Sex`. Finding code `EXCEL_IMPORT_INVALID_GENDER`. |
+| 4 | اسم ولي الأمر الكامل / Parent Full Name | yes | Exactly 3 parts (Module 17). |
+| 5 | هاتف ولي الأمر / Parent Phone | yes | Identity key of the parent account (Module 08 phone rules). |
+| 6 | قرية / منطقة ولي الأمر / Parent Village / Locality | yes | ONLY the village / locality, free text (normalized like the API's `villageName`; at most 200 characters). The rest of the address comes from the school's administrative unit. Older templates (header `عنوان ولي الأمر` / `Parent Address` / `العنوان` / `Address`) are still accepted. |
+| 7 | اسم الحلقة / Group Name | yes | Unique per school (Module 20 rules). |
+| 8 | اسم المعلم / Teacher Name | yes | Exactly 3 parts (Module 18). |
+| 9 | هاتف المعلم / Teacher Phone | yes | Identity key of the teacher account. |
+| 10 | نمط التعلم / Learning Mode | yes | `GROUP`/`INDIVIDUAL` or `جماعي`/`فردي`. |
+| 11 | اتجاه التقدم / Progression Direction | yes | `FORWARD`/`BACKWARD` or `للأمام`/`للخلف`. |
+| 12 | سورة البداية / Starting Surah | yes | Surah number 1-114. |
+| 13 | جدول الحلقة / Group Schedule | no | See below. Empty = the group is imported without a schedule. |
 
 Headers of **either language are recognized in either template** (with or without the `*`, spacing, diacritics). A column that is not part of the template is ignored with a warning. Up to **10,000 data rows** and **10 MB** (Module 07 limits). The header row is searched in the first 10 non-empty rows. The templates contain no example row (a template left as is imports nothing); examples are on the instructions sheet.
 

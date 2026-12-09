@@ -35,13 +35,15 @@ describe('Smart Guard over the real Modules 16 and 24', () => {
     await expect(guard.check({ teacherId: teacher.id, sessionId, gps: undefined })).rejects.toMatchObject({ code: 'SMART_GUARD_GPS_REQUIRED' });
   });
 
-  it('follows the real session time: closed before the window, open from start - 15 min through the end inclusive, closed after', async () => {
+  it('follows the real session time: closed before the window, open from start - 15 min through end + 30 min inclusive, closed after', async () => {
     const { t, guard, teacher, sessionId } = await setup();
     t.sessionClock.set(new Date('2026-11-02T15:44:59Z'));
     await expect(guard.check({ teacherId: teacher.id, sessionId, gps: INSIDE })).rejects.toMatchObject({ code: 'SMART_GUARD_OUTSIDE_SESSION_WINDOW' });
     t.sessionClock.set(new Date('2026-11-02T17:00:00Z'));
     expect((await guard.check({ teacherId: teacher.id, sessionId, gps: INSIDE })).sessionId).toBe(sessionId);
-    t.sessionClock.set(new Date('2026-11-02T17:00:01Z'));
+    t.sessionClock.set(new Date('2026-11-02T17:30:00Z'));
+    expect((await guard.check({ teacherId: teacher.id, sessionId, gps: INSIDE })).sessionId).toBe(sessionId);
+    t.sessionClock.set(new Date('2026-11-02T17:30:01Z'));
     await expect(guard.check({ teacherId: teacher.id, sessionId, gps: INSIDE })).rejects.toMatchObject({ code: 'SMART_GUARD_OUTSIDE_SESSION_WINDOW' });
   });
 

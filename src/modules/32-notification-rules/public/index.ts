@@ -8,6 +8,7 @@ export { createAssignmentChangeHandler } from '../application/handlers/assignmen
 export { createExamEventHandlers } from '../application/handlers/exam-event-handlers';
 export { createEvaluationHandler } from '../application/handlers/evaluation-handler';
 export { createSessionReminderHandlers } from '../application/handlers/session-reminder-handlers';
+export { createSessionSubstituteHandlers } from '../application/handlers/session-substitute-handlers';
 export { createSubscriptionRuleHandlers } from '../application/handlers/subscription-handlers';
 export { ReminderProcessor, type ReminderPassResult } from '../application/services/reminder-processor';
 export { registerRuleTemplates, TEMPLATE_KEYS, RULE_TEMPLATES } from '../application/services/rule-templates';

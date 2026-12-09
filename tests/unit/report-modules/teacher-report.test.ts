@@ -98,7 +98,7 @@ function fixture() {
   const DEFAULT_ENTITY: Record<string, string> = { 'org1-admin': ORG1, 'org2-admin': ORG2, 'mgr-a': SA, 'mgr-ab': SA, 'mgr-b': SB, 'mgr-c': SC, 'mgr-d': SD };
   const run = (userId: string, role: string, request: { period: { kind: string; startDate?: string; endDate?: string }; teacherId: string }, page?: { page: number; pageSize: number }, entity = DEFAULT_ENTITY[userId]) =>
     buildTeacherReport(deps, delegates, { userId, activeRole: role, ...(entity !== undefined ? { activeEntityId: entity } : {}) }, request, page);
-  return { run, reads };
+  return { run, reads, sources };
 }
 
 const ACROSS = { kind: 'ACROSS_TIME' };
@@ -241,7 +241,7 @@ describe('TEACHER report: figures', () => {
 
   it('creates no score, ranking or comparison, nothing is combined across groups or schools, and no financial data', async () => {
     const { report } = await asOrgAdmin(fixture(), 'org1-admin');
-    expect(Object.keys(report).sort()).toEqual(['generatedAt', 'groups', 'period', 'teacher', 'type']);
+    expect(Object.keys(report).sort()).toEqual(['generatedAt', 'groups', 'period', 'summary', 'teacher', 'type']); // 0.82.0: `summary` (own and substitute sessions)
     expect(/percent|rank|grade|weight|overall|composite|best|worst|subscription|payment|paid|phone/i.test(JSON.stringify(report))).toBe(false);
   });
 });
@@ -294,5 +294,32 @@ describe('TEACHER report through ReportService and the public sources', () => {
     await sources.taughtGroups({ teacherId: T, schoolIds: [SA] });
     expect((await sources.schoolNames([SA, SA])).get(SA)).toBe('مدرسة النور');
     expect(calls).toEqual(['findById', 'links', 'taught']);
+  });
+});
+
+describe('TEACHER report: own sessions and substitute sessions (0.82.0)', () => {
+  it('own sessions sum the Teacher\'s own attendance over EVERY stint (not just the page); substitute sessions come only from the authorized schools', async () => {
+    const f = fixture();
+    const asked: Array<readonly string[]> = [];
+    const mutable = f.sources as { -readonly [K in keyof TeacherReportSources]: TeacherReportSources[K] };
+    mutable.substituteSessions = async (query) => {
+      asked.push(query.schoolIds);
+      return [
+        { schoolId: SA, groupId: 'g-sub', sessions: 2 },
+        { schoolId: SX, groupId: 'g-x', sessions: 7 }, // another organization: must never be asked for
+      ].filter((r) => query.schoolIds.includes(r.schoolId));
+    };
+    mutable.groupNames = async (ids) => new Map(ids.filter((id) => id === 'g-sub').map((id) => [id, 'حلقة العصر'] as const));
+    const { report } = await asOrgAdmin(f, 'org1-admin', { period: ACROSS, teacherId: T }, { page: 1, pageSize: 1 });
+    expect(report.groups).toHaveLength(1); // one page
+    // five stints in the organization's schools, each with 2 present of 3 for this Teacher
+    expect(report.summary.ownSessions).toEqual({ present: 10, absent: 5, total: 15 });
+    expect(report.summary.substituteSessions).toEqual({ total: 2, groups: [{ schoolId: SA, schoolName: 'مدرسة النور', groupId: 'g-sub', groupName: 'حلقة العصر', sessions: 2 }] });
+    expect(asked.every((ids) => !ids.includes(SX))).toBe(true);
+  });
+
+  it('without the optional source the report has no substitute session', async () => {
+    const { report } = await asOrgAdmin(fixture(), 'org1-admin');
+    expect(report.summary.substituteSessions).toEqual({ total: 0, groups: [] });
   });
 });

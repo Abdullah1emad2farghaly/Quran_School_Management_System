@@ -3,6 +3,7 @@ import { createDomainEvent } from '../../../06-domain-events-outbox/public';
 import { studentError } from '../errors/student-errors';
 import { StudentEventTypes, STUDENT_AGGREGATE_TYPE, type StudentEventPayload } from '../events/student-events';
 import { LIFECYCLE, type StudentLifecycleAction, type StudentStatus } from '../value-objects/student-status';
+import type { StudentGender } from '../value-objects/student-gender';
 import type { StudentHistoryEntry } from './student-history-entry';
 
 export interface StudentSnapshot {
@@ -15,8 +16,10 @@ export interface StudentSnapshot {
   readonly parentId: string;
   /** Already normalized: at least three parts; second and third parts are the Parent's first and second names. */
   readonly fullName: string;
-  /** Exactly 14 digits, unique across the whole system. Never changes in V1. */
+  /** Exactly 14 digits, unique across the whole system. Since 0.81.0 it can be CORRECTED by the School Manager with a reason (history kept); still unique. */
   readonly nationalId: string;
+  /** MALE or FEMALE. Required for every student registered since 0.80.0; null only for a student registered before that (set later through an update). */
+  readonly gender: StudentGender | null;
   /** Business date (YYYY-MM-DD, Africa/Cairo). */
   readonly joinDate: string;
   readonly status: StudentStatus;
@@ -45,6 +48,7 @@ export class Student extends AggregateRoot<string> {
     parentId: string;
     fullName: string;
     nationalId: string;
+    gender: StudentGender;
     joinDate: string;
     createdBy: string;
     clock: Clock;
@@ -58,6 +62,7 @@ export class Student extends AggregateRoot<string> {
       parentId: input.parentId,
       fullName: input.fullName,
       nationalId: input.nationalId,
+      gender: input.gender,
       joinDate: input.joinDate,
       status: 'ACTIVE',
       createdBy: input.createdBy,
@@ -66,7 +71,7 @@ export class Student extends AggregateRoot<string> {
       version: 1,
     });
     student.recordEvent(StudentEventTypes.STUDENT_REGISTERED, input.createdBy, input.clock);
-    student.recordHistory({ action: 'REGISTERED', actorId: input.createdBy, clock: input.clock, newStatus: 'ACTIVE', newFullName: input.fullName, newJoinDate: input.joinDate });
+    student.recordHistory({ action: 'REGISTERED', actorId: input.createdBy, clock: input.clock, newStatus: 'ACTIVE', newFullName: input.fullName, newJoinDate: input.joinDate, newGender: input.gender });
     return student;
   }
 
@@ -92,21 +97,39 @@ export class Student extends AggregateRoot<string> {
   }
 
   /**
-   * Corrects the name and/or the join date. Returns the names of the attributes that really changed (empty: nothing changed, nothing is
-   * recorded). An ARCHIVED student is read-only. The parent, the school and the National ID can never be changed here.
+   * Corrects the name, the gender, the join date and/or (0.81.0) the National ID. Returns the names of the attributes that really changed (empty: nothing changed, nothing is
+   * recorded). An ARCHIVED student is read-only. A changed National ID needs a reason (STUDENT_NATIONAL_ID_REASON_REQUIRED); its uniqueness is the service's and the
+   * database's job. `reason`, when given, is kept in the history row. The parent and the school can never be changed here.
    */
-  updateDetails(input: { fullName?: string | undefined; joinDate?: string | undefined; actorId: string; clock: Clock }): Array<'FULL_NAME' | 'JOIN_DATE'> {
+  updateDetails(input: {
+    fullName?: string | undefined;
+    gender?: StudentGender | undefined;
+    joinDate?: string | undefined;
+    nationalId?: string | undefined;
+    reason?: string | null | undefined;
+    actorId: string;
+    clock: Clock;
+  }): Array<'FULL_NAME' | 'GENDER' | 'JOIN_DATE' | 'NATIONAL_ID'> {
     if (this.state.status === 'ARCHIVED') throw studentError('STUDENT_ARCHIVED');
-    const changed: Array<'FULL_NAME' | 'JOIN_DATE'> = [];
+    const changed: Array<'FULL_NAME' | 'GENDER' | 'JOIN_DATE' | 'NATIONAL_ID'> = [];
     const previous = this.state;
     let next = this.state;
     if (input.fullName !== undefined && input.fullName !== previous.fullName) {
       next = { ...next, fullName: input.fullName };
       changed.push('FULL_NAME');
     }
+    if (input.gender !== undefined && input.gender !== previous.gender) {
+      next = { ...next, gender: input.gender };
+      changed.push('GENDER');
+    }
     if (input.joinDate !== undefined && input.joinDate !== previous.joinDate) {
       next = { ...next, joinDate: input.joinDate };
       changed.push('JOIN_DATE');
+    }
+    if (input.nationalId !== undefined && input.nationalId !== previous.nationalId) {
+      if (!input.reason) throw studentError('STUDENT_NATIONAL_ID_REASON_REQUIRED');
+      next = { ...next, nationalId: input.nationalId };
+      changed.push('NATIONAL_ID');
     }
     if (changed.length === 0) return changed;
     this.state = { ...next, updatedAt: input.clock.now() };
@@ -117,8 +140,13 @@ export class Student extends AggregateRoot<string> {
       clock: input.clock,
       previousFullName: changed.includes('FULL_NAME') ? previous.fullName : null,
       newFullName: changed.includes('FULL_NAME') ? this.state.fullName : null,
+      previousGender: changed.includes('GENDER') ? previous.gender : null,
+      newGender: changed.includes('GENDER') ? this.state.gender : null,
       previousJoinDate: changed.includes('JOIN_DATE') ? previous.joinDate : null,
       newJoinDate: changed.includes('JOIN_DATE') ? this.state.joinDate : null,
+      previousNationalId: changed.includes('NATIONAL_ID') ? previous.nationalId : null,
+      newNationalId: changed.includes('NATIONAL_ID') ? this.state.nationalId : null,
+      reason: input.reason ?? null,
     });
     return changed;
   }
@@ -167,8 +195,12 @@ export class Student extends AggregateRoot<string> {
       newStatus: input.newStatus ?? null,
       previousFullName: input.previousFullName ?? null,
       newFullName: input.newFullName ?? null,
+      previousGender: input.previousGender ?? null,
+      newGender: input.newGender ?? null,
       previousJoinDate: input.previousJoinDate ?? null,
       newJoinDate: input.newJoinDate ?? null,
+      previousNationalId: input.previousNationalId ?? null,
+      newNationalId: input.newNationalId ?? null,
     });
   }
 }

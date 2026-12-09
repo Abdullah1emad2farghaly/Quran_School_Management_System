@@ -322,10 +322,20 @@ describe('Correcting a record (assigned Teacher, same session only; the original
     expect(await f.service.listCorrectionsOfSession(S1)).toEqual([]);
   });
 
-  it('after the session ends the record is immutable', async () => {
+  it('the record can still be corrected until 30 minutes after the scheduled end (0.79.0), even though the job already completed the session', async () => {
+    const f = createRevisionFakes();
+    const r = await f.service.recordRevision(S1, TEACHER.userId, { gps: GPS, records: [{ studentId: 'student-1', range: R_A }] });
+    f.endFirstSession(); // COMPLETED, 17:05 (the session ended at 17:00)
+    expect((await f.service.correctRecord(r.results[0]!.record.id, TEACHER.userId, { gps: GPS, range: R_B })).outcome).toBe('CORRECTED');
+    f.clock.set(new Date(Date.UTC(2026, 10, 2, 17, 30, 0))); // exactly 30 minutes after the end: still open (inclusive)
+    expect((await f.service.correctRecord(r.results[0]!.record.id, TEACHER.userId, { gps: GPS, range: R_A })).outcome).toBe('CORRECTED');
+  });
+
+  it('more than 30 minutes after the scheduled end the record is immutable', async () => {
     const f = createRevisionFakes();
     const r = await f.service.recordRevision(S1, TEACHER.userId, { gps: GPS, records: [{ studentId: 'student-1', range: R_A }] });
     f.endFirstSession();
+    f.clock.set(new Date(Date.UTC(2026, 10, 2, 17, 30, 0, 1)));
     await reject(f.service.correctRecord(r.results[0]!.record.id, TEACHER.userId, { gps: GPS, range: R_B }), 'REVISION_CORRECTION_WINDOW_CLOSED');
     expect((await f.repo.findRecord(r.results[0]!.record.id))!.snapshot.range.first.ayah).toBe(1);
     expect(await f.service.listCorrectionsOfSession(S1)).toEqual([]);

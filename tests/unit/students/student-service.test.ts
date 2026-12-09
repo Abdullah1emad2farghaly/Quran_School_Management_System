@@ -53,6 +53,31 @@ describe('registering a Student', () => {
     expect(t.studentRepo.rows.size).toBe(1);
   });
 
+  it('0.80.0: the gender is required and must be MALE or FEMALE (case and spaces ignored); it is stored, returned and kept in the history', async () => {
+    const { t, school, manager, parent } = await setup();
+    for (const gender of [undefined, null, '', 'x', 'ذكر', 1]) expect(await codeOf(t.registerStudent(school.id, parent.id, manager.id, { gender })), String(gender)).toBe('INVALID_STUDENT_GENDER');
+    expect(t.studentRepo.rows.size).toBe(0);
+    const girl = await t.registerStudent(school.id, parent.id, manager.id, { gender: ' female ' });
+    expect(girl.gender).toBe('FEMALE');
+    expect((await t.students.listHistory(girl.id))[0]).toMatchObject({ action: 'REGISTERED', previousGender: null, newGender: 'FEMALE' });
+  });
+
+  it('0.80.0: the gender can be corrected (history keeps the previous value, an unchanged value records nothing) and SET for a student that has none', async () => {
+    const { t, school, manager, parent } = await setup();
+    const s = await t.registerStudent(school.id, parent.id, manager.id);
+    expect(await codeOf(t.students.updateStudent(s.id, { gender: 'both' }, manager.id))).toBe('INVALID_STUDENT_GENDER');
+    await t.students.updateStudent(s.id, { gender: 'MALE' }, manager.id);
+    expect((await t.students.listHistory(s.id)).length).toBe(1); // unchanged: nothing recorded
+    expect((await t.students.updateStudent(s.id, { gender: 'FEMALE' }, manager.id)).gender).toBe('FEMALE');
+    expect((await t.students.listHistory(s.id)).at(-1)).toMatchObject({ action: 'DETAILS_UPDATED', previousGender: 'MALE', newGender: 'FEMALE', previousFullName: null, previousJoinDate: null, actorId: manager.id });
+    // a student registered before 0.80.0 has no gender: the update sets it
+    const old = await t.registerStudent(school.id, parent.id, manager.id);
+    t.studentRepo.rows.set(old.id, { ...t.studentRepo.rows.get(old.id)!, gender: null });
+    expect((await t.students.getStudent(old.id)).gender).toBeNull();
+    expect((await t.students.updateStudent(old.id, { gender: 'MALE' }, manager.id)).gender).toBe('MALE');
+    expect((await t.students.listHistory(old.id)).at(-1)).toMatchObject({ previousGender: null, newGender: 'MALE' });
+  });
+
   it('validates the National ID format and the join date, and creates nothing on failure', async () => {
     const { t, school, manager, parent } = await setup();
     expect(await codeOf(t.registerStudent(school.id, parent.id, manager.id, { nationalId: '123' }))).toBe('INVALID_STUDENT_NATIONAL_ID');
@@ -124,7 +149,7 @@ describe('National ID is unique across the WHOLE system', () => {
   it('the repository itself (the in-memory twin of the unique index) is the final guard against a concurrent duplicate', async () => {
     const { t, school, manager, parent } = await setup();
     const a = await t.registerStudent(school.id, parent.id, manager.id, { nationalId: NATIONAL_ID });
-    const twin = Student.register({ schoolId: school.id, organizationId: t.org.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: a.nationalId, joinDate: a.joinDate, createdBy: manager.id, clock: t.h.clock });
+    const twin = Student.register({ schoolId: school.id, organizationId: t.org.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: a.nationalId, gender: 'MALE', joinDate: a.joinDate, createdBy: manager.id, clock: t.h.clock });
     expect(await codeOf(t.unitOfWork.run((tx) => t.studentRepo.insert(twin, tx)))).toBe('STUDENT_NATIONAL_ID_CONFLICT');
   });
 
@@ -138,7 +163,7 @@ describe('National ID is unique across the WHOLE system', () => {
 });
 
 describe('updating a Student', () => {
-  it('corrects the join date and the name (history keeps the previous values); the Parent, school and National ID never change', async () => {
+  it('corrects the join date and the name (history keeps the previous values); the Parent and school never change', async () => {
     const { t, school, manager, parent } = await setup();
     const s = await t.registerStudent(school.id, parent.id, manager.id, { nationalId: NATIONAL_ID, joinDate: '2026-09-01' });
     const updated = await t.students.updateStudent(s.id, { joinDate: '2026-09-15', fullName: 'يوسف أحمد محمد' }, manager.id);
@@ -147,8 +172,29 @@ describe('updating a Student', () => {
     expect(history.map((h) => h.action)).toEqual(['REGISTERED', 'DETAILS_UPDATED']);
     expect(history[1]).toMatchObject({ previousFullName: STUDENT_NAME, newFullName: 'يوسف أحمد محمد', previousJoinDate: '2026-09-01', newJoinDate: '2026-09-15', actorId: manager.id });
     // Attempts to smuggle immutable fields in are ignored.
-    await t.students.updateStudent(s.id, { joinDate: '2026-09-16', nationalId: '30001010999999', parentId: UNKNOWN, schoolId: UNKNOWN } as never, manager.id);
+    await t.students.updateStudent(s.id, { joinDate: '2026-09-16', parentId: UNKNOWN, schoolId: UNKNOWN } as never, manager.id);
     expect(t.studentRepo.rows.get(s.id)).toMatchObject({ nationalId: NATIONAL_ID, parentId: parent.id, schoolId: school.id });
+  });
+
+  it('0.81.0: corrects the National ID only with a reason, keeps it unique, and records it in the history', async () => {
+    const { t, school, manager, parent } = await setup();
+    const s = await t.registerStudent(school.id, parent.id, manager.id, { nationalId: NATIONAL_ID });
+    const other = await t.registerStudent(school.id, parent.id, manager.id);
+    expect(await codeOf(t.students.updateStudent(s.id, { nationalId: '30001010999999' }, manager.id))).toBe('STUDENT_NATIONAL_ID_REASON_REQUIRED');
+    expect(await codeOf(t.students.updateStudent(s.id, { nationalId: '30001010999999', reason: '   ' }, manager.id))).toBe('STUDENT_NATIONAL_ID_REASON_REQUIRED');
+    expect(await codeOf(t.students.updateStudent(s.id, { nationalId: '123', reason: 'خطأ' }, manager.id))).toBe('INVALID_STUDENT_NATIONAL_ID');
+    expect(await codeOf(t.students.updateStudent(s.id, { nationalId: other.nationalId, reason: 'خطأ' }, manager.id))).toBe('STUDENT_NATIONAL_ID_CONFLICT');
+    expect(t.studentRepo.rows.get(s.id)?.nationalId).toBe(NATIONAL_ID);
+    const updated = await t.students.updateStudent(s.id, { nationalId: '30001010999999', reason: 'خطأ في كتابة الرقم' }, manager.id);
+    expect(updated.nationalId).toBe('30001010999999');
+    const last = (await t.students.listHistory(s.id)).at(-1)!;
+    expect(last).toMatchObject({ action: 'DETAILS_UPDATED', previousNationalId: NATIONAL_ID, newNationalId: '30001010999999', reason: 'خطأ في كتابة الرقم', actorId: manager.id });
+    // the same National ID again changes nothing and needs no reason
+    const before = (await t.students.listHistory(s.id)).length;
+    await t.students.updateStudent(s.id, { nationalId: '30001010999999', joinDate: updated.joinDate }, manager.id);
+    expect((await t.students.listHistory(s.id)).length).toBe(before);
+    // the old number is free again
+    expect(await t.students.findByNationalId(NATIONAL_ID)).toBeUndefined();
   });
 
   it('a corrected name must keep the Parent\'s names; an empty or unchanged update changes nothing and records nothing', async () => {

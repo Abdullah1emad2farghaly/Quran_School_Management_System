@@ -117,6 +117,7 @@ const ST = {
     parent: 'ولي الأمر', parentName: 'اسم ولي الأمر', child: 'ابن', parentReportSheet: 'تقرير ولي الأمر',
     groupName: 'اسم الحلقة', learningMode: 'نمط التعلم', groupStatus: 'حالة الحلقة', teacher: 'المعلم', studentsCount: 'عدد الطلاب', teacherAttendance: 'حضور المعلم', groupReportSheet: 'تقرير الحلقة',
     teacherName: 'اسم المعلم', groupsTaught: 'الحلقات التي درّسها', stillTeaching: 'يدرّسها حاليًا', taughtGroupsCount: 'عدد الحلقات', teacherReportSheet: 'تقرير المعلم',
+    sessionsSummary: 'ملخص الجلسات', ownSessions: 'جلساته الأساسية', substituteSessions: 'الجلسات الاحتياطية', substituteSessionsCount: 'عدد الجلسات الاحتياطية',
   },
   en: {
     sheets: { attendance: 'Attendance', memorization: 'Memorization', revision: 'Revision', evaluations: 'Evaluations', exams: 'Exam results', subscriptions: 'Subscriptions', groupHistory: 'Group history' },
@@ -130,6 +131,7 @@ const ST = {
     parent: 'Parent', parentName: 'Parent name', child: 'Child', parentReportSheet: 'Parent report',
     groupName: 'Group name', learningMode: 'Learning mode', groupStatus: 'Group status', teacher: 'Teacher', studentsCount: 'Students', teacherAttendance: 'Teacher attendance', groupReportSheet: 'Group report',
     teacherName: 'Teacher name', groupsTaught: 'Groups taught', stillTeaching: 'Still teaching', taughtGroupsCount: 'Taught groups', teacherReportSheet: 'Teacher report',
+    sessionsSummary: 'Sessions summary', ownSessions: 'Own sessions', substituteSessions: 'Substitute sessions', substituteSessionsCount: 'Substitute sessions (count)',
   },
 } as const;
 
@@ -401,6 +403,18 @@ export function teacherReportTables(report: TeacherReport, language: ReportLangu
     rows: rows.map((g): Cells => [...where(g), g.evaluations.evaluations, ...evaluationMeasures(t, g.evaluations.scores).map(([, v]) => v)]),
   });
   tables.push({ sheetName: t.examCounts, headers: [...whereHeaders, t.examinedCount, t.absentCount, t.total], rows: rows.map((g): Cells => [...where(g), g.exams.examined, g.exams.absent, g.exams.total]) });
+  // 0.82.0: own sessions (present of total) and substitute sessions (a count), then the substitute sessions per group.
+  const own = report.summary.ownSessions;
+  tables.push({
+    sheetName: t.sessionsSummary,
+    headers: [t.teacher, t.ownSessions, t.present, t.absent, t.total, t.substituteSessionsCount],
+    rows: [[report.teacher.name, `${own.present} / ${own.total}`, own.present, own.absent, own.total, report.summary.substituteSessions.total]],
+  });
+  tables.push({
+    sheetName: t.substituteSessions,
+    headers: [t.school, t.group, t.substituteSessionsCount],
+    rows: report.summary.substituteSessions.groups.map((g): Cells => [g.schoolName ?? g.schoolId, g.groupName ?? g.groupId, g.sessions]),
+  });
   return tables;
 }
 
@@ -436,6 +450,13 @@ export function teacherReportCsvTable(report: TeacherReport, language: ReportLan
     for (const [m, v] of evaluationMeasures(t, g.evaluations.scores)) add(t.sheets.evaluations, m, v);
     for (const [m, v] of [[t.examinedCount, g.exams.examined], [t.absentCount, g.exams.absent], [t.total, g.exams.total]] as const) add(t.examCounts, m, v);
   }
+  // 0.82.0: at the end, the own sessions (present of total) and the substitute sessions (a count, then per group).
+  const own = report.summary.ownSessions;
+  rows.push([t.sessionsSummary, '', '', t.ownSessions, t.present, own.present]);
+  rows.push([t.sessionsSummary, '', '', t.ownSessions, t.absent, own.absent]);
+  rows.push([t.sessionsSummary, '', '', t.ownSessions, t.total, own.total]);
+  rows.push([t.sessionsSummary, '', '', t.substituteSessions, t.total, report.summary.substituteSessions.total]);
+  for (const g of report.summary.substituteSessions.groups) rows.push([t.substituteSessions, '', g.groupName ?? g.groupId, g.schoolName ?? g.schoolId, t.substituteSessionsCount, g.sessions]);
   return { sheetName: t.teacherReportSheet, headers: [t.section, t.student, t.group, t.item, t.measure, t.value], rows };
 }
 

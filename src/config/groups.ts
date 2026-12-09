@@ -8,6 +8,7 @@ import { getGroupScheduleService } from './schedules';
 import { getSchoolManagementAccess, getSchoolService } from './schools';
 import { getStudentService } from './students';
 import { getTeacherService } from './teachers';
+import { getClassSessionService } from './class-sessions';
 
 let service: GroupService | undefined;
 
@@ -53,5 +54,7 @@ registerGroupAuthorization({
   access: { canManage: (query, tx) => getSchoolManagementAccess().canManage(query, tx) },
   parents: { findByUserId: (userId) => getParentService().findByUserId(userId) },
   teachers: { findByUserId: (userId) => getTeacherService().findByUserId(userId) },
+  // 0.82.0: a session's current substitute acts as the group's Teacher during that session's window (Module 24, reached lazily: class-sessions.ts imports this file too).
+  substitutes: { listGroupIdsSubstitutedNow: (teacherId) => getClassSessionService().listGroupIdsSubstitutedNow(teacherId) },
 });
 getEventHandlerRegistry().register(createStudentArchivedHandler(getGroupService));

@@ -62,11 +62,14 @@ describe('Attendance boundaries', () => {
   });
 
   it('is deterministic apart from the injected clock: no Date.now / new Date() / Math.random', () => {
-    for (const f of files) expect(strip(readFileSync(f, 'utf8')), f).not.toMatch(/\b(Date\.now|new Date\(\s*\)|Math\.random)/);
+    // the polling job's default clock is the one place that reads the real time (injectable through `now`)
+    for (const f of files.filter((x) => !x.replace(/\\/g, '/').endsWith('infrastructure/jobs/teacher-absence-scheduler.ts'))) expect(strip(readFileSync(f, 'utf8')), f).not.toMatch(/\b(Date\.now|new Date\(\s*\)|Math\.random)/);
   });
 
-  it('the ONE automatic rule: no timer, job or scheduler; a single event handler that only ever touches the TEACHER subject (students are never marked automatically)', () => {
-    for (const f of files) expect(strip(readFileSync(f, 'utf8')), f).not.toMatch(/setInterval|setTimeout|Scheduler|cron/);
+  it('the ONE automatic rule: a single event handler (Teacher cancellation) plus ONE polling job (Teacher without a record 30 minutes after the end), both only ever touching the TEACHER subject (students are never marked automatically)', () => {
+    const jobFile = 'infrastructure/jobs/teacher-absence-scheduler.ts';
+    for (const f of files.filter((x) => path.relative(MODULE, x).replace(/\\/g, '/') !== jobFile && !x.replace(/\\/g, '/').endsWith('public/index.ts'))) expect(strip(readFileSync(f, 'utf8')), f).not.toMatch(/setInterval|setTimeout|Scheduler|cron/);
+    expect(read(jobFile)).not.toMatch(/STUDENT|student|smartGuard/i);
     const handlers = files.filter((f) => /EventHandler|registerHandler/.test(strip(readFileSync(f, 'utf8'))) && !f.endsWith('index.ts')).map((f) => path.relative(MODULE, f).replace(/\\/g, '/'));
     expect(handlers).toEqual(['application/handlers/mark-teacher-absent-on-session-end.ts']);
     const handler = read('application/handlers/mark-teacher-absent-on-session-end.ts');
@@ -90,10 +93,11 @@ describe('Attendance boundaries', () => {
     expect(manager).not.toMatch(/smartGuard|guard\(/);
   });
 
-  it('has exactly the six approved endpoints, none that deletes or reads the history', () => {
+  it('has exactly the eight approved endpoints (six + the 0.82.0 substitute assign/remove), none that deletes or reads the history', () => {
     const routes = read('presentation/http/attendance-routes.ts');
     expect([...routes.matchAll(/router\.(get|post|put|patch|delete)\(\s*'([^']*)'/g)].map((m) => `${m[1]} ${m[2]}`)).toEqual([
       'get /students/:id', 'get /sessions/:id', 'post /sessions/:id/students', 'post /sessions/:id/teacher/check-in', 'put /sessions/:id/teacher', 'put /sessions/:id/students/:studentId',
+      'post /sessions/:id/substitute', 'post /sessions/:id/substitute/remove',
     ]);
   });
 });

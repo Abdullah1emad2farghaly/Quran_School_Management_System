@@ -4,6 +4,7 @@ import {
   STUDENT_LIFECYCLE,
   Student,
   normalizeNationalId,
+  normalizeStudentGender,
   normalizeStudentName,
   studentNameMatchesParent,
 } from '../../../src/modules/19-students/public';
@@ -17,7 +18,7 @@ const codeOf = (fn: () => unknown): string => {
   }
 };
 const clock = new FixedClock(new Date('2026-10-20T09:00:00.000Z'));
-const base = { schoolId: 's1', organizationId: 'o1', parentId: 'p1', fullName: 'عمر أحمد محمد', nationalId: '30001010123456', joinDate: '2026-10-20', createdBy: 'u1', clock };
+const base = { schoolId: 's1', organizationId: 'o1', parentId: 'p1', fullName: 'عمر أحمد محمد', nationalId: '30001010123456', gender: 'MALE' as const, joinDate: '2026-10-20', createdBy: 'u1', clock };
 
 describe('Student name (at least three parts; parts 2 and 3 are the Parent\'s first and second names)', () => {
   it('normalizes whitespace and accepts three or more parts', () => {
@@ -51,6 +52,22 @@ describe('National ID (exactly 14 digits)', () => {
     for (const bad of ['3000101012345', '300010101234567', '3000101012345a', '3000 1010 1234 56', '30001010-123456', '', '  ', null, undefined, 30001010123456]) {
       expect(codeOf(() => normalizeNationalId(bad)), String(bad)).toBe('INVALID_STUDENT_NATIONAL_ID');
     }
+  });
+});
+
+describe('Student gender (0.80.0)', () => {
+  it('accepts MALE / FEMALE in any letter case, refuses everything else', () => {
+    expect(normalizeStudentGender(' male ')).toBe('MALE');
+    expect(normalizeStudentGender('Female')).toBe('FEMALE');
+    for (const v of [undefined, null, '', 'ذكر', 'M', 7]) expect(codeOf(() => normalizeStudentGender(v)), String(v)).toBe('INVALID_STUDENT_GENDER');
+  });
+  it('is recorded at registration and by updateDetails (GENDER), with the previous value in the history', () => {
+    const s = Student.register(base);
+    expect(s.snapshot.gender).toBe('MALE');
+    expect(s.pullHistory()[0]).toMatchObject({ newGender: 'MALE', previousGender: null });
+    expect(s.updateDetails({ gender: 'FEMALE', actorId: 'u1', clock })).toEqual(['GENDER']);
+    expect(s.pullHistory()[0]).toMatchObject({ action: 'DETAILS_UPDATED', previousGender: 'MALE', newGender: 'FEMALE' });
+    expect(s.updateDetails({ gender: 'FEMALE', actorId: 'u1', clock })).toEqual([]);
   });
 });
 

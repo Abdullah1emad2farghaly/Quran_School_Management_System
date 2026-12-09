@@ -67,17 +67,17 @@ describe('the write window follows the SCHEDULED end (approved decision 6)', () 
   const end = new Date('2026-11-02T17:00:00.000Z');
   const ms = (n: number) => new Date(end.getTime() + n);
   it('the approved constants', () => {
-    expect(GRACE_MINUTES).toBe(15);
+    expect(GRACE_MINUTES).toBe(30);
     expect(PRE_END_WARNING_MINUTES).toBe(15);
-    expect(graceEndsAt(end).toISOString()).toBe('2026-11-02T17:15:00.000Z');
+    expect(graceEndsAt(end).toISOString()).toBe('2026-11-02T17:30:00.000Z');
     expect(warningDueAt(end).toISOString()).toBe('2026-11-02T16:45:00.000Z');
   });
-  it('IN_SESSION through the end instant, GRACE from 1 ms after the end through exactly 15 minutes, CLOSED after', () => {
+  it('IN_SESSION through the end instant, GRACE from 1 ms after the end through exactly 30 minutes, CLOSED after', () => {
     expect(evaluationPhaseAt(ms(-1), end)).toBe('IN_SESSION');
     expect(evaluationPhaseAt(end, end)).toBe('IN_SESSION');
     expect(evaluationPhaseAt(ms(1), end)).toBe('GRACE');
-    expect(evaluationPhaseAt(ms(15 * 60_000), end)).toBe('GRACE');
-    expect(evaluationPhaseAt(ms(15 * 60_000 + 1), end)).toBe('CLOSED');
+    expect(evaluationPhaseAt(ms(30 * 60_000), end)).toBe('GRACE');
+    expect(evaluationPhaseAt(ms(30 * 60_000 + 1), end)).toBe('CLOSED');
   });
   it('uses the instant Module 24 computed from the Africa/Cairo schedule: on the day Egypt changes to summer time the same wall clock is a different UTC instant, and the window follows it', () => {
     // Egypt moves to summer time on the last Friday of April (2026-04-24): 20:00-21:00 Cairo is UTC+2 the day before and UTC+3 that day.
@@ -86,7 +86,7 @@ describe('the write window follows the SCHEDULED end (approved decision 6)', () 
     expect(before.toISOString()).toBe('2026-04-23T19:00:00.000Z');
     expect(onDay.toISOString()).toBe('2026-04-24T18:00:00.000Z');
     expect(evaluationPhaseAt(new Date('2026-04-24T18:10:00.000Z'), onDay)).toBe('GRACE');
-    expect(evaluationPhaseAt(new Date('2026-04-24T18:16:00.000Z'), onDay)).toBe('CLOSED');
-    expect(evaluationPhaseAt(new Date('2026-04-24T19:10:00.000Z'), onDay)).toBe('CLOSED'); // the winter-time reading (+2) would still have been open
+    expect(evaluationPhaseAt(new Date('2026-04-24T18:31:00.000Z'), onDay)).toBe('CLOSED');
+    expect(evaluationPhaseAt(new Date('2026-04-24T19:10:00.000Z'), onDay)).toBe('CLOSED'); // the winter-time reading (+2) would still have been open (until 19:30)
   });
 });

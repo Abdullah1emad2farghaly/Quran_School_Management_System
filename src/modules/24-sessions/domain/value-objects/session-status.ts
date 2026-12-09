@@ -18,3 +18,16 @@ export type SlotRetirementReason = (typeof SLOT_RETIREMENT_REASONS)[number];
 export const SESSION_LEAD_MINUTES = 15;
 
 export const MAX_CANCEL_REASON_LENGTH = 500;
+
+/**
+ * 0.82.0 (owner decision of 2026-12-09): a School Manager may assign (or remove) a substitute Teacher for ONE session from the moment the session exists (OPEN, 15 minutes before
+ * the start) until this many minutes after its scheduled end: the same window as the Teacher's protected actions (Module 25 `POST_SESSION_WINDOW_MINUTES`; a unit test keeps
+ * the two equal).
+ */
+export const SUBSTITUTE_WINDOW_AFTER_END_MINUTES = 30;
+
+export const MAX_SUBSTITUTE_REASON_LENGTH = 500;
+
+/** What happened to a session's substitute (the append-only history). */
+export const SUBSTITUTION_ACTIONS = ['ASSIGNED', 'REMOVED'] as const;
+export type SubstitutionAction = (typeof SUBSTITUTION_ACTIONS)[number];

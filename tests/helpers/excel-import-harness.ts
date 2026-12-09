@@ -21,6 +21,7 @@ export function validRow(language: ImportLanguage = 'ar', over: Cells = {}): Cel
   return {
     studentName: 'عمر أحمد محمد',
     studentNationalId: String(30001010000000 + counter),
+    studentGender: ar ? 'ذكر' : 'MALE',
     parentName: 'أحمد محمد علي',
     parentPhone: `0101111${String(counter).padStart(4, '0')}`,
     parentAddress: 'برمشا',

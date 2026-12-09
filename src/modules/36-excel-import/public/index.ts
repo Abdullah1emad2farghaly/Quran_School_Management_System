@@ -13,7 +13,7 @@ export type { ImportIssue, IssueSeverity, AnalyzedRow, PreviewSummary, PreviewAn
 export { ImportErrorCodes, ImportIssueCodes, importError, importErrorKind, type ImportErrorCode, type ImportIssueCode } from '../domain/errors/import-errors';
 export { IMPORT_COLUMNS, IMPORT_COLUMN_KEYS, IMPORT_LANGUAGES, COLUMN_BY_KEY, recognizeHeader, recognizeHeaders, isImportLanguage, type ImportColumn, type ImportColumnKey, type ImportLanguage } from '../domain/value-objects/import-columns';
 export { parseScheduleCell, describeSlots, DAY_LABELS, type ParsedScheduleSlot, type ScheduleProblem } from '../domain/value-objects/schedule-cell';
-export { parseLearningMode, parseProgression, parseStartingSurah } from '../domain/value-objects/option-values';
+export { parseGender, parseLearningMode, parseProgression, parseStartingSurah } from '../domain/value-objects/option-values';
 export { cellText, toLatinDigits, foldWord, type RawCell } from '../domain/value-objects/cell-text';
 export { createServiceImportDirectory, type ServiceImportDirectoryDeps } from '../infrastructure/services/service-import-directory';
 export { InMemoryImportPreviewRepository } from '../infrastructure/services/in-memory-import-preview-repository';

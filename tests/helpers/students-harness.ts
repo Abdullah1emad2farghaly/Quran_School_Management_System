@@ -50,7 +50,7 @@ export async function createStudentsHarness(options: { extraStores?: readonly Ro
   /** A fresh, valid 14-digit National ID per call. */
   const nextNationalId = () => String(30001010000000 + ++idCounter);
   const registerStudent = (schoolId: string, parentId: string, managerId: string, over: Record<string, unknown> = {}) =>
-    students.registerStudent({ schoolId, parentId, fullName: STUDENT_NAME, nationalId: nextNationalId(), ...over } as never, managerId);
+    students.registerStudent({ schoolId, parentId, fullName: STUDENT_NAME, nationalId: nextNationalId(), gender: 'MALE', ...over } as never, managerId);
   const assignToGroup = (teacherId: string, studentId: string) => groupPairs.add(`${teacherId}:${studentId}`);
 
   const useGroupAccess = (access: StudentGroupAccess): void => {

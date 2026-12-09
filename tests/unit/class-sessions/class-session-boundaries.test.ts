@@ -42,10 +42,10 @@ describe('Module 24 boundaries', () => {
     for (const f of files) expect(strip(readFileSync(f, 'utf8')), f).not.toMatch(/\bDELETE\s+FROM\b|\.destroy\(|\bTRUNCATE\b|\bDROP\s+TABLE\b/i);
   });
 
-  it('reads and writes only its own table (class_sessions)', () => {
+  it('reads and writes only its own tables (class_sessions; 0.82.0: class_session_substitutions, class_session_substitute_locks)', () => {
     const tables = new Set<string>();
     for (const f of files) for (const m of strip(readFileSync(f, 'utf8')).matchAll(/\b(?:FROM|INTO|UPDATE|JOIN)\s+([a-z_]+)/g)) tables.add(m[1]!);
-    expect([...tables].filter((t) => t !== 'class_sessions')).toEqual([]);
+    expect([...tables].filter((t) => !['class_sessions', 'class_session_substitutions', 'class_session_substitute_locks'].includes(t))).toEqual([]);
   });
 
   it('is deterministic apart from the injected clock (the job\'s own polling timer aside): no Date.now / new Date() / Math.random', () => {

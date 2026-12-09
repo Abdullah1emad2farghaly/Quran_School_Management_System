@@ -13,5 +13,6 @@ export async function createClassSessionsHarness() {
   const sessionRepo = new InMemoryClassSessionRepository();
   const classSessions = new ClassSessionService({ sessions: sessionRepo, schedule: t.schedules, teachers: t.teachers, unitOfWork: t.unitOfWork, outbox: t.h.outbox, clock: sessionClock });
   registerSessionAuthorization({ policies: t.policies });
+  t.useSubstitutes((teacherId) => classSessions.listGroupIdsSubstitutedNow(teacherId)); // 0.82.0
   return { ...t, sessionClock, sessionRepo, classSessions };
 }

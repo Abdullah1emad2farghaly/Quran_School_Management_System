@@ -975,6 +975,8 @@ Passwords must always be hashed.
 
 Never store plaintext passwords.
 
+**Approved amendment (0.81.0, owner decision of 2026-12-09):** the owner first asked that a School Manager be able to SEE the password of every user of their school. That is impossible (passwords are stored only as one-way hashes, as required above) and would break this section, so the approved replacement is a **manager-initiated password reset**: the School Manager (and a Region Manager in scope) may issue a NEW temporary password (8 random digits) for a Parent or Teacher linked to a school they manage. It is shown ONCE to the manager, stored only as a hash, the account must change it at the next sign-in (the existing `must_change_password` mechanism), every session of the account is revoked, and the reset is audited. It is never allowed for an account that holds any role other than PARENT / TEACHER. No password is ever displayed.
+
 * * *
 
 # 24\. INITIAL PASSWORD
@@ -1326,6 +1328,8 @@ Parent identity is globally reusable across schools.
 
 **Implementation constraints (not business rules):** the Parent's name cannot be edited through the Parents API because no account-level name-correction workflow exists yet; the "has students" check is a guard that Module 19 (Students) must supply (until then no student can exist); accounts created before the canonical name existed have no name until it is filled (see `docs/PARENTS.md`). See `docs/PARENTS.md` for details.
 
+**Approved amendment (0.81.0, owner decision of 2026-12-09), supersedes the implementation constraint above:** the School Manager may correct every editable field of a Parent: the free-text village / locality (as before), the personal name (exactly three parts) and the phone (unique; never merged). Because the name and the phone belong to the shared login ACCOUNT, they may be changed only when the account holds no role other than PARENT / TEACHER and every school it is linked to (as a Parent or a Teacher) is a school the requester manages; otherwise the change is refused with a clear reason. A changed phone becomes the login identifier and revokes every session of the account. Name and phone corrections are audited. The children's names are not changed automatically. The organization never changes.
+
 * * *
 
 # 33\. TEACHER
@@ -1385,6 +1389,8 @@ Global teacher deactivation blocks teaching actions across schools but preserves
 -   A deactivated Teacher cannot log in or perform new operations that need an active account. Historical records and completed sessions stay intact. Existing group assignments are handled without destroying historical relationships. (Approved behaviour; its implementation waits for decision D-3, see `docs/TEACHERS.md`.)
 
 -   The same person may hold both PARENT and TEACHER on one account and one phone number; role permissions stay separate and active-role selection follows the existing RBAC rules.
+
+**Approved amendment (0.81.0, owner decision of 2026-12-09):** the School Manager may correct a Teacher's personal name and phone (until then a Teacher had no update at all), under exactly the same account rules as the Parent (§32 amendment 0.81.0), and may issue a new temporary password (§23 amendment 0.81.0).
 
 * * *
 
@@ -1532,6 +1538,8 @@ Identity/Data Conflict
 Never automatically move or replace the student.
 
 School transfer is NOT supported in V1.
+
+**Approved amendment (0.81.0, owner decision of 2026-12-09):** the School Manager may CORRECT a student's National ID (a typing mistake) with a mandatory reason. The new value must still be exactly 14 digits and unique in the whole system; the previous and new values and the reason are kept in the Student history. Moving a student to another Parent or another school stays excluded in V1 (§105).
 
 * * *
 
@@ -1708,6 +1716,8 @@ Session Start - 15 minutes
 through
 Session End
 ```
+
+**Approved amendment (0.82.0, owner decision of 2026-12-09): substitute Teacher of ONE session.** When the group's own Teacher did not come, the School Manager (and a Region Manager in scope) may assign a SUBSTITUTE Teacher to that session only. The substitute must be a Teacher actively linked to the same school, must not be the group's Teacher, and must have no other session or schedule slot overlapping this session. The assignment is allowed from the session's opening (Session Start - 15 minutes) until 30 minutes after the scheduled end, never for a cancelled session, one substitute at a time. While assigned, the substitute is the session's acting Teacher: every Teacher action of the session (student attendance, memorization, revision, evaluations, the next assignment) is done by the substitute, through Smart Guard and the protected window above; the group's own Teacher no longer acts on it. The School Manager may remove the substitute within the same window (the group's Teacher arrived late); the group's Teacher then acts again and what the substitute already recorded stays. Every assignment and removal is kept in an append-only history and audited. The session's group, schedule and Teacher of record never change.
 
 * * *
 
@@ -1933,6 +1943,10 @@ No:
 
 **Approved amendment (Module 29, 2026-11-02):** the time window above is unchanged for every protected operation. The ONLY exception is Module 29 (Evaluations), which may keep the window open up to 15 minutes after the scheduled session end to record MISSING evaluations (§52); ownership, GPS, distance, accuracy and the cancelled-session check all still apply in those minutes.
 
+**Approved amendment (0.79.0, owner decision of 2026-12-06):** the Teacher's protected actions on a session occurrence stay possible until **30 minutes after the scheduled end** (the opening, 15 minutes before the start, is unchanged; both ends inclusive; by the scheduled times, not the status). This applies to recording and correcting attendance (students and the Teacher's own check-in), recording and correcting memorization and revision records, and recording AND modifying evaluations; Smart Guard, GPS and the 50 m / 20 m rules all still apply in those minutes. It supersedes (a) the Module 29 amendment above, whose 15-minute exception only allowed creating missing evaluations and now becomes the general 30-minute window with modification allowed, and (b) the "only during the same session" wording of the memorization/revision correction rule. The automatic ABSENT of a Teacher with no attendance record is recorded once that 30-minute window has closed, instead of when the session is COMPLETED. The next-session assignment rule (changeable only while the defining session is in progress) is NOT changed. The original wording of the amended sections is kept as written.
+
+**Approved amendment (0.80.0, owner decision of 2026-12-07):** a Student has a **gender**, `MALE` or `FEMALE`. It is REQUIRED when a student is registered (`POST /students`, field `gender`) and when a student is created by the Excel import (new column 3, `Student Gender / نوع الطالب`, required; the Excel columns are now 13). It can be corrected later through `PATCH /students/{id}` (and set for a student that has none), and every change is kept in the student history. Students registered before this change keep an empty gender (`null`) until one is set; none is invented. An existing student found by the import (same National ID) is never changed by it, so the sheet's gender is not applied to them. The original wording of the Student and Excel sections above is kept as written; this paragraph supersedes it where they differ (§37 fields, §75 columns).
+
 **Approved amendment (Module 30, 2026-11-02):** exam result recording is a protected action that is not a session occurrence. Module 25 provides an additive exam-compatible entry point, `checkProtectedAction`: the protected module (Exams) verifies that the caller is an examiner currently assigned to that exam and supplies the time window (15 minutes before the scheduled start through the effective end, with no upper bound when the exam has no end time); Smart Guard validates the window, the GPS reading, the 50 m school geofence, the 20 m accuracy and that the school is active, with the same error codes. `check` (sessions) is unchanged.
 
 * * *
@@ -1960,6 +1974,8 @@ School Manager may correct according to permissions.
 Every correction must be audited.
 
 History must never be silently overwritten.
+
+**Approved amendment (0.82.0, owner decision of 2026-12-09):** assigning a substitute Teacher (§45 amendment 0.82.0) records the group's own Teacher ABSENT for that session in the same transaction (a first marking, or a correction with a reason); removing the substitute records the group's own Teacher PRESENT (a correction). The substitute does not check in: being assigned is their attendance. While a substitute is assigned, the group's Teacher cannot check in and the School Manager cannot set them PRESENT except by removing the substitute.
 
 * * *
 
@@ -2604,6 +2620,8 @@ Reports include:
 -   Payment
 
 Parent reports include all linked children with separate context.
+
+**Approved amendment (0.82.0, owner decision of 2026-12-09):** the Teacher report also shows the Teacher's OWN sessions as "present X of Y" (their attendance in the sessions of the groups they taught; a session covered by a substitute counts as ABSENT for them) and, separately, the number of sessions they covered as a SUBSTITUTE, without a denominator (substitute sessions are not planned). A substitution that was removed is not counted for the removed substitute at all. Example: "present 10 of 10 own + 5 substitute".
 
 * * *
 

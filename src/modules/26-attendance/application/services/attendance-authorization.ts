@@ -7,6 +7,8 @@ export const AttendancePermissions = {
   CORRECT: 'attendance.record.correct',
   READ_SESSION: 'attendance.session.read',
   READ_STUDENT: 'attendance.student.read',
+  /** 0.82.0: assign / remove the substitute Teacher of one session (the group's Teacher recorded ABSENT / PRESENT with it). */
+  MANAGE_SUBSTITUTE: 'attendance.substitute.manage',
 } as const;
 
 export interface AttendanceAuthorizationDeps {
@@ -20,6 +22,7 @@ export interface AttendanceAuthorizationDeps {
  *   - attendance.record.correct: the SCHOOL_MANAGER of the group's school, at any time, WITHOUT GPS.
  *   - attendance.session.read: SCHOOL_MANAGER and TEACHER; the application further limits a Teacher to the sessions assigned to them.
  *   - attendance.student.read: SCHOOL_MANAGER (their school) and PARENT (their own linked children only).
+ *   - attendance.substitute.manage (0.82.0): the SCHOOL_MANAGER (and REGION_MANAGER in scope) of the group's school assigns / removes the substitute Teacher of one session.
  * STUDENT, ORGANIZATION_MANAGER and MAIN_ADMIN have no attendance permission (deny by default). Call once per process.
  */
 export function registerAttendanceAuthorization(deps: AttendanceAuthorizationDeps): void {
@@ -28,4 +31,5 @@ export function registerAttendanceAuthorization(deps: AttendanceAuthorizationDep
   deps.policies.register({ code: AttendancePermissions.CORRECT, roles: ['SCHOOL_MANAGER', 'REGION_MANAGER'], scope: 'MANAGEMENT' });
   deps.policies.register({ code: AttendancePermissions.READ_SESSION, roles: ['SCHOOL_MANAGER', 'REGION_MANAGER', 'TEACHER'], scope: 'MANAGEMENT' });
   deps.policies.register({ code: AttendancePermissions.READ_STUDENT, roles: ['SCHOOL_MANAGER', 'REGION_MANAGER', 'PARENT'], scope: 'MANAGEMENT' });
+  deps.policies.register({ code: AttendancePermissions.MANAGE_SUBSTITUTE, roles: ['SCHOOL_MANAGER', 'REGION_MANAGER'], scope: 'MANAGEMENT' });
 }

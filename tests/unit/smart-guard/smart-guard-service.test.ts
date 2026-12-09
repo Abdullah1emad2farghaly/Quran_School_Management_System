@@ -26,7 +26,7 @@ describe('ownership', () => {
   });
 });
 
-describe('correct time: session start - 15 minutes through session end, both ends inclusive, by the scheduled times', () => {
+describe('correct time: session start - 15 minutes through session end + 30 minutes, both ends inclusive, by the scheduled times', () => {
   it('opens exactly 15 minutes before the start', async () => {
     const t = createGuardFakes();
     t.clock.set(at('2026-11-02T15:44:59.999Z'));
@@ -34,11 +34,15 @@ describe('correct time: session start - 15 minutes through session end, both end
     t.clock.set(at('2026-11-02T15:45:00.000Z'));
     expect((await check(t)).sessionId).toBe('session-1');
   });
-  it('the end is INCLUSIVE and one millisecond later is refused', async () => {
+  it('the scheduled end is still inside, the window closes 30 minutes later (INCLUSIVE) and one millisecond after that is refused', async () => {
     const t = createGuardFakes();
     t.clock.set(END);
     expect((await check(t)).sessionId).toBe('session-1');
     t.clock.set(at('2026-11-02T17:00:00.001Z'));
+    expect((await check(t)).sessionId).toBe('session-1');
+    t.clock.set(at('2026-11-02T17:30:00.000Z'));
+    expect((await check(t)).sessionId).toBe('session-1');
+    t.clock.set(at('2026-11-02T17:30:00.001Z'));
     await refused(check(t), 'SMART_GUARD_OUTSIDE_SESSION_WINDOW');
   });
   it('is judged by the scheduled time, not the status: a session the job already moved to COMPLETED at the end is still inside; one still OPEN after its start too', async () => {
@@ -52,7 +56,7 @@ describe('correct time: session start - 15 minutes through session end, both end
   it('the refusal tells the client when the window opens and closes', async () => {
     const t = createGuardFakes();
     t.clock.set(at('2026-11-03T10:00:00Z'));
-    await expect(check(t)).rejects.toMatchObject({ details: { opensAt: '2026-11-02T15:45:00.000Z', closesAt: '2026-11-02T17:00:00.000Z' } });
+    await expect(check(t)).rejects.toMatchObject({ details: { opensAt: '2026-11-02T15:45:00.000Z', closesAt: '2026-11-02T17:30:00.000Z' } });
   });
 });
 

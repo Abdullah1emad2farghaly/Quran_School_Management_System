@@ -17,6 +17,8 @@ export const dedupKeys = {
   examReminderStudent: (examId: string, startAtMs: number, studentId: string): string => `exam-reminder:${examId}:${startAtMs}:${studentId}`,
   examReminderExaminer: (examId: string, startAtMs: number, teacherId: string): string => `exam-reminder:${examId}:${startAtMs}:examiner:${teacherId}`,
   sessionHalfTime: (sessionId: string): string => `session-half-time:${sessionId}`,
+  /** 0.82.0: one notification per substitute change event. */
+  sessionSubstitute: (eventId: string): string => `session-substitute:${eventId}`,
   sessionEvaluationWarning: (sessionId: string): string => `session-evaluation-warning:${sessionId}`,
   subscriptionsCreated: (eventId: string): string => `subscriptions-created:${eventId}`,
   /** One per recorded PAYMENT (a subscription paid again after a reversal is a new payment and notifies the Parent again). */

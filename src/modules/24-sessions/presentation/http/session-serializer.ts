@@ -22,4 +22,6 @@ export const serializeSession = (s: ClassSessionDto) => ({
   cancelSource: s.cancelSource,
   cancelReason: s.cancelReason,
   slotRetireReason: s.slotRetireReason,
+  /** 0.82.0: the substitute Teacher of this session (assigned by a School Manager), or null. */
+  substituteTeacherId: s.substituteTeacherId ?? null,
 });

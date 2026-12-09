@@ -2,6 +2,7 @@ import {
   InMemoryParentRepository,
   InMemoryParentSchoolLinkRepository,
   ParentService,
+  createPersonAccountEditGuard,
   registerParentAuthorization,
   type ParentStudentDependencies,
 } from '../../src/modules/17-parents/public';
@@ -24,7 +25,22 @@ export async function createParentsHarness(options: { extraStores?: readonly Rol
   const studentCounts = new Map<string, number>();
   /** The real Students guard (Module 19), once a Students harness installs it with `useStudentGuard`; until then `studentCounts` answers. */
   let studentGuard: ParentStudentDependencies | undefined;
-  const parents = new ParentService({
+  /** 0.81.0: the Teacher links of an account (installed by the Teachers harness with `useTeacherLinks`; none before). */
+  let teacherLinksOf: (userId: string) => Promise<readonly string[]> = async () => [];
+  // eslint-disable-next-line prefer-const
+  let parents: ParentService;
+  const accountGuard = createPersonAccountEditGuard({
+    roles: t.h.roles,
+    schoolLinkSources: [
+      async (userId, tx) => {
+        const parent = await parents.findByUserId(userId, tx);
+        return parent ? parents.listActiveSchoolIds(parent.id, tx) : [];
+      },
+      (userId) => teacherLinksOf(userId),
+    ],
+    access: t.access,
+  });
+  parents = new ParentService({
     parents: parentRepo,
     links,
     schools: t.service,
@@ -34,6 +50,7 @@ export async function createParentsHarness(options: { extraStores?: readonly Rol
       countStudentsOfParentInSchool: async (parentId, schoolId, tx) =>
         studentGuard ? studentGuard.countStudentsOfParentInSchool(parentId, schoolId, tx) : (studentCounts.get(`${parentId}:${schoolId}`) ?? 0),
     },
+    accountGuard,
     unitOfWork: t.unitOfWork,
     outbox: t.h.outbox,
     clock: t.h.clock,
@@ -65,6 +82,9 @@ export async function createParentsHarness(options: { extraStores?: readonly Rol
   const useStudentGuard = (guard: ParentStudentDependencies): void => {
     studentGuard = guard;
   };
+  const useTeacherLinks = (source: (userId: string) => Promise<readonly string[]>): void => {
+    teacherLinksOf = source;
+  };
 
-  return { ...t, parentRepo, links, parents, studentCounts, useStudentGuard, newNamedUser, orgAdmin, newSchool, newSchoolManager, otherOrg };
+  return { ...t, parentRepo, links, parents, accountGuard, studentCounts, useStudentGuard, useTeacherLinks, newNamedUser, orgAdmin, newSchool, newSchoolManager, otherOrg };
 }

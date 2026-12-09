@@ -12,8 +12,11 @@ export const MAX_NOTE_LENGTH = 200;
 /** Approved: each score is from 0.00 to 10.00, rounded (not rejected) to two decimal places. */
 export const MIN_SCORE = 0;
 export const MAX_SCORE = 10;
-/** Approved: the Teacher may record MISSING evaluations (only) for 15 minutes after the scheduled session end. */
-export const GRACE_MINUTES = 15;
+/**
+ * Approved (owner decision of 2026-12-06, replacing the 15-minute create-only grace): the Teacher may record AND modify evaluations until 30 minutes after the scheduled session
+ * end. Must equal Smart Guard's `POST_SESSION_WINDOW_MINUTES` (a unit test pins it; the domain does not import another module).
+ */
+export const GRACE_MINUTES = 30;
 /** Approved: the Teacher is warned exactly 15 minutes before the scheduled end when required evaluations are still missing (delivered by the Notifications modules). */
 export const PRE_END_WARNING_MINUTES = 15;
 /** A technical limit (not a business rule): students per request. */

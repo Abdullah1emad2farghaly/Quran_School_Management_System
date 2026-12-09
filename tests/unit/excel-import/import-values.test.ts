@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { IMPORT_COLUMNS, parseLearningMode, parseProgression, parseScheduleCell, parseStartingSurah, recognizeHeader, recognizeHeaders, describeSlots, cellText, toLatinDigits } from '../../../src/modules/36-excel-import/public';
+import { IMPORT_COLUMNS, parseGender, parseLearningMode, parseProgression, parseScheduleCell, parseStartingSurah, recognizeHeader, recognizeHeaders, describeSlots, cellText, toLatinDigits } from '../../../src/modules/36-excel-import/public';
 
 describe('the Excel columns (Master Specification §75)', () => {
-  it('are the 12 approved columns in order, the first 11 required and the Group Schedule optional', () => {
-    expect(IMPORT_COLUMNS.map((c) => c.key)).toEqual(['studentName', 'studentNationalId', 'parentName', 'parentPhone', 'parentAddress', 'groupName', 'teacherName', 'teacherPhone', 'learningMode', 'progression', 'startingSurah', 'groupSchedule']);
+  it('are the 13 approved columns in order (the Student Gender follows the Student National ID), the first 12 required and the Group Schedule optional', () => {
+    expect(IMPORT_COLUMNS.map((c) => c.key)).toEqual(['studentName', 'studentNationalId', 'studentGender', 'parentName', 'parentPhone', 'parentAddress', 'groupName', 'teacherName', 'teacherPhone', 'learningMode', 'progression', 'startingSurah', 'groupSchedule']);
     expect(IMPORT_COLUMNS.filter((c) => !c.required).map((c) => c.key)).toEqual(['groupSchedule']);
+  });
+
+  it('the student gender accepts the Arabic words, MALE / FEMALE, and short forms, and refuses anything else (never a guess)', () => {
+    for (const t of ['ذكر', 'ذكور', 'MALE', ' male ', 'M']) expect(parseGender(t), t).toBe('MALE');
+    for (const t of ['أنثى', 'انثى', 'بنت', 'FEMALE', 'female', 'F']) expect(parseGender(t), t).toBe('FEMALE');
+    for (const t of ['', 'x', 'both', 'غير معروف', '1']) expect(parseGender(t), t).toBeUndefined();
   });
 
   it('every column has an Arabic and an English header, help and example', () => {

@@ -127,6 +127,53 @@ export class IdentityService {
   }
 
   /**
+   * 0.81.0: issues a NEW password chosen by the caller (a temporary password generated for a manager-initiated reset) and flags the account so it must be changed before
+   * normal use. Authorization (who may reset whose password) is the caller's job (Modules 17/18). Emits UserPasswordReset; Module 10 then revokes every session.
+   */
+  async resetPassword(id: string, newPassword: string, tx?: TransactionContext): Promise<UserDto> {
+    assertPasswordPolicy(newPassword);
+    const passwordHash = await this.hasher.hash(newPassword);
+    return this.mutate(id, tx, (user) => user.resetPasswordHash(passwordHash, this.clock));
+  }
+
+  /**
+   * 0.81.0: corrects the login phone of an account. The new phone is normalized; a phone of ANOTHER account is USER_PHONE_ALREADY_EXISTS (never merged; the unique index is the
+   * final guard against a race). The same phone changes nothing. Authorization is the caller's job. Emits UserPhoneChanged; Module 10 then revokes every session.
+   */
+  async changePhone(id: string, phone: unknown, tx?: TransactionContext): Promise<UserDto> {
+    const normalized = normalizePhone(phone);
+    return this.inTransaction(tx, async (t) => {
+      const user = await this.repository.findById(id, t);
+      if (!user) throw identityError('USER_NOT_FOUND');
+      if (user.phone === normalized) return toUserDto(user);
+      const owner = await this.repository.findByPhone(normalized, t);
+      if (owner && owner.id !== user.id) throw identityError('USER_PHONE_ALREADY_EXISTS');
+      user.changePhone(normalized, this.clock);
+      await this.repository.update(user, t);
+      await this.outbox.publishFrom(user, t);
+      return toUserDto(user);
+    });
+  }
+
+  /**
+   * 0.81.0: corrects the canonical personal name of an account (exactly three parts, INVALID_PERSON_NAME). Unlike `ensureFullName` this REPLACES an existing name; only a caller
+   * that has authorized a correction may use it (Modules 17/18, School Manager of an account that belongs only to their schools). The same name changes nothing.
+   */
+  async correctFullName(id: string, name: unknown, tx?: TransactionContext): Promise<UserDto> {
+    const normalized = normalizePersonName(name);
+    return this.inTransaction(tx, async (t) => {
+      const user = await this.repository.findById(id, t);
+      if (!user) throw identityError('USER_NOT_FOUND');
+      // Exact comparison on purpose: a correction of letter forms (for example a hamza) that the identity-matching key treats as the same name must still be applied.
+      if (user.fullName === normalized) return toUserDto(user);
+      user.correctFullName(normalized, this.clock);
+      await this.repository.update(user, t);
+      await this.outbox.publishFrom(user, t);
+      return toUserDto(user);
+    });
+  }
+
+  /**
    * Makes sure the account carries the canonical personal name `name` (exactly three parts): sets it when the account has none, does
    * nothing when it is the same name, and refuses a different one with PERSON_NAME_MISMATCH. An existing name is NEVER overwritten.
    * Only the caller that owns the proof of identity (the authenticated applicant, the account being created) may call it.

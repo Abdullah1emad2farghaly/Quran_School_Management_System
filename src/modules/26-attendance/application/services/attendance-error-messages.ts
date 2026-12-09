@@ -13,5 +13,7 @@ export const ATTENDANCE_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
   { code: AttendanceErrorCodes.ATTENDANCE_STUDENT_NOT_IN_GROUP, message: { ar: 'بعض الطلاب غير مسجلين حاليًا في مجموعة هذه الجلسة.', en: 'Some students are not currently assigned to the group of this session.' } },
   { code: AttendanceErrorCodes.ATTENDANCE_READ_NOT_ALLOWED, message: { ar: 'لا يمكنك الاطلاع على حضور هذه الجلسة.', en: 'You cannot read the attendance of this session.' } },
   { code: AttendanceErrorCodes.ATTENDANCE_CONCURRENT_CHANGE, message: { ar: 'تم تغيير سجل الحضور في الوقت نفسه من طلب آخر. أعد المحاولة.', en: 'The attendance record was changed at the same time by another request. Try again.' } },
+  { code: AttendanceErrorCodes.ATTENDANCE_SUBSTITUTE_ACTIVE, message: { ar: 'للجلسة معلم احتياطي؛ لتحضير معلم الحلقة أزِل المعلم الاحتياطي.', en: 'The session has a substitute; to record the group\'s Teacher present, remove the substitute.' } },
+  { code: AttendanceErrorCodes.ATTENDANCE_SUBSTITUTE_CHECK_IN_NOT_NEEDED, message: { ar: 'المعلم الاحتياطي لا يحتاج إلى تسجيل حضوره؛ تعيينه من مدير المدرسة هو حضوره في هذه الجلسة.', en: 'A substitute does not check in; the School Manager\'s assignment is their attendance for this session.' } },
   { code: AttendanceErrorCodes.ATTENDANCE_STUDENT_ALREADY_EVALUATED, message: { ar: 'لا يمكن تسجيل الطالب غائبًا لأن له تقييمًا مسجلًا في هذه الجلسة.', en: 'The student cannot be marked ABSENT because an evaluation is already recorded for this session.' } },
 ];

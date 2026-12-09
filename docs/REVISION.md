@@ -31,7 +31,7 @@ The same as Module 27, for revision: the next-session **revision assignment** (d
 | PUT | `/assignments/{id}` | `revision.assignment.manage` | the session's TEACHER, defining session IN_PROGRESS |
 | POST | `/assignments/{id}/cancel` | `revision.assignment.manage` | the session's TEACHER, defining session IN_PROGRESS |
 | POST | `/sessions/{id}/records` | `revision.record.record` | the session's TEACHER + Smart Guard |
-| PUT | `/records/{id}` | `revision.record.correct` | the session's TEACHER + Smart Guard, same session only |
+| PUT | `/records/{id}` | `revision.record.correct` | the session's TEACHER + Smart Guard, until 30 minutes after the scheduled end |
 
 ## Database (migration `20261102100000-create-revision`, additive, no foreign keys to other modules)
 `revision_assignments` (unique `(defined_in_session_id, subject_key, active_slot)`; the NULL-safe CHECK from the start, see Module 27 migration `20261101110000`), `revision_assignment_history` (append-only), `revision_records` (no uniqueness), `revision_correction_history` (append-only). Ranges are stored as JSON text (input + Module 22 request and result).

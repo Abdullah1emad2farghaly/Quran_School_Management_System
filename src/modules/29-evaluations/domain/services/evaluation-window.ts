@@ -4,7 +4,7 @@ import { GRACE_MINUTES, PRE_END_WARNING_MINUTES } from '../value-objects/evaluat
  * The write window of evaluations (approved decision 6), judged ONLY by the session's SCHEDULED end (the instant Module 24 computed from the Africa/Cairo schedule), never by
  * the time a background job happened to run:
  *   IN_SESSION  now <= scheduledEnd                        record, and modify previously recorded scores (the end instant is still inside, like Smart Guard)
- *   GRACE       scheduledEnd < now <= scheduledEnd + 15 min  record MISSING evaluations only; nothing already recorded changes
+ *   GRACE       scheduledEnd < now <= scheduledEnd + 30 min  still open: record missing evaluations AND modify recorded scores (0.79.0, owner decision of 2026-12-06)
  *   CLOSED      after that                                  every evaluation write is permanently closed
  * (The lower bound, 15 minutes before the start, is Smart Guard's general window and is not repeated here.)
  */

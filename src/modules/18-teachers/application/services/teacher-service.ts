@@ -8,11 +8,11 @@ import {
   type UnitOfWork,
 } from '../../../00-shared-kernel/public';
 import type { OutboxService } from '../../../06-domain-events-outbox/public';
-import { initialPasswordFromPhone, normalizePhone, type IdentityService } from '../../../08-identity-core/public';
+import { generateTemporaryPassword, initialPasswordFromPhone, normalizePhone, type IdentityService } from '../../../08-identity-core/public';
 import type { RoleService } from '../../../09-roles-permissions/public';
 import { authorizationError } from '../../../12-authorization-engine/public';
 import type { SchoolLookup } from '../../../16-schools/public';
-import type { ParentLookup } from '../../../17-parents/public';
+import { NO_ACCOUNT_EDITS, type AccountEditRequester, type ParentLookup, type PersonAccountEditGuard } from '../../../17-parents/public';
 import { Teacher } from '../../domain/entities/teacher';
 import { TeacherSchoolLink } from '../../domain/entities/teacher-school-link';
 import { teacherError } from '../../domain/errors/teacher-errors';
@@ -56,16 +56,36 @@ export interface ListOrganizationTeachersInput {
   readonly page: PageRequest;
 }
 
+/** 0.81.0: the name and the phone of a Teacher live on the shared login account (Module 08); see `updateTeacher` for when they may change. */
+export interface UpdateTeacherInput {
+  /** `undefined` = no change; otherwise the corrected personal name (exactly three parts). */
+  readonly name?: unknown;
+  /** `undefined` = no change; otherwise the corrected phone (any accepted format, normalized to E.164; must not belong to another account). */
+  readonly phone?: unknown;
+  /** The verified session (never the request body). Required to change anything; without it the change is refused (fail closed). */
+  readonly requester?: AccountEditRequester;
+}
+
+/** 0.81.0: the result of a manager-initiated password reset. `temporaryPassword` is shown ONCE and never stored in plain text. */
+export interface TeacherPasswordResetResult {
+  readonly teacher: TeacherDto;
+  readonly temporaryPassword: string;
+}
+
 export interface TeacherServiceDeps {
   readonly teachers: TeacherRepository;
   readonly links: TeacherSchoolLinkRepository;
   readonly schools: Pick<SchoolLookup, 'findById'>;
-  readonly identity: Pick<IdentityService, 'findById' | 'findByPhone' | 'createUser'>;
+  readonly identity: Pick<IdentityService, 'findById' | 'findByPhone' | 'createUser'> & Partial<Pick<IdentityService, 'changePhone' | 'correctFullName' | 'resetPassword'>>;
   readonly roles: Pick<RoleService, 'assignRole' | 'hasRole'>;
   /** Read-only: a Parent record of the same account must belong to the same organization (Teacher + Parent on one account). */
   readonly parents: Pick<ParentLookup, 'findByUserId'>;
   /** Groups that depend on a Teacher-to-School relationship (Module 20 supplies the real one; see `teacher-group-dependencies.ts`). */
   readonly groupDependencies: TeacherGroupDependencies;
+  /** 0.81.0: may the requester change this account (the Module 17 port, supplied by the composition root)? Absent = nothing about an account may be changed (fail closed). */
+  readonly accountGuard?: PersonAccountEditGuard;
+  /** 0.81.0: the temporary password of a reset (default: 8 random digits from a secure source). Tests inject a fixed one. */
+  readonly temporaryPassword?: () => string;
   readonly unitOfWork: UnitOfWork;
   readonly outbox: OutboxService;
   readonly clock?: Clock;
@@ -97,6 +117,8 @@ export class TeacherService {
   private readonly roles: TeacherServiceDeps['roles'];
   private readonly parents: TeacherServiceDeps['parents'];
   private readonly groupDependencies: TeacherGroupDependencies;
+  private readonly accountGuard: PersonAccountEditGuard;
+  private readonly temporaryPassword: () => string;
   private readonly unitOfWork: UnitOfWork;
   private readonly outbox: OutboxService;
   private readonly clock: Clock;
@@ -109,6 +131,8 @@ export class TeacherService {
     this.roles = deps.roles;
     this.parents = deps.parents;
     this.groupDependencies = deps.groupDependencies;
+    this.accountGuard = deps.accountGuard ?? NO_ACCOUNT_EDITS;
+    this.temporaryPassword = deps.temporaryPassword ?? (() => generateTemporaryPassword());
     this.unitOfWork = deps.unitOfWork;
     this.outbox = deps.outbox;
     this.clock = deps.clock ?? new SystemClock();
@@ -156,6 +180,51 @@ export class TeacherService {
       const teacher = await this.createTeacher(existingUser.id, organizationId, actorId, t);
       const link = await this.createLink(teacher, school.id, actorId, t);
       return { teacher: await this.toDto(teacher, t), link: toTeacherSchoolLinkDto(link), accountCreated: false };
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------- account corrections (0.81.0)
+
+  /**
+   * 0.81.0 (owner decision of 2026-12-09): corrects the Teacher's personal name and/or phone. Both live on the shared login account (Module 08), so they may change only when the
+   * account holds no role other than PARENT / TEACHER (TEACHER_ACCOUNT_PRIVILEGED) and every school it is linked to (as a Teacher and as a Parent) is one the requester manages
+   * (TEACHER_ACCOUNT_SHARED). A phone of another account is USER_PHONE_ALREADY_EXISTS (never merged); a changed phone revokes every session of the account (Module 10,
+   * PHONE_CHANGED). Nothing to change is TEACHER_UPDATE_EMPTY; unchanged values change nothing. One transaction; the account's own events are audited.
+   */
+  async updateTeacher(teacherId: string, input: UpdateTeacherInput, tx?: TransactionContext): Promise<TeacherDto> {
+    if (input.name === undefined && input.phone === undefined) throw teacherError('TEACHER_UPDATE_EMPTY');
+    const name = input.name === undefined ? undefined : normalizeTeacherName(input.name);
+    const phone = input.phone === undefined ? undefined : normalizePhone(input.phone);
+    return this.inTransaction(tx, async (t) => {
+      const teacher = await this.teachers.lockById(teacherId, t);
+      if (!teacher) throw teacherError('TEACHER_NOT_FOUND');
+      const account = await this.identity.findById(teacher.userId, t);
+      if (!account) throw new Error(`Teacher account ${teacher.userId} is missing`); // data-integrity failure, not a client error
+      const nameChanges = name !== undefined && name !== account.fullName;
+      const phoneChanges = phone !== undefined && phone !== account.phone;
+      if (nameChanges || phoneChanges) {
+        await this.requireEditableAccount(teacher.userId, input.requester, 'NAME_PHONE', t);
+        const identity = this.accountWriter();
+        if (nameChanges) await identity.correctFullName(teacher.userId, name, t);
+        if (phoneChanges) await identity.changePhone(teacher.userId, phone, t);
+      }
+      return this.toDto(teacher, t);
+    });
+  }
+
+  /**
+   * 0.81.0 (replacing "show the password", which is impossible and forbidden by §23): issues a NEW temporary password for the Teacher's account, returned ONCE and stored only as
+   * a hash; the account must change it at the next sign-in and every session is revoked (Module 10, PASSWORD_RESET). Refused for an account that holds a role other than PARENT /
+   * TEACHER (TEACHER_ACCOUNT_PRIVILEGED).
+   */
+  async resetTeacherPassword(teacherId: string, requester: AccountEditRequester | undefined, tx?: TransactionContext): Promise<TeacherPasswordResetResult> {
+    return this.inTransaction(tx, async (t) => {
+      const teacher = await this.teachers.lockById(teacherId, t);
+      if (!teacher) throw teacherError('TEACHER_NOT_FOUND');
+      await this.requireEditableAccount(teacher.userId, requester, 'PASSWORD', t);
+      const temporaryPassword = this.temporaryPassword();
+      await this.accountWriter().resetPassword(teacher.userId, temporaryPassword, t);
+      return { teacher: await this.toDto(teacher, t), temporaryPassword };
     });
   }
 
@@ -292,6 +361,25 @@ export class TeacherService {
     await this.links.insert(link, t);
     await this.outbox.publishFrom(link, t);
     return link;
+  }
+
+  /** 0.81.0: refuses unless the requester may change this account (privileged account: never; name / phone: only an account of the requester's schools alone). */
+  private async requireEditableAccount(userId: string, requester: AccountEditRequester | undefined, what: 'PASSWORD' | 'NAME_PHONE', t: TransactionContext): Promise<void> {
+    if (!requester) throw teacherError('TEACHER_ACCOUNT_PRIVILEGED'); // no verified session: fail closed
+    const assessment = await this.accountGuard.assess(userId, requester, t);
+    if (assessment.privileged) throw teacherError('TEACHER_ACCOUNT_PRIVILEGED');
+    if (what === 'NAME_PHONE' && !assessment.onlyRequesterSchools) throw teacherError('TEACHER_ACCOUNT_SHARED');
+  }
+
+  /** The account writes of Module 08 (wired in production; a composition without them cannot change an account). */
+  private accountWriter(): Pick<IdentityService, 'changePhone' | 'correctFullName' | 'resetPassword'> {
+    const { changePhone, correctFullName, resetPassword } = this.identity;
+    if (!changePhone || !correctFullName || !resetPassword) throw new Error('TeacherService was built without the account writes of Module 08');
+    return {
+      changePhone: changePhone.bind(this.identity),
+      correctFullName: correctFullName.bind(this.identity),
+      resetPassword: resetPassword.bind(this.identity),
+    };
   }
 
   /** Gives an existing, identity-confirmed account the TEACHER role only if it does not hold it. Nothing else about the account changes. */

@@ -21,7 +21,7 @@ describe('Module 19 endpoints conform to their OpenAPI documentation (real respo
     const auth = await login(manager);
     const auth2 = await login(manager2);
     const parent = await t.newParent(school.id, manager.id);
-    const body = (over: Record<string, unknown> = {}) => ({ schoolId: school.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, ...over });
+    const body = (over: Record<string, unknown> = {}) => ({ schoolId: school.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, gender: 'MALE', ...over });
 
     // register
     const created = api.conforms(await request(app).post(STUDENTS).set(auth).send(body()));

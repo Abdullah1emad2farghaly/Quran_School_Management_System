@@ -102,3 +102,6 @@ Approved 2026-11-07/08; details in `docs/SUBSCRIPTIONS.md`. Module 32 consumes M
 ## 0.75.0 additions (owner request 2026-11-30)
 - **School Manager removed** (`SchoolManagerRevoked`, Module 16): the removed manager's account only receives `SCHOOL_MANAGER_REVOKED` (template `school.manager-revoked`: «تمت إزالتك من إدارة المدرسة «{school}».»). Unknown school or no user: nobody. Dedup key `school-manager-revoked:{eventId}`.
 - **Student moved between groups** (Module 20 move, reason now required): the MOVED unassignment carrying `toGroupId` + `moveReason` sends the student's Parent account(s) ONE `GROUP_STUDENT_MOVED` (template `group.student-moved.parent`: student, from group, to group, reason). The assignment completing the move (`fromGroupId`) sends the Parents nothing more. Both groups' Teachers are told as before. A move event published before 0.75.0 (no `toGroupId`) keeps the old two Parent notifications.
+
+## 0.82.0: substitute Teacher
+`ClassSessionSubstituteAssigned` → the substitute Teacher (`session.substitute-assigned`); `ClassSessionSubstituteRemoved` → the removed substitute (`session.substitute-removed`). One notification per event (dedup by event id). The group's Teacher and the parents are not notified.

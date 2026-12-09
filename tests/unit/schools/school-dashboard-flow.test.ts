@@ -55,10 +55,11 @@ async function setup() {
     await t.classSessions.runCycle();
   };
   const sessionOf = (groupId: string) => [...t.sessionRepo.rows.values()].find((s) => s.groupId === groupId)!;
-  /** Delivers the Module 24 events the way the outbox processor does, to the real Module 26 handler. */
+  /** Delivers the Module 24 events the way the outbox processor does, to the real Module 26 handler (the Teacher cancellation), then runs the delayed scan the 0.79.0 job runs (a Teacher with no record 30 minutes after a COMPLETED session ended). */
   const handler = createMarkTeacherAbsentOnSessionEndHandler(() => t.attendance);
   const deliverSessionEvents = async () => {
-    for (const m of t.h.store.messages.filter((x) => x.eventType === 'ClassSessionCompleted' || x.eventType === 'ClassSessionCancelled')) await handler.handle({ eventType: m.eventType, payload: JSON.parse(m.payload) } as never);
+    for (const m of t.h.store.messages.filter((x) => x.eventType === 'ClassSessionCancelled')) await handler.handle({ eventType: m.eventType, payload: JSON.parse(m.payload) } as never);
+    await t.attendance.markTeacherAbsentForSessionsPastWindow({ scheduledEnd: new Date(0), id: '' }, 500);
   };
   return { t, school, manager, t1, t2, gA, gB, gC, a1, a2, a3, b1, b2, c1, view, at, sessionOf, deliverSessionEvents };
 }
@@ -107,14 +108,13 @@ describe('School Manager dashboard over the real sessions, assignments and atten
     expect(d.teacherAttendance).toMatchObject({ present: 1, absent: 0, pending: 1, total: 2 });
     expect(d.studentAttendance).toMatchObject({ present: 1, absent: 1, pending: 3, total: 5 });
 
-    // 12:30 Cairo: B completed. Until the existing automatic rule has PERSISTED the Teacher's absence, B's Teacher is still pending
-    await s.at('10:30');
+    // 12:20 Cairo: B (11:00-12:00) completed 20 minutes ago. The Teacher may still record attendance for 30 minutes (0.79.0), so the delayed scan leaves B's Teacher pending
+    await s.at('10:20');
     d = await s.view();
     expect(d.teacherAttendance).toMatchObject({ absent: 0, pending: 1, total: 2 });
-    await s.deliverSessionEvents(); // Module 26's ClassSessionCompleted handler writes the ABSENT (actor SYSTEM)
+    await s.deliverSessionEvents();
     d = await s.view();
-    expect(d.teacherAttendance).toEqual({ present: 1, absent: 1, pending: 0, total: 2, presentPercentage: 50, absentPercentage: 50 });
-    expect(d.studentAttendance).toMatchObject({ pending: 3, absent: 1, total: 5 }); // B's students: still pending, never absent
+    expect(d.teacherAttendance).toMatchObject({ absent: 0, pending: 1, total: 2 }); // still inside the post-end window: nothing persisted
 
     // 12:50 Cairo: C's session exists (threshold 12:45) and its Teacher cancels it; the existing workflow persists the Teacher's ABSENT. At 13:30 Cairo, after C's start, that ABSENT
     // counts for the Teachers (0.77.2) while C's students stay out of the student figures.
@@ -123,11 +123,14 @@ describe('School Manager dashboard over the real sessions, assignments and atten
     await t.classSessions.cancelSession(s.sessionOf(s.gC.id).id, s.t1.userId, 'ظرف طارئ');
     await s.deliverSessionEvents();
     expect([...t.attendanceRepo.rows.values()].some((r) => r.sessionId === s.sessionOf(s.gC.id).id && r.subjectType === 'TEACHER' && r.status === 'ABSENT')).toBe(true);
-    expect((await s.view()).teacherAttendance).toMatchObject({ absent: 1, total: 2 }); // 12:50: C has not started yet -> its ABSENT is not counted yet
+    expect((await s.view()).teacherAttendance).toMatchObject({ present: 1, absent: 1, pending: 0, total: 2 }); // 12:50: B's window closed at 12:30, so the scan wrote B's Teacher ABSENT; C has not started yet -> its ABSENT is not counted yet
+    // 13:00 Cairo: nothing more to write for B (idempotent)
+    await s.at('11:00');
+    await s.deliverSessionEvents();
     await s.at('11:30');
     d = await s.view();
     expect(d.teacherAttendance).toEqual({ present: 1, absent: 2, pending: 0, total: 3, presentPercentage: 33.33, absentPercentage: 66.67 });
-    expect(d.studentAttendance.total).toBe(5); // c1 (group C) is not counted: C is cancelled
+    expect(d.studentAttendance).toMatchObject({ pending: 3, absent: 1, total: 5 }); // c1 (group C) is not counted: C is cancelled; B's students: still pending, never absent
     expect(d.statistics.groupsWithOpenSession).toBe(0); // C CANCELLED
   });
 

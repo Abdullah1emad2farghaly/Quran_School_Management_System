@@ -73,3 +73,6 @@ Unit: `tests/unit/sessions` (`three-session-model.test.ts` covers the limit, con
 
 ## Entity and user names in the authentication answer (0.72.1)
 Every `AvailableEntity` (in `availableEntities` and `activeEntity`) carries `name`: the organization name, the school name, or the region assignment's administrative unit name (country default language); `null` only if it cannot be read. Login and refresh return `user.fullName` (the account's canonical name, or `null`). Display only: authorization never uses names.
+
+## Revocation on a manager's correction (0.81.0)
+`createRevokeSessionsOnCredentialsResetHandler` revokes every session of an account on `UserPasswordReset` (reason `PASSWORD_RESET`) and `UserPhoneChanged` (new reason `PHONE_CHANGED`, migration `20261209100000-auth-sessions-phone-changed-reason`). Delivery is through the outbox (a few seconds); meanwhile a reset account is already limited to the password change and logout because `mustChangePassword` is read on every request.

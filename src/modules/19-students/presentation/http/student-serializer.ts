@@ -17,6 +17,7 @@ export const serializeStudent = (s: StudentDto) => ({
   parentId: s.parentId,
   fullName: s.fullName,
   nationalId: s.nationalId,
+  gender: s.gender,
   joinDate: s.joinDate,
   status: s.status,
   address: s.address ? serializeAddress(s.address) : null,
@@ -47,6 +48,10 @@ export const serializeStudentHistory = (h: StudentHistoryDto) => ({
   newStatus: h.newStatus,
   previousFullName: h.previousFullName,
   newFullName: h.newFullName,
+  previousGender: h.previousGender,
+  newGender: h.newGender,
   previousJoinDate: h.previousJoinDate,
   newJoinDate: h.newJoinDate,
+  previousNationalId: h.previousNationalId,
+  newNationalId: h.newNationalId,
 });

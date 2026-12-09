@@ -30,7 +30,7 @@ export function createEvaluationFakes(opts: { session?: FakeSessionDto } = {}) {
   const state = {
     session: opts.session ?? fakeSession(),
     guardRejects: undefined as Error | undefined,
-    guardCalls: [] as Array<{ teacherId: string; sessionId: string; gps: unknown; allowAfterEndMinutes?: number }>,
+    guardCalls: [] as Array<{ teacherId: string; sessionId: string; gps: unknown }>,
     lockedSessions: [] as string[],
     /** studentId -> PRESENT / ABSENT. A student that is not here is UNMARKED. */
     attendance: new Map<string, 'PRESENT' | 'ABSENT'>(),
@@ -54,7 +54,7 @@ export function createEvaluationFakes(opts: { session?: FakeSessionDto } = {}) {
       findGroupIdOf: async () => state.session.groupId,
       lockSession: async (id: string) => { state.lockedSessions.push(id); state.onLocked?.(); return getSession(id); },
     },
-    smartGuard: { check: async (input: { teacherId: string; sessionId: string; gps: unknown; allowAfterEndMinutes?: number }) => { state.guardCalls.push(input); if (state.guardRejects) throw state.guardRejects; return { sessionId: input.sessionId, schoolId: 'school-1', groupId: 'group-1', teacherId: input.teacherId }; } },
+    smartGuard: { check: async (input: { teacherId: string; sessionId: string; gps: unknown }) => { state.guardCalls.push(input); if (state.guardRejects) throw state.guardRejects; return { sessionId: input.sessionId, schoolId: 'school-1', groupId: 'group-1', teacherId: input.teacherId }; } },
     teachers: { findByUserId: async (userId: string) => (userId === TEACHER.userId ? { id: TEACHER.teacherId } : undefined) as never },
     groups: {
       listAssignmentHistoryOfStudent: async (studentId: string) => (assigned.get(studentId) ?? []).map((groupId) => ({ groupId, unassignedAt: null })) as never,

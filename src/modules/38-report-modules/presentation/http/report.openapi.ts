@@ -860,6 +860,35 @@ const teacherSchema = s.object(
       ['id', 'name', 'schools'],
       { description: 'The Teacher header: the name and those schools only (no phone number, no address).' },
     ),
+    summary: s.object(
+      {
+        ownSessions: groupAttendanceSchema,
+        substituteSessions: s.object(
+          {
+            total: s.integer({ minimum: 0, description: 'How many sessions the Teacher covered as a substitute in the period (no "of": substitute sessions are not planned).', example: 5 }),
+            groups: s.array(
+              s.object(
+                {
+                  schoolId: s.uuid({ example: SCHOOL_ID }),
+                  schoolName: s.string({ nullable: true, example: 'مدرسة النور' }),
+                  groupId: s.uuid({ example: GROUP_ID }),
+                  groupName: s.string({ nullable: true, example: 'حلقة العصر' }),
+                  sessions: s.integer({ minimum: 1, example: 3 }),
+                },
+                ['schoolId', 'schoolName', 'groupId', 'groupName', 'sessions'],
+              ),
+              { description: 'The covered sessions per group of the authorized schools.' },
+            ),
+          },
+          ['total', 'groups'],
+        ),
+      },
+      ['ownSessions', 'substituteSessions'],
+      {
+        description:
+          "0.82.0: over the WHOLE period (never just the page). `ownSessions`: the Teacher's own attendance in the sessions of the groups they taught: present of total (a session covered by a substitute counts as ABSENT). `substituteSessions`: the sessions they covered as a substitute that a School Manager assigned and did not remove (cancelled sessions not counted), inside the caller's authorized schools only.",
+      },
+    ),
     groups: s.array(
       s.object(
         {
@@ -884,7 +913,7 @@ const teacherSchema = s.object(
       { description: "ONE PAGE of the Teacher's stints in groups of the authorized schools (a group the Teacher left and came back to has one entry per stint). The ONLY paginated part; nothing is combined across groups or schools." },
     ),
   },
-  ['type', 'period', 'generatedAt', 'teacher', 'groups'],
+  ['type', 'period', 'generatedAt', 'teacher', 'summary', 'groups'],
 );
 
 const teacherExample = {
@@ -892,6 +921,10 @@ const teacherExample = {
   period: { kind: 'THIS_MONTH', startDate: '2026-11-01', endDate: '2026-11-18' },
   generatedAt: '2026-11-18T10:00:00.000Z',
   teacher: { id: TEACHER_ID, name: 'محمود حسن علي', schools: [{ id: SCHOOL_ID, name: 'مدرسة النور' }] },
+  summary: {
+    ownSessions: { present: 9, absent: 1, total: 10 },
+    substituteSessions: { total: 3, groups: [{ schoolId: SCHOOL_ID, schoolName: 'مدرسة النور', groupId: '5b2c7e14-0f3a-4d86-9a21-c4e7b1d0f358', groupName: 'حلقة العصر', sessions: 3 }] },
+  },
   groups: [
     {
       groupId: GROUP_ID, groupName: 'حلقة الفجر', schoolId: SCHOOL_ID, schoolName: 'مدرسة النور', learningMode: 'GROUP', taughtFrom: '2026-11-01', taughtTo: '2026-11-18', stillTeaching: true,
@@ -906,7 +939,7 @@ const teacherExample = {
 };
 
 const TEACHER_DESCRIPTION =
-  "The report of ONE Teacher (Master Specification §68), data only, seen ONLY through the caller's authorized schools. `teacher` is the name and the authorized schools the Teacher is currently linked to. `groups` lists, for every stint in which the Teacher taught a group of those schools inside the period (taken from the groups' authoritative history: the first teacher at creation and every TEACHER_CHANGED, never from who owns the group now), the Teacher's own attendance and the GROUP report's figures (roster size, attendance, memorization, revision, evaluation per category, exam counts) for exactly the stint's dates. No score, ranking or comparison between teachers, groups or schools, and no financial datum, is created or shown.";
+  "The report of ONE Teacher (Master Specification §68), data only, seen ONLY through the caller's authorized schools. `teacher` is the name and the authorized schools the Teacher is currently linked to. `groups` lists, for every stint in which the Teacher taught a group of those schools inside the period (taken from the groups' authoritative history: the first teacher at creation and every TEACHER_CHANGED, never from who owns the group now), the Teacher's own attendance and the GROUP report's figures (roster size, attendance, memorization, revision, evaluation per category, exam counts) for exactly the stint's dates. `summary` (0.82.0) gives the Teacher's own sessions (present of total) and the sessions they covered as a substitute. No score, ranking or comparison between teachers, groups or schools, and no financial datum, is created or shown.";
 
 
 const operations: OperationDoc[] = [

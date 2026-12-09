@@ -129,8 +129,53 @@ describe('Module 26 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(await request(app).get(`${ATTENDANCE}/students/not-a-uuid`).set(mAuth)); // 400
   });
 
+  it('0.82.0: assign and remove the substitute Teacher of one session, with their error responses', async () => {
+    const { app, t, login, loginInitial } = await createAttendanceApi();
+    const school = await t.newSchool('مدرسة أ');
+    const school2 = await t.newSchool('مدرسة ب');
+    const manager = await t.newSchoolManager(school.id);
+    const manager2 = await t.newSchoolManager(school2.id);
+    const mAuth = await login(manager);
+    const m2Auth = await login(manager2);
+    const teacher = await t.newTeacher(school.id, manager.id);
+    const substitute = await t.newTeacher(school.id, manager.id, 'سعيد محمود علي');
+    const group = await t.newGroup(school.id, manager.id, { teacherId: teacher.id });
+    await t.schedules.addSlot(group.id, { dayOfWeek: 'MONDAY', startTime: '18:00', endTime: '19:00' }, manager.id);
+    const tAuth = await loginInitial((await t.h.identity.findById(teacher.userId))!.phone);
+    t.sessionClock.set(THRESHOLD);
+    await t.classSessions.generateDueSessions();
+    const sessionId = [...t.sessionRepo.rows.keys()][0]!;
+    t.sessionClock.set(IN_WINDOW);
+    const assign = `${ATTENDANCE}/sessions/${sessionId}/substitute`;
+    const remove = `${ATTENDANCE}/sessions/${sessionId}/substitute/remove`;
+
+    api.conforms(await request(app).post(assign).set(mAuth).send({})); // 400 teacherId missing
+    api.conforms(await request(app).post(assign).set(mAuth).send({ teacherId: 'not-a-uuid' })); // 400
+    api.conforms(await request(app).post(assign).send({ teacherId: substitute.id })); // 401
+    api.conforms(await request(app).post(assign).set(tAuth).send({ teacherId: substitute.id })); // 403 a Teacher
+    api.conforms(await request(app).post(assign).set(m2Auth).send({ teacherId: substitute.id })); // 403 another school
+    api.conforms(await request(app).post(`${ATTENDANCE}/sessions/${UNKNOWN}/substitute`).set(mAuth).send({ teacherId: substitute.id })); // 404
+    expect(api.conforms(await request(app).post(assign).set(mAuth).send({ teacherId: teacher.id })).body.error.code).toBe('CLASS_SESSION_SUBSTITUTE_NOT_ELIGIBLE'); // 422
+    expect(api.conforms(await request(app).post(remove).set(mAuth).send({})).body.error.code).toBe('CLASS_SESSION_NO_SUBSTITUTE'); // 422
+    const assigned = api.conforms(await request(app).post(assign).set(mAuth).send({ teacherId: substitute.id, reason: 'المعلم لم يحضر' }));
+    expect(assigned.status).toBe(200);
+    expect(assigned.body.data).toMatchObject({ groupTeacherId: teacher.id, substituteTeacherId: substitute.id, groupTeacherAttendance: { status: 'ABSENT' } });
+    expect(api.conforms(await request(app).post(assign).set(mAuth).send({ teacherId: substitute.id })).body.error.code).toBe('CLASS_SESSION_SUBSTITUTE_ALREADY_ASSIGNED'); // 409
+    const read = api.conforms(await request(app).get(`${ATTENDANCE}/sessions/${sessionId}`).set(mAuth));
+    expect(read.body.data.substituteTeacherId).toBe(substitute.id);
+    expect(api.conforms(await request(app).put(`${ATTENDANCE}/sessions/${sessionId}/teacher`).set(mAuth).send({ status: 'PRESENT', reason: 'x' })).body.error.code).toBe('ATTENDANCE_SUBSTITUTE_ACTIVE'); // 409
+    api.conforms(await request(app).post(remove).set(tAuth).send({})); // 403
+    api.conforms(await request(app).post(remove).send({})); // 401
+    const removed = api.conforms(await request(app).post(remove).set(mAuth).send({ reason: 'حضر المعلم متأخرًا' }));
+    expect(removed.status).toBe(200);
+    expect(removed.body.data).toMatchObject({ substituteTeacherId: null, groupTeacherAttendance: { status: 'PRESENT' } });
+    t.sessionClock.set(new Date('2026-11-02T17:31:00Z')); // 31 minutes after the end
+    expect(api.conforms(await request(app).post(assign).set(mAuth).send({ teacherId: substitute.id })).body.error.code).toBe('CLASS_SESSION_SUBSTITUTE_WINDOW_CLOSED');
+  });
+
   it('exercised every documented operation of Module 26', () => {
-    expect(api.operationCount('26')).toBe(6);
+    // 6 + `POST /sessions/{id}/substitute` and `POST /sessions/{id}/substitute/remove` (0.82.0).
+    expect(api.operationCount('26')).toBe(8);
     api.assertAllExercised('26');
   });
 });

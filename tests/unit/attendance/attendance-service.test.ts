@@ -258,26 +258,34 @@ describe('reads', () => {
   });
 });
 
-describe('the ONE automatic rule: a Teacher who did not check in by the end of the session, or who cancels it, is ABSENT (recorded by the system)', () => {
+describe('the ONE automatic rule: a Teacher who did not check in 30 minutes after the end of the session, or who cancels it, is ABSENT (recorded by the system)', () => {
   const payload = (over: Record<string, unknown> = {}) => ({ sessionId: 'session-1', schoolId: 'school-1', groupId: 'group-1', teacherId: TEACHER.teacherId, occurrenceDate: '2026-11-02', scheduledStart: '2026-11-02T16:00:00.000Z', ...over });
   const event = (eventType: string, over: Record<string, unknown> = {}) => ({ eventType, payload: payload(over), occurredAt: at('2026-11-02T17:00:00Z') }) as unknown as DomainEvent;
   const handlerOf = (t: ReturnType<typeof createAttendanceFakes>) => createMarkTeacherAbsentOnSessionEndHandler(() => t.service);
   const teacherRecord = (t: ReturnType<typeof createAttendanceFakes>) => [...t.repo.rows.values()].find((r) => r.subjectType === 'TEACHER');
+  const ZERO = { scheduledEnd: new Date(0), id: '' };
+  const ENDED = { id: 'session-1', schoolId: 'school-1', groupId: 'group-1', teacherId: TEACHER.teacherId, occurrenceDate: '2026-11-02', scheduledStart: at('2026-11-02T16:00:00Z'), scheduledEnd: at('2026-11-02T17:00:00Z') };
+  /** The delayed half of the rule (0.79.0): the COMPLETED session is picked up only once its 30-minute post-end window has passed (default: exactly then). */
+  const sweep = (t: ReturnType<typeof createAttendanceFakes>, now = '2026-11-02T17:30:00Z') => {
+    t.state.ended = [ENDED];
+    t.clock.set(at(now));
+    return t.service.markTeacherAbsentForSessionsPastWindow(ZERO, 50);
+  };
 
-  it('session COMPLETED and no record: the Teacher is ABSENT, recorded by the SYSTEM with AttendanceRecorded', async () => {
+  it('session COMPLETED, 30 minutes after its end, and no record: the Teacher is ABSENT, recorded by the SYSTEM with AttendanceRecorded', async () => {
     const t = createAttendanceFakes();
-    t.clock.set(at('2026-11-02T17:00:00Z'));
-    await handlerOf(t).handle(event('ClassSessionCompleted'));
+    const result = await sweep(t);
+    expect(result).toMatchObject({ processed: 1, recorded: 1, failed: 0 });
     expect(teacherRecord(t)).toMatchObject({ subjectId: TEACHER.teacherId, status: 'ABSENT', recordedBy: SYSTEM_ACTOR_ID, recordedByRole: 'SYSTEM', updatedByRole: 'SYSTEM', occurrenceDate: '2026-11-02' });
     expect(t.types()).toEqual(['AttendanceRecorded']);
     expect(t.events[0]!.payload).toMatchObject({ subjectType: 'TEACHER', status: 'ABSENT', actorUserId: SYSTEM_ACTOR_ID, actorRole: 'SYSTEM' });
     expect(t.repo.corrections).toHaveLength(0);
   });
 
-  it('is idempotent: the same event delivered twice creates one record and one event', async () => {
+  it('is idempotent: scanning the same session twice creates one record and one event', async () => {
     const t = createAttendanceFakes();
-    await handlerOf(t).handle(event('ClassSessionCompleted'));
-    await handlerOf(t).handle(event('ClassSessionCompleted'));
+    await sweep(t);
+    await sweep(t);
     expect(t.repo.rows.size).toBe(1);
     expect(t.types()).toEqual(['AttendanceRecorded']);
   });
@@ -286,14 +294,14 @@ describe('the ONE automatic rule: a Teacher who did not check in by the end of t
     const present = createAttendanceFakes();
     await present.service.checkInTeacher('session-1', TEACHER.userId, { gps: GPS });
     present.events.length = 0;
-    await handlerOf(present).handle(event('ClassSessionCompleted'));
+    await sweep(present);
     expect(teacherRecord(present)).toMatchObject({ status: 'PRESENT', recordedByRole: 'TEACHER' });
     expect(present.events).toHaveLength(0);
     expect(present.repo.corrections).toHaveLength(0);
     const absent = createAttendanceFakes();
     await absent.service.setTeacherAttendanceByManager('session-1', MANAGER, { status: 'ABSENT' });
     absent.events.length = 0;
-    await handlerOf(absent).handle(event('ClassSessionCompleted'));
+    await sweep(absent);
     expect(teacherRecord(absent)).toMatchObject({ status: 'ABSENT', recordedByRole: 'SCHOOL_MANAGER' });
     expect(absent.events).toHaveLength(0);
   });
@@ -330,7 +338,7 @@ describe('the ONE automatic rule: a Teacher who did not check in by the end of t
 
   it('STUDENTS are never marked automatically: only the Teacher\'s record exists after completion', async () => {
     const t = createAttendanceFakes();
-    await handlerOf(t).handle(event('ClassSessionCompleted'));
+    await sweep(t);
     expect([...t.repo.rows.values()].map((r) => r.subjectType)).toEqual(['TEACHER']);
   });
 
@@ -338,15 +346,16 @@ describe('the ONE automatic rule: a Teacher who did not check in by the end of t
     const t = createAttendanceFakes();
     await handlerOf(t).handle(event('ClassSessionStarted'));
     await handlerOf(t).handle(event('ClassSessionCreated'));
-    await handlerOf(t).handle({ eventType: 'ClassSessionCompleted', payload: { sessionId: 'session-1' }, occurredAt: at('2026-11-02T17:00:00Z') } as unknown as DomainEvent);
-    await handlerOf(t).handle({ eventType: 'ClassSessionCompleted', payload: null, occurredAt: at('2026-11-02T17:00:00Z') } as unknown as DomainEvent);
+    await handlerOf(t).handle(event('ClassSessionCompleted')); // no longer handled by the event: the delayed scan does it (0.79.0)
+    await handlerOf(t).handle({ eventType: 'ClassSessionCancelled', payload: { sessionId: 'session-1' }, occurredAt: at('2026-11-02T17:00:00Z') } as unknown as DomainEvent);
+    await handlerOf(t).handle({ eventType: 'ClassSessionCancelled', payload: null, occurredAt: at('2026-11-02T17:00:00Z') } as unknown as DomainEvent);
     expect(t.repo.rows.size).toBe(0);
-    expect(handlerOf(t).eventTypes).toEqual(['ClassSessionCompleted', 'ClassSessionCancelled']);
+    expect(handlerOf(t).eventTypes).toEqual(['ClassSessionCancelled']);
   });
 
   it('after completion the School Manager can still correct the automatic ABSENT to PRESENT (reason required, history kept); after a Teacher cancellation nobody can (no attendance for a cancelled session)', async () => {
     const done = createAttendanceFakes();
-    await handlerOf(done).handle(event('ClassSessionCompleted'));
+    await sweep(done);
     await refused(done.service.setTeacherAttendanceByManager('session-1', MANAGER, { status: 'PRESENT' }), 'ATTENDANCE_CORRECTION_REASON_REQUIRED');
     const fixed = await done.service.setTeacherAttendanceByManager('session-1', MANAGER, { status: 'PRESENT', reason: 'كان حاضرًا ونسي التسجيل' });
     expect(fixed.results[0]).toMatchObject({ outcome: 'CORRECTED', record: { status: 'PRESENT', updatedByRole: 'SCHOOL_MANAGER' } });
@@ -358,7 +367,7 @@ describe('the ONE automatic rule: a Teacher who did not check in by the end of t
   });
 
   it('a racing check-in that wins the insert is respected at completion (retry sees PRESENT) and overridden at a Teacher cancellation', async () => {
-    for (const [type, extra, expected] of [['ClassSessionCompleted', {}, 'PRESENT'], ['ClassSessionCancelled', { cancelSource: 'TEACHER' }, 'ABSENT']] as const) {
+    for (const [type, extra, expected] of [['SWEEP', {}, 'PRESENT'], ['ClassSessionCancelled', { cancelSource: 'TEACHER' }, 'ABSENT']] as const) {
       const t = createAttendanceFakes();
       const repo = t.repo as InMemoryAttendanceRepository;
       const original = repo.insertIfAbsent.bind(repo);
@@ -371,9 +380,67 @@ describe('the ONE automatic rule: a Teacher who did not check in by the end of t
         }
         return original(record, tx);
       };
-      await handlerOf(t).handle(event(type, extra));
+      if (type === 'SWEEP') await sweep(t);
+      else await handlerOf(t).handle(event(type, extra));
       expect(t.repo.rows.size).toBe(1);
       expect(teacherRecord(t)!.status).toBe(expected);
     }
+  });
+});
+
+describe('the delayed Teacher ABSENT (0.79.0): nothing is recorded while the 30-minute post-end window is open', () => {
+  const ZERO = { scheduledEnd: new Date(0), id: '' };
+  const row = (id: string, end: string, over: Record<string, unknown> = {}) => ({ id, schoolId: 'school-1', groupId: 'group-1', teacherId: TEACHER.teacherId, occurrenceDate: '2026-11-02', scheduledStart: at('2026-11-02T16:00:00Z'), scheduledEnd: at(end), ...over });
+
+  it('a session that ended less than 30 minutes ago is NOT picked up; exactly 30 minutes after the end it is', async () => {
+    const t = createAttendanceFakes();
+    t.state.ended = [row('session-1', '2026-11-02T17:00:00Z')];
+    t.clock.set(at('2026-11-02T17:29:59.999Z'));
+    expect(await t.service.markTeacherAbsentForSessionsPastWindow(ZERO, 50)).toMatchObject({ processed: 0, recorded: 0 });
+    expect(t.repo.rows.size).toBe(0);
+    t.clock.set(at('2026-11-02T17:30:00Z'));
+    expect(await t.service.markTeacherAbsentForSessionsPastWindow(ZERO, 50)).toMatchObject({ processed: 1, recorded: 1 });
+    expect(t.repo.rows.size).toBe(1);
+  });
+
+  it('a Teacher who checks in during the post-end window (real Smart Guard) is PRESENT and the later scan leaves it alone', async () => {
+    const t = createAttendanceFakes();
+    t.clock.set(at('2026-11-02T17:10:00Z'));
+    await t.service.checkInTeacher('session-1', TEACHER.userId, { gps: GPS });
+    t.events.length = 0;
+    t.state.ended = [row('session-1', '2026-11-02T17:00:00Z')];
+    t.clock.set(at('2026-11-02T17:30:00Z'));
+    expect(await t.service.markTeacherAbsentForSessionsPastWindow(ZERO, 50)).toMatchObject({ processed: 1, recorded: 0 });
+    expect([...t.repo.rows.values()][0]).toMatchObject({ status: 'PRESENT', recordedByRole: 'TEACHER' });
+    expect(t.events).toHaveLength(0);
+  });
+
+  it('pages in (scheduled end, id) order: the cursor moves past what was handled and `more` tells the caller to continue', async () => {
+    const t = createAttendanceFakes();
+    t.state.ended = [row('b', '2026-11-02T17:00:00Z', { teacherId: 'teacher-b' }), row('a', '2026-11-02T17:00:00Z', { teacherId: 'teacher-a' }), row('c', '2026-11-02T18:00:00Z', { teacherId: 'teacher-c' })];
+    t.clock.set(at('2026-11-02T19:00:00Z'));
+    const first = await t.service.markTeacherAbsentForSessionsPastWindow(ZERO, 2);
+    expect(first).toMatchObject({ processed: 2, more: true, cursor: { id: 'b' } });
+    const second = await t.service.markTeacherAbsentForSessionsPastWindow(first.cursor, 2);
+    expect(second).toMatchObject({ processed: 1, more: false, cursor: { id: 'c' } });
+    expect(await t.service.markTeacherAbsentForSessionsPastWindow(second.cursor, 2)).toMatchObject({ processed: 0, more: false });
+  });
+
+  it('stops at the first failure without moving the cursor past it, so the next call retries it', async () => {
+    const t = createAttendanceFakes();
+    t.state.ended = [row('a', '2026-11-02T17:00:00Z'), row('b', '2026-11-02T17:05:00Z')];
+    t.clock.set(at('2026-11-02T19:00:00Z'));
+    const repo = t.repo as InMemoryAttendanceRepository;
+    const original = repo.insertIfAbsent.bind(repo);
+    let calls = 0;
+    repo.insertIfAbsent = async (record, tx) => {
+      calls += 1;
+      if (calls === 2) throw new Error('database unavailable');
+      return original(record, tx);
+    };
+    const first = await t.service.markTeacherAbsentForSessionsPastWindow(ZERO, 50);
+    expect(first).toMatchObject({ processed: 1, failed: 1, cursor: { id: 'a' } });
+    const retry = await t.service.markTeacherAbsentForSessionsPastWindow(first.cursor, 50);
+    expect(retry).toMatchObject({ processed: 1, failed: 0, cursor: { id: 'b' } });
   });
 });

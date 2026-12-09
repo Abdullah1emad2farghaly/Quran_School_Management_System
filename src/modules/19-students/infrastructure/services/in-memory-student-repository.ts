@@ -17,8 +17,9 @@ export class InMemoryStudentRepository implements StudentRepository {
     const row = this.rows.get(student.id);
     if (!row || row.version !== student.version) throw studentError('STUDENT_CONCURRENT_MODIFICATION');
     const s = student.snapshot;
-    // Same columns as the SQL update: the parent, the school and the National ID never change.
-    this.rows.set(student.id, { ...row, fullName: s.fullName, joinDate: s.joinDate, status: s.status, updatedAt: s.updatedAt, version: row.version + 1 });
+    // Same columns as the SQL update: the parent and the school never change; the National ID can be corrected (0.81.0) and stays unique (the unique index).
+    for (const other of this.rows.values()) if (other.id !== student.id && other.nationalId === s.nationalId) throw studentError('STUDENT_NATIONAL_ID_CONFLICT');
+    this.rows.set(student.id, { ...row, fullName: s.fullName, nationalId: s.nationalId, gender: s.gender, joinDate: s.joinDate, status: s.status, updatedAt: s.updatedAt, version: row.version + 1 });
   }
   async insertHistory(entries: readonly StudentHistoryEntry[], _tx: TransactionContext): Promise<void> {
     this.history.push(...entries.map((e) => ({ ...e })));

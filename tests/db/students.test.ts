@@ -192,7 +192,7 @@ describe('students schema (migration create-students)', () => {
   it('keeps the history in insertion order (seq) and refuses to delete a student that has history', async () => {
     await withFixture(async ({ q, fails, students, newParent, school, manager, tx }) => {
       const parent = await newParent(school.id);
-      const s = await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, nationalId: nationalIdOf() }, manager, tx);
+      const s = await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, gender: 'MALE', nationalId: nationalIdOf() }, manager, tx);
       await students.deactivateStudent(s.id, 'سبب', manager, tx);
       await students.reactivateStudent(s.id, null, manager, tx);
       const rows = await q<{ action: string; new_status: string | null }>(`SELECT action, new_status FROM student_history WHERE student_id = :id ORDER BY seq`, { id: s.id });
@@ -206,7 +206,7 @@ describe('StudentService against the real database', () => {
   it('registers, reads back a business-date join date, derives the address, and publishes StudentRegistered', async () => {
     await withFixture(async ({ q, students, newParent, school, manager, tx }) => {
       const parent = await newParent(school.id);
-      const s = await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, nationalId: nationalIdOf(), joinDate: '2026-09-01' }, manager, tx);
+      const s = await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, gender: 'MALE', nationalId: nationalIdOf(), joinDate: '2026-09-01' }, manager, tx);
       expect(s).toMatchObject({ status: 'ACTIVE', joinDate: '2026-09-01', fullName: NAME, address: { villageName: 'برمشا' } });
       expect((await students.getStudent(s.id, tx)).joinDate).toBe('2026-09-01');
       const events = await q<{ eventType: string }>(`SELECT event_type AS eventType FROM outbox_messages WHERE aggregate_id = :id`, { id: s.id });
@@ -218,10 +218,10 @@ describe('StudentService against the real database', () => {
     await withFixture(async ({ q, students, studentRepo, newParent, school, school2, manager, tx }) => {
       const parent = await newParent(school.id);
       const nid = nationalIdOf();
-      const first = await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, nationalId: nid }, manager, tx);
-      expect(await codeOf(students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, nationalId: nid }, manager, tx))).toBe('STUDENT_NATIONAL_ID_CONFLICT');
+      const first = await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, gender: 'MALE', nationalId: nid }, manager, tx);
+      expect(await codeOf(students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, gender: 'MALE', nationalId: nid }, manager, tx))).toBe('STUDENT_NATIONAL_ID_CONFLICT');
       // Bypass the application check: the repository maps the database error to the same code.
-      const twin = Student.register({ schoolId: school2.id, organizationId: first.organizationId, parentId: parent.id, fullName: NAME, nationalId: nid, joinDate: '2026-09-01', createdBy: manager, clock: new SystemClock() });
+      const twin = Student.register({ schoolId: school2.id, organizationId: first.organizationId, parentId: parent.id, fullName: NAME, gender: 'MALE', nationalId: nid, joinDate: '2026-09-01', createdBy: manager, clock: new SystemClock() });
       expect(await codeOf(studentRepo.insert(twin, tx))).toBe('STUDENT_NATIONAL_ID_CONFLICT');
       expect((await q<{ n: number }>(`SELECT COUNT(*) AS n FROM students WHERE national_id = :nid`, { nid }))[0]!.n).toBe(1);
       expect((await q<{ school_id: string }>(`SELECT school_id FROM students WHERE national_id = :nid`, { nid }))[0]!.school_id).toBe(school.id);
@@ -232,7 +232,7 @@ describe('StudentService against the real database', () => {
     await withFixture(async ({ q, students, newParent, school, manager, tx }) => {
       const parent = await newParent(school.id);
       const nid = nationalIdOf();
-      const s = await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, nationalId: nid, joinDate: '2026-09-01' }, manager, tx);
+      const s = await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, gender: 'MALE', nationalId: nid, joinDate: '2026-09-01' }, manager, tx);
       await students.updateStudent(s.id, { joinDate: '2026-09-15', fullName: 'يوسف أحمد محمد' }, manager, tx);
       await students.deactivateStudent(s.id, 'سبب', manager, tx);
       await students.archiveStudent(s.id, null, manager, tx);
@@ -249,14 +249,14 @@ describe('StudentService against the real database', () => {
   it('the Module 17 unlink guard (locking count) blocks the unlink in every status, and an unlinked Parent cannot get a new student', async () => {
     await withFixture(async ({ students, parents, newParent, school, manager, tx }) => {
       const parent = await newParent(school.id);
-      const s = await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, nationalId: nationalIdOf() }, manager, tx);
+      const s = await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, gender: 'MALE', nationalId: nationalIdOf() }, manager, tx);
       expect(await students.countStudentsOfParentInSchool(parent.id, school.id, tx)).toBe(1);
       expect(await codeOf(parents.removeSchoolLink(parent.id, school.id, manager, tx))).toBe('PARENT_HAS_STUDENTS_IN_SCHOOL');
       await students.archiveStudent(s.id, null, manager, tx);
       expect(await codeOf(parents.removeSchoolLink(parent.id, school.id, manager, tx))).toBe('PARENT_HAS_STUDENTS_IN_SCHOOL');
       const lone = await newParent(school.id, 'سعيد حسن محمود');
       await parents.removeSchoolLink(lone.id, school.id, manager, tx);
-      expect(await codeOf(students.registerStudent({ schoolId: school.id, parentId: lone.id, fullName: 'علي سعيد حسن', nationalId: nationalIdOf() }, manager, tx))).toBe('STUDENT_PARENT_NOT_LINKED_TO_SCHOOL');
+      expect(await codeOf(students.registerStudent({ schoolId: school.id, parentId: lone.id, fullName: 'علي سعيد حسن', gender: 'MALE', nationalId: nationalIdOf() }, manager, tx))).toBe('STUDENT_PARENT_NOT_LINKED_TO_SCHOOL');
     });
   });
 
@@ -264,9 +264,9 @@ describe('StudentService against the real database', () => {
     await withFixture(async ({ q, students, newParent, school, manager, tx }) => {
       const parent = await newParent(school.id);
       const nid = nationalIdOf();
-      await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, nationalId: nid }, manager, tx);
+      await students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: NAME, gender: 'MALE', nationalId: nid }, manager, tx);
       const before = (await q<{ n: number }>(`SELECT (SELECT COUNT(*) FROM students) + (SELECT COUNT(*) FROM student_history) AS n`))[0]!.n;
-      expect(await codeOf(students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: 'عمر خالد محمد', nationalId: nationalIdOf() }, manager, tx))).toBe('STUDENT_NAME_PARENT_MISMATCH');
+      expect(await codeOf(students.registerStudent({ schoolId: school.id, parentId: parent.id, fullName: 'عمر خالد محمد', gender: 'MALE', nationalId: nationalIdOf() }, manager, tx))).toBe('STUDENT_NAME_PARENT_MISMATCH');
       expect((await q<{ n: number }>(`SELECT (SELECT COUNT(*) FROM students) + (SELECT COUNT(*) FROM student_history) AS n`))[0]!.n).toBe(before);
     });
   });

@@ -13,6 +13,7 @@ import { getParentService } from './parents';
 import { getRoleService } from './roles';
 import { getGroupService } from './groups';
 import { getSchoolManagementAccess, getSchoolService } from './schools';
+import { getPersonAccountEditGuard } from './person-account-edit-guard';
 
 let service: TeacherService | undefined;
 
@@ -36,6 +37,8 @@ export function getTeacherService(): TeacherService {
         countGroupsOfTeacherInSchool: (teacherId, schoolId, tx) => getGroupService().countGroupsOfTeacherInSchool(teacherId, schoolId, tx),
         countGroupsOfTeachersInSchool: (teacherIds, schoolId, tx) => getGroupService().countGroupsOfTeachersInSchool(teacherIds, schoolId, tx),
       },
+      // 0.81.0: may a manager change this account (name / phone / password)? Reached lazily: the guard reads Parents AND Teachers.
+      accountGuard: { assess: (userId, requester, tx) => getPersonAccountEditGuard().assess(userId, requester, tx) },
       unitOfWork: getUnitOfWork(),
       outbox: getOutboxService(),
       clock: new SystemClock(),

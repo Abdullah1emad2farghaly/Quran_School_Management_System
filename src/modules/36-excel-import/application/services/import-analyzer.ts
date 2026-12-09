@@ -22,7 +22,7 @@ import {
 } from '../../domain/entities/import-types';
 import { ImportIssueCodes } from '../../domain/errors/import-errors';
 import { COLUMN_BY_KEY, type ImportColumnKey, type ImportLanguage } from '../../domain/value-objects/import-columns';
-import { parseLearningMode, parseProgression, parseStartingSurah } from '../../domain/value-objects/option-values';
+import { parseGender, parseLearningMode, parseProgression, parseStartingSurah } from '../../domain/value-objects/option-values';
 import { DAY_LABELS, describeSlots, parseScheduleCell } from '../../domain/value-objects/schedule-cell';
 import type { ImportDirectory } from '../ports/import-directory';
 
@@ -47,6 +47,7 @@ interface Draft {
   readonly issues: ImportIssue[];
   studentName?: string;
   nationalId?: string;
+  gender?: 'MALE' | 'FEMALE';
   parentName?: string;
   parentPhone?: string;
   parentAddress?: string;
@@ -133,6 +134,11 @@ export async function analyzeImport(input: AnalyzeInput): Promise<AnalyzeResult>
   for (const d of drafts) {
     d.studentName = check(d, 'studentName', (t) => normalizeStudentName(t));
     d.nationalId = check(d, 'studentNationalId', (t) => normalizeNationalId(t));
+    d.gender = check(d, 'studentGender', (t) => {
+      const v = parseGender(t);
+      if (!v) throw new AppError(ImportIssueCodes.EXCEL_IMPORT_INVALID_GENDER, 'VALIDATION', undefined, { value: t });
+      return v;
+    });
     d.parentName = check(d, 'parentName', (t) => normalizeParentName(t));
     d.parentPhone = check(d, 'parentPhone', (t) => normalizePhone(t));
     d.groupName = check(d, 'groupName', (t) => normalizeGroupName(t));
@@ -404,7 +410,7 @@ export async function analyzeImport(input: AnalyzeInput): Promise<AnalyzeResult>
   const rows: AnalyzedRow[] = drafts.map((d) => ({
     rowNumber: d.row.rowNumber,
     status: statusOf(d.issues),
-    student: { name: d.studentName ?? d.row.studentName, nationalId: d.nationalId ?? d.row.studentNationalId, decision: d.studentDecision },
+    student: { name: d.studentName ?? d.row.studentName, nationalId: d.nationalId ?? d.row.studentNationalId, gender: d.gender ?? null, decision: d.studentDecision },
     parent: { name: d.parentName ?? d.row.parentName, phone: d.parentPhone ?? d.row.parentPhone, address: d.parentAddress ?? d.row.parentAddress, decision: d.parentDecision },
     teacher: { name: d.teacherName ?? d.row.teacherName, phone: d.teacherPhone ?? d.row.teacherPhone, decision: d.teacherDecision },
     group: {
@@ -451,11 +457,12 @@ export async function analyzeImport(input: AnalyzeInput): Promise<AnalyzeResult>
 
   const plan: PlannedRow[] = [];
   for (const d of drafts) {
-    if (d.studentName && d.nationalId && d.parentName && d.parentPhone && d.parentAddress && d.groupName && d.teacherName && d.teacherPhone && d.learningMode && d.progression && d.startingSurah !== undefined && d.scheduleValid) {
+    if (d.studentName && d.nationalId && d.gender && d.parentName && d.parentPhone && d.parentAddress && d.groupName && d.teacherName && d.teacherPhone && d.learningMode && d.progression && d.startingSurah !== undefined && d.scheduleValid) {
       plan.push({
         rowNumber: d.row.rowNumber,
         studentName: d.studentName,
         nationalId: d.nationalId,
+        gender: d.gender,
         parentName: d.parentName,
         parentPhone: d.parentPhone,
         parentAddress: d.parentAddress,

@@ -14,6 +14,7 @@ import type { ParentLookup, ParentSchoolLinkLocker } from '../../../17-parents/p
 import type { SchoolLookup } from '../../../16-schools/public';
 import { Student } from '../../domain/entities/student';
 import { studentError } from '../../domain/errors/student-errors';
+import { normalizeStudentGender } from '../../domain/value-objects/student-gender';
 import { normalizeNationalId } from '../../domain/value-objects/student-national-id';
 import { normalizeReason, normalizeStudentName, studentNameMatchesParent } from '../../domain/value-objects/student-name';
 import { LIFECYCLE, type StudentLifecycleAction, type StudentStatus } from '../../domain/value-objects/student-status';
@@ -27,14 +28,21 @@ export interface RegisterStudentInput {
   readonly fullName: unknown;
   /** Exactly 14 digits, unique across the whole system. */
   readonly nationalId: unknown;
+  /** REQUIRED (0.80.0): `MALE` or `FEMALE`. */
+  readonly gender: unknown;
   /** YYYY-MM-DD. Optional: defaults to today's business date (Africa/Cairo). */
   readonly joinDate?: unknown;
 }
 
-/** V1: only the name and the join date can be corrected. The Parent, the school and the National ID never change. */
+/** V1: only the name, the gender and the join date can be corrected. The Parent, the school and the National ID never change. */
 export interface UpdateStudentInput {
   readonly fullName?: unknown;
+  readonly gender?: unknown;
   readonly joinDate?: unknown;
+  /** 0.81.0: a corrected National ID (14 digits, unique in the whole system); a change needs `reason`. */
+  readonly nationalId?: unknown;
+  /** 0.81.0: why the details were corrected (required when the National ID changes; kept in the history row). */
+  readonly reason?: unknown;
 }
 
 export interface ListStudentsInput {
@@ -58,7 +66,7 @@ export interface StudentServiceDeps {
  *
  * It does NOT authorize its callers: routes use the Authorization Engine (`students.*` permissions, see student-authorization.ts) before they
  * call it. What it enforces itself are the business rules:
- *  - a Student is a business entity only (no login, no password, no session) with EXACTLY ONE Parent, one school, a name, a National ID, a
+ *  - a Student is a business entity only (no login, no password, no session) with EXACTLY ONE Parent, one school, a name, a gender (MALE / FEMALE), a National ID, a
  *    join date and a lifecycle status; the group belongs to Module 20 and the address is derived from the Parent at read time;
  *  - registration needs an ACTIVE school and a Parent of the SAME organization that is actively linked to that school (the link row is locked,
  *    so a concurrent unlink cannot slip past); the name has at least three parts and its second and third parts are the Parent's first and
@@ -91,6 +99,7 @@ export class StudentService {
     // Input that needs no database is validated first (fail fast, no transaction opened for a malformed request).
     const fullName = normalizeStudentName(input.fullName);
     const nationalId = normalizeNationalId(input.nationalId);
+    const gender = normalizeStudentGender(input.gender);
     const joinDate = input.joinDate === undefined || input.joinDate === null ? businessDateOf(this.clock.now()) : this.requireJoinDate(input.joinDate);
 
     return this.inTransaction(tx, async (t) => {
@@ -113,6 +122,7 @@ export class StudentService {
         parentId: parent.id,
         fullName,
         nationalId,
+        gender,
         joinDate,
         createdBy: actorId,
         clock: this.clock,
@@ -204,13 +214,16 @@ export class StudentService {
   // ---------------------------------------------------------------------------------------------- update
 
   /**
-   * Corrects the name and/or the join date. An unchanged value changes nothing and records nothing; an ARCHIVED student is read-only.
+   * Corrects the name, the gender and/or the join date (the gender also SETS it for a student registered before 0.80.0 that has none). An unchanged value changes nothing and records nothing; an ARCHIVED student is read-only.
    * A new name must still have at least three parts and still carry the Parent's first and second names as its second and third parts.
    */
   async updateStudent(studentId: string, input: UpdateStudentInput, actorId: string, tx?: TransactionContext): Promise<StudentDto> {
-    if (input.fullName === undefined && input.joinDate === undefined) throw studentError('STUDENT_UPDATE_EMPTY');
+    if (input.fullName === undefined && input.gender === undefined && input.joinDate === undefined && input.nationalId === undefined) throw studentError('STUDENT_UPDATE_EMPTY');
     const fullName = input.fullName === undefined ? undefined : normalizeStudentName(input.fullName);
+    const gender = input.gender === undefined ? undefined : normalizeStudentGender(input.gender);
     const joinDate = input.joinDate === undefined ? undefined : this.requireJoinDate(input.joinDate);
+    const nationalId = input.nationalId === undefined ? undefined : normalizeNationalId(input.nationalId);
+    const reason = normalizeReason(input.reason);
 
     return this.inTransaction(tx, async (t) => {
       const student = await this.students.lockById(studentId, t);
@@ -221,7 +234,12 @@ export class StudentService {
         if (!parent) throw new Error(`Student ${student.id} has a missing Parent ${student.snapshot.parentId}`); // data-integrity failure, not a client error
         if (!studentNameMatchesParent(fullName, parent.name)) throw studentError('STUDENT_NAME_PARENT_MISMATCH');
       }
-      const changed = student.updateDetails({ fullName, joinDate, actorId, clock: this.clock });
+      if (nationalId !== undefined && nationalId !== student.snapshot.nationalId) {
+        // 0.81.0: still unique across the whole system (the unique index is the final guard against a race); the other student is never revealed.
+        const holder = await this.students.findByNationalId(nationalId, t);
+        if (holder && holder.id !== student.id) throw studentError('STUDENT_NATIONAL_ID_CONFLICT');
+      }
+      const changed = student.updateDetails({ fullName, gender, joinDate, nationalId, reason, actorId, clock: this.clock });
       if (changed.length > 0) {
         await this.students.update(student, t);
         await this.persistChanges(student, t);

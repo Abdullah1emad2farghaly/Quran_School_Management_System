@@ -2,7 +2,7 @@ import { AggregateRoot, newUuid, type Clock } from '../../../00-shared-kernel/pu
 import { createDomainEvent } from '../../../06-domain-events-outbox/public';
 import { classSessionError } from '../errors/session-errors';
 import { CLASS_SESSION_AGGREGATE_TYPE, SessionEventTypes, type SessionEventPayload, type SessionEventType } from '../events/session-events';
-import { MAX_CANCEL_REASON_LENGTH, type CancelSource, type SessionStatus, type SlotRetirementReason } from '../value-objects/session-status';
+import { MAX_CANCEL_REASON_LENGTH, MAX_SUBSTITUTE_REASON_LENGTH, SUBSTITUTE_WINDOW_AFTER_END_MINUTES, type CancelSource, type SessionStatus, type SlotRetirementReason } from '../value-objects/session-status';
 
 export interface ClassSessionSnapshot {
   readonly id: string;
@@ -26,6 +26,11 @@ export interface ClassSessionSnapshot {
   readonly cancelSource: CancelSource | null;
   readonly cancelReason: string | null;
   readonly slotRetireReason: SlotRetirementReason | null;
+  /**
+   * 0.82.0: the substitute Teacher a School Manager assigned to THIS session only (null / absent: none). While set, the substitute is the session's acting Teacher (every
+   * protected action of the session is theirs) and `teacherId` stays the group's own Teacher. Removing the substitute clears it (the history keeps both).
+   */
+  readonly substituteTeacherId?: string | null;
 }
 
 export type SessionTransition = 'STARTED' | 'COMPLETED';
@@ -77,6 +82,53 @@ export class ClassSession extends AggregateRoot<string> {
   get status(): SessionStatus {
     return this.state.status;
   }
+  /** 0.82.0: the current substitute Teacher, or null. */
+  get substituteTeacherId(): string | null {
+    return this.state.substituteTeacherId ?? null;
+  }
+  /** 0.82.0: the Teacher who acts in this session now: the substitute when one is assigned, else the group's own Teacher. */
+  get actingTeacherId(): string {
+    return this.state.substituteTeacherId ?? this.state.teacherId;
+  }
+
+  /**
+   * 0.82.0: a School Manager assigns a substitute Teacher for this session only. Allowed while the session is OPEN or IN_PROGRESS, or COMPLETED until 30 minutes after its
+   * scheduled end; never for a cancelled session (CLASS_SESSION_SUBSTITUTE_WINDOW_CLOSED). One substitute at a time (CLASS_SESSION_SUBSTITUTE_ALREADY_ASSIGNED); never the
+   * group's own Teacher (CLASS_SESSION_SUBSTITUTE_NOT_ELIGIBLE). The caller has already applied the due transitions (`advance`) and checked the school link and the timetable.
+   */
+  assignSubstitute(input: { substituteTeacherId: string; actorUserId: string; reason: string | null; clock: Clock }): void {
+    this.requireSubstituteWindow(input.clock);
+    if (this.state.substituteTeacherId) throw classSessionError('CLASS_SESSION_SUBSTITUTE_ALREADY_ASSIGNED');
+    if (input.substituteTeacherId === this.state.teacherId) throw classSessionError('CLASS_SESSION_SUBSTITUTE_NOT_ELIGIBLE');
+    this.state = { ...this.state, substituteTeacherId: input.substituteTeacherId };
+    this.record(SessionEventTypes.SUBSTITUTE_ASSIGNED, input.clock, { actorId: input.actorUserId, reason: input.reason });
+  }
+
+  /** 0.82.0: a School Manager removes the substitute (for example the group's Teacher arrived late). Same window; CLASS_SESSION_NO_SUBSTITUTE when there is none. Returns the removed substitute. */
+  removeSubstitute(input: { actorUserId: string; reason: string | null; clock: Clock }): string {
+    this.requireSubstituteWindow(input.clock);
+    const removed = this.state.substituteTeacherId;
+    if (!removed) throw classSessionError('CLASS_SESSION_NO_SUBSTITUTE');
+    this.state = { ...this.state, substituteTeacherId: null };
+    this.record(SessionEventTypes.SUBSTITUTE_REMOVED, input.clock, { actorId: input.actorUserId, reason: input.reason, substituteTeacherId: removed });
+    return removed;
+  }
+
+  /** The substitute reason: optional free text, trimmed, at most 500 characters (blank = none). */
+  static normalizeSubstituteReason(input: unknown): string | null {
+    if (input === undefined || input === null) return null;
+    const reason = typeof input === 'string' ? input.trim() : '';
+    if (reason === '') return null;
+    if (reason.length > MAX_SUBSTITUTE_REASON_LENGTH) throw classSessionError('CLASS_SESSION_SUBSTITUTE_REASON_TOO_LONG', { max: MAX_SUBSTITUTE_REASON_LENGTH });
+    return reason;
+  }
+
+  private requireSubstituteWindow(clock: Clock): void {
+    const s = this.state;
+    const closesAt = s.scheduledEnd.getTime() + SUBSTITUTE_WINDOW_AFTER_END_MINUTES * 60_000;
+    const open = (s.status === 'OPEN' || s.status === 'IN_PROGRESS' || s.status === 'COMPLETED') && clock.now().getTime() <= closesAt;
+    if (!open) throw classSessionError('CLASS_SESSION_SUBSTITUTE_WINDOW_CLOSED', { closesAt: new Date(closesAt).toISOString() });
+  }
 
   /**
    * The automatic transitions that are due at `clock.now()`: OPEN -> IN_PROGRESS at the scheduled start, IN_PROGRESS -> COMPLETED at the scheduled end.
@@ -105,6 +157,8 @@ export class ClassSession extends AggregateRoot<string> {
    */
   cancelByTeacher(input: { teacherId: string; actorUserId: string; reason: unknown; clock: Clock }): void {
     if (input.teacherId !== this.state.teacherId) throw classSessionError('CLASS_SESSION_NOT_ASSIGNED_TEACHER');
+    // 0.82.0: while a substitute is assigned the School Manager is handling this session; its own Teacher cannot cancel it.
+    if (this.state.substituteTeacherId) throw classSessionError('CLASS_SESSION_SUBSTITUTE_ACTIVE');
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
     if (reason === '') throw classSessionError('CLASS_SESSION_CANCEL_REASON_REQUIRED');
     if (reason.length > MAX_CANCEL_REASON_LENGTH) throw classSessionError('CLASS_SESSION_CANCEL_REASON_TOO_LONG', { max: MAX_CANCEL_REASON_LENGTH });
@@ -126,7 +180,7 @@ export class ClassSession extends AggregateRoot<string> {
     return true;
   }
 
-  private record(eventType: SessionEventType, clock: Clock): void {
+  private record(eventType: SessionEventType, clock: Clock, extra: { actorId?: string | null; reason?: string | null; substituteTeacherId?: string | null } = {}): void {
     const s = this.state;
     this.addDomainEvent(
       createDomainEvent<SessionEventPayload>(
@@ -144,7 +198,9 @@ export class ClassSession extends AggregateRoot<string> {
             scheduledStart: s.scheduledStart.toISOString(),
             scheduledEnd: s.scheduledEnd.toISOString(),
             status: s.status,
+            ...(s.substituteTeacherId ? { substituteTeacherId: s.substituteTeacherId } : {}),
             ...(eventType === SessionEventTypes.CANCELLED ? { cancelSource: s.cancelSource, actorId: s.cancelledBy, reason: s.cancelReason, slotRetireReason: s.slotRetireReason } : {}),
+            ...extra,
           },
         },
         clock,

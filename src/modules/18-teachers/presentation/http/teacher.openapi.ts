@@ -187,6 +187,60 @@ export const teacherApiDoc: ModuleApiDoc = {
       errors: [NOT_ALLOWED, notFound],
     },
     {
+      method: 'patch',
+      path: '/:id',
+      operationId: 'updateTeacher',
+      summary: 'Correct a Teacher\'s name and/or phone (0.81.0)',
+      description:
+        'Both fields are optional but at least one is required (`TEACHER_UPDATE_EMPTY`); a value equal to the current one changes nothing. The name and the phone live on the Teacher\'s login ACCOUNT, shared by every role and school of the account, so they change only when the account holds no role other than PARENT / TEACHER (`TEACHER_ACCOUNT_PRIVILEGED`) and every school it is linked to (as a Teacher and as a Parent) is one the caller manages (`TEACHER_ACCOUNT_SHARED`). The name must have exactly three parts; the phone must not belong to another account (`USER_PHONE_ALREADY_EXISTS`, never merged). A changed phone becomes the login identifier and every session of the account is revoked. Changes are audited (`UserFullNameCorrected`, `UserPhoneChanged`). `schoolIds` in the answer is narrowed exactly like `GET /teachers/{id}`.',
+      authorization: schoolManager(TeacherPermissions.UPDATE, 'A school the Teacher is actively linked to (loaded server-side).'),
+      pathParams: teacherIdParam,
+      request: {
+        description: 'The corrected name and/or phone (at least one).',
+        schema: s.object(
+          {
+            name: s.string({ maxLength: 200, description: 'The corrected personal name: EXACTLY three parts.', example: 'خالد أحمد حسن' }),
+            phone: s.string({ maxLength: 40, description: 'The corrected phone (any accepted format; normalized to E.164). It becomes the login identifier.', example: '01001234599' }),
+          },
+          [],
+        ),
+        examples: {
+          name: { summary: 'Correct the name', value: { name: 'خالد أحمد حسن' } },
+          phone: { summary: 'Correct the phone', value: { phone: '01001234599' } },
+        },
+      },
+      success: { status: 200, description: 'The Teacher after the change.', data: ref('Teacher'), example: teacherExample({ phone: '+201001234599' }) },
+      errors: [
+        { status: 400, codes: ['INVALID_TEACHER_NAME', 'INVALID_PHONE_NUMBER', 'TEACHER_UPDATE_EMPTY'], description: 'The name does not have exactly three parts, the phone is malformed, or the update carries nothing to change.' },
+        NOT_ALLOWED,
+        notFound,
+        { status: 409, codes: ['TEACHER_CONCURRENT_MODIFICATION', 'USER_PHONE_ALREADY_EXISTS', 'USER_CONCURRENT_MODIFICATION'], description: 'The new phone belongs to another account (never merged), or a concurrent update could not be resolved (retry).' },
+        { status: 422, codes: ['TEACHER_ACCOUNT_PRIVILEGED', 'TEACHER_ACCOUNT_SHARED'], description: 'The account holds a role other than PARENT / TEACHER (never changed by a School Manager), or it is also linked to schools the caller does not manage (its name and phone are shared by all of them).' },
+      ],
+    },
+    {
+      method: 'post',
+      path: '/:id/reset-password',
+      operationId: 'resetTeacherPassword',
+      summary: 'Issue a new temporary password for a Teacher (0.81.0)',
+      description:
+        'Existing passwords are stored only as one-way hashes and can never be shown to anyone (Master Specification §23). Instead the School Manager issues a NEW temporary password: 8 random digits, returned ONCE in this response (hand it to the Teacher; it is never stored in plain text and cannot be read again). The account must change it at the next sign-in (only `POST /auth/change-password` and logout work until then) and every session of the account is revoked. Refused for an account that holds a role other than PARENT / TEACHER (`TEACHER_ACCOUNT_PRIVILEGED`). The reset is audited (`UserPasswordReset`, actor = the manager). No request body.',
+      authorization: schoolManager(TeacherPermissions.RESET_PASSWORD, 'A school the Teacher is actively linked to (loaded server-side).'),
+      pathParams: teacherIdParam,
+      success: {
+        status: 200,
+        description: 'The Teacher and the new temporary password (shown once).',
+        data: ref('TeacherPasswordReset'),
+        example: { teacher: teacherExample(), temporaryPassword: '48215937', mustChangePassword: true },
+      },
+      errors: [
+        NOT_ALLOWED,
+        notFound,
+        { status: 409, codes: ['TEACHER_CONCURRENT_MODIFICATION', 'USER_CONCURRENT_MODIFICATION'], description: 'A concurrent update could not be resolved; retry.' },
+        { status: 422, codes: ['TEACHER_ACCOUNT_PRIVILEGED'], description: 'The account holds a role other than PARENT / TEACHER (a manager, a collector...): a School Manager never resets it.' },
+      ],
+    },
+    {
       method: 'delete',
       path: '/:id/schools/:schoolId',
       operationId: 'removeTeacherSchoolLink',
@@ -208,6 +262,14 @@ export const teacherApiDoc: ModuleApiDoc = {
     Teacher: teacherSchema,
     TeacherListItem: teacherListItemSchema,
     TeacherSchoolLink: linkSchema,
+    TeacherPasswordReset: s.object(
+      {
+        teacher: ref('Teacher'),
+        temporaryPassword: s.string({ description: 'The NEW temporary password (8 digits), shown ONCE. It is never stored in plain text and cannot be read again.', example: '48215937' }),
+        mustChangePassword: s.boolean({ description: 'Always true: the Teacher must change this password at the next sign-in.' }),
+      },
+      ['teacher', 'temporaryPassword', 'mustChangePassword'],
+    ),
     TeacherRegistration: s.object(
       {
         teacher: ref('Teacher'),

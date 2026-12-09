@@ -28,5 +28,6 @@ export {
 } from '../domain/events/user-events';
 export { IDENTITY_ERROR_MESSAGES } from '../application/services/identity-error-messages';
 export { BcryptPasswordHasher, DEFAULT_BCRYPT_ROUNDS } from '../infrastructure/security/bcrypt-password-hasher';
+export { generateTemporaryPassword, TEMPORARY_PASSWORD_LENGTH } from '../infrastructure/security/temporary-password';
 export { InMemoryUserRepository } from '../infrastructure/services/in-memory-user-repository';
 export { SequelizeUserRepository } from '../infrastructure/persistence/sequelize/repositories/sequelize-user-repository';

@@ -2,7 +2,7 @@ import { closeDatabase, initializeDatabaseConfiguration } from '../config/databa
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { registerAuditEventHandlers } from '../config/audit';
-import { registerAttendanceEventHandlers } from '../config/attendance';
+import { registerAttendanceEventHandlers, startTeacherAbsenceScheduler, stopTeacherAbsenceScheduler } from '../config/attendance';
 import { registerClassSessionEventHandlers, startClassSessionScheduler, stopClassSessionScheduler } from '../config/class-sessions';
 import { registerExamEventHandlers, startExamScheduler, stopExamScheduler } from '../config/exams';
 import { registerNotificationEventHandlers, startPushDeliveryScheduler, stopPushDeliveryScheduler } from '../config/notifications';
@@ -28,6 +28,7 @@ registerNotificationRuleHandlers();
 registerAuditEventHandlers();
 startOutbox();
 startClassSessionScheduler();
+startTeacherAbsenceScheduler();
 startExamScheduler();
 startPushDeliveryScheduler();
 startReminderScheduler();
@@ -39,6 +40,7 @@ async function shutdown(signal: string): Promise<void> {
   stopPushDeliveryScheduler();
   stopReminderScheduler();
   stopExamScheduler();
+  await stopTeacherAbsenceScheduler();
   await stopClassSessionScheduler();
   await stopOutbox();
   await stopRealtime(); // closes the live connections (and the HTTP server with them)

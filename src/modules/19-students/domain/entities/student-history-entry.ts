@@ -1,3 +1,4 @@
+import type { StudentGender } from '../value-objects/student-gender';
 import type { StudentStatus } from '../value-objects/student-status';
 
 export type StudentHistoryAction = 'REGISTERED' | 'DETAILS_UPDATED' | 'STATUS_CHANGED';
@@ -17,6 +18,11 @@ export interface StudentHistoryEntry {
   readonly newStatus: StudentStatus | null;
   readonly previousFullName: string | null;
   readonly newFullName: string | null;
+  readonly previousGender: StudentGender | null;
+  readonly newGender: StudentGender | null;
   readonly previousJoinDate: string | null;
   readonly newJoinDate: string | null;
+  /** 0.81.0: a corrected National ID (the correction needs a reason, kept in `reason`). */
+  readonly previousNationalId: string | null;
+  readonly newNationalId: string | null;
 }

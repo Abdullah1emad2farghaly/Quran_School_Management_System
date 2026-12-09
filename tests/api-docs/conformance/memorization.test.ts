@@ -173,6 +173,7 @@ describe('Module 27 endpoints conform to their OpenAPI documentation (real respo
     const lateCancel = await request(app).post(`${MEMORIZATION}/assignments/${redefined.body.data.id}/cancel`).set(tAuth);
     expect(lateCancel.body.error.code).toBe('MEMORIZATION_ASSIGNMENT_WINDOW_CLOSED');
     api.conforms(lateCancel);
+    t.sessionClock.set(new Date('2026-11-02T17:31:00Z')); // 0.79.0: the correction window closes 30 minutes after the end (17:00Z), inclusive
     const lateFix = await request(app).put(recordUrl).set(tAuth).send({ gps: GPS, range: RANGE });
     expect(lateFix.status).toBe(422);
     api.conforms(lateFix);

@@ -3,6 +3,7 @@ import { getAttendanceService } from './attendance';
 import { getEvaluationService } from './evaluations';
 import { getExamService } from './exams';
 import { getGroupService } from './groups';
+import { getClassSessionService } from './class-sessions';
 import { getMemorizationService } from './memorization';
 import { getRevisionService } from './revision';
 import { getParentService } from './parents';
@@ -62,7 +63,7 @@ export function getReportService(): ReportService {
         exams: getExamService(),
         subscriptions: getSubscriptionService(),
       }),
-      teacher: new PublicTeacherReportSources({ schools: getSchoolService(), teachers: getTeacherService(), groups: getGroupService() }),
+      teacher: new PublicTeacherReportSources({ schools: getSchoolService(), teachers: getTeacherService(), groups: getGroupService(), sessions: getClassSessionService() }),
       group: new PublicGroupReportSources({ schools: getSchoolService(), students: getStudentService(), groups: getGroupService(), exams: getExamService() }),
       parent: new PublicParentReportSources({ schools: getSchoolService(), parents: getParentService(), students: getStudentService() }),
     });

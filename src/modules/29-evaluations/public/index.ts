@@ -1,5 +1,5 @@
 // Public contract of Module 29 (Evaluations, Master Specification §52 as amended by the approved Module 29 decisions): one evaluation per student per session, recorded ONLY by
-// the session's Teacher through Smart Guard (with the narrow 15-minute post-completion grace period for MISSING evaluations), only for a student with a Memorization and/or
+// the session's Teacher through Smart Guard (until 30 minutes after the scheduled end), only for a student with a Memorization and/or
 // Revision ASSIGNMENT, with an independent 0.00-10.00 score per available category and ONE optional immutable note of at most 200 characters. A student marked ABSENT cannot be
 // evaluated and an evaluated student cannot be marked ABSENT (enforced with Module 26, under the session row lock). NO history is kept. Other modules depend on
 // `EvaluationService` (reads: `getSessionEvaluationStatus` feeds the pre-end warning of the Notifications modules 31-34; `findEvaluatedStudents` is Module 26's veto) and on the

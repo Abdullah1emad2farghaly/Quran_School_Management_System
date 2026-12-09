@@ -39,6 +39,8 @@ export interface SessionAttendanceDto {
   readonly sessionId: string;
   readonly teacher: AttendanceRecordDto | null;
   readonly students: readonly AttendanceRecordDto[];
+  /** 0.82.0: the session's current substitute Teacher (null / absent: none). `teacher` is always the group's own Teacher's record. */
+  readonly substituteTeacherId?: string | null;
 }
 
 export type AttendanceCorrectionDto = AttendanceCorrection;

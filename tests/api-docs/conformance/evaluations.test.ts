@@ -132,9 +132,9 @@ describe('Module 29 endpoints conform to their OpenAPI documentation (real respo
     // ---- the grace period and the closed window
     t.sessionClock.set(at('2026-11-09T17:05:00Z'));
     const grace = await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: [{ category: 'TAJWEED', score: 1 }] }]));
-    expect(grace.body.error.code).toBe('EVALUATION_GRACE_CREATE_ONLY');
+    expect(grace.status).toBe(200); // since 0.79.0 an existing evaluation can still be modified until 30 minutes after the end
     api.conforms(grace);
-    t.sessionClock.set(at('2026-11-09T17:15:01Z'));
+    t.sessionClock.set(at('2026-11-09T17:30:01Z'));
     const closed = await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: ALL4(1) }]));
     expect(closed.body.error.code).toBe('SMART_GUARD_OUTSIDE_SESSION_WINDOW');
     api.conforms(closed);

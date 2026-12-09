@@ -1,19 +1,20 @@
-import { SystemClock, buildPageResult, businessDateOf, type Clock, type PageRequest, type PageResult, type TransactionContext, type UnitOfWork } from '../../../00-shared-kernel/public';
+import { SystemClock, buildPageResult, businessDateOf, newUuid, type Clock, type PageRequest, type PageResult, type TransactionContext, type UnitOfWork } from '../../../00-shared-kernel/public';
 import type { OutboxService } from '../../../06-domain-events-outbox/public';
 import type { TeacherLookup } from '../../../18-teachers/public';
 import { isoNumberOf, parseMinutes, type ActiveSlotDto, type GroupScheduleService } from '../../../23-group-schedules/public';
 import { ClassSession } from '../../domain/entities/class-session';
 import { classSessionError } from '../../domain/errors/session-errors';
 import { addDays, cairoWallClockToUtc, isoWeekdayOfDate } from '../../domain/value-objects/cairo-time';
-import { SESSION_LEAD_MINUTES, SLOT_RETIREMENT_REASONS, type SessionStatus, type SlotRetirementReason } from '../../domain/value-objects/session-status';
+import { SESSION_LEAD_MINUTES, SLOT_RETIREMENT_REASONS, SUBSTITUTE_WINDOW_AFTER_END_MINUTES, type SessionStatus, type SlotRetirementReason, type SubstitutionAction } from '../../domain/value-objects/session-status';
 import { toSessionDto, type ClassSessionDto } from '../dto/session-dto';
-import type { ClassSessionRepository, StartedSessionRow } from '../ports/session-repository';
+import type { ClassSessionRepository, EndedSessionCursor, EndedSessionRow, SessionSubstitutionEntry, StartedSessionRow, SubstituteSessionReportQuery, SubstituteSessionReportRow } from '../ports/session-repository';
 
 export interface ClassSessionServiceDeps {
   readonly sessions: ClassSessionRepository;
   /** Module 23's public service, read-only here. */
   readonly schedule: Pick<GroupScheduleService, 'listActiveSlotsForSessions' | 'findSlotsByIds'>;
-  readonly teachers: Pick<TeacherLookup, 'findByUserId'>;
+  /** `isLinkedToSchool` (0.82.0) is needed to assign a substitute; without it no substitute can be assigned (fail closed). */
+  readonly teachers: Pick<TeacherLookup, 'findByUserId'> & Partial<Pick<TeacherLookup, 'isLinkedToSchool'>>;
   readonly unitOfWork: UnitOfWork;
   readonly outbox: OutboxService;
   readonly clock?: Clock;
@@ -33,6 +34,22 @@ export interface CycleResult {
   readonly completed: number;
   /** Items that failed (each is retried at the next cycle). */
   readonly failed: number;
+}
+
+/** 0.82.0: assign a substitute (the caller has already authorized the manager for the session's group). */
+export interface AssignSubstituteInput {
+  readonly sessionId: string;
+  /** The substitute's Teacher record id. */
+  readonly substituteTeacherId: string;
+  /** The manager's user id (from the verified token). */
+  readonly actorUserId: string;
+  readonly reason?: unknown;
+}
+
+/** 0.82.0: the outcome of a substitute change (the session after it, and the substitute concerned). */
+export interface SubstituteChangeResult {
+  readonly session: ClassSessionDto;
+  readonly substituteTeacherId: string;
 }
 
 /** Sessions advanced per cycle at most (the rest is picked up by the next cycle). */
@@ -197,6 +214,7 @@ export class ClassSessionService {
    * its end is COMPLETED and cannot be cancelled. The Teacher comes from the verified user id, never from the request.
    */
   async cancelSession(sessionId: string, userId: string, reason: unknown, tx?: TransactionContext): Promise<ClassSessionDto> {
+    // 0.82.0: the session's acting substitute is not its Teacher here: only the group's own Teacher may cancel, and not while a substitute is assigned (the aggregate refuses).
     const teacher = await this.teachers.findByUserId(userId, tx);
     return this.write(tx, async (t) => {
       const session = await this.sessions.lockById(sessionId, t);
@@ -208,6 +226,75 @@ export class ClassSessionService {
       await this.outbox.publishFrom(session, t);
       return toSessionDto(session);
     });
+  }
+
+  // ------------------------------------------------------------------------------------------ substitute Teacher (0.82.0, owner decision of 2026-12-09)
+
+  /**
+   * A School Manager assigns a substitute Teacher to ONE session (the group's own Teacher did not come). Rules (Module 24):
+   *  - the window: the session is OPEN or IN_PROGRESS, or COMPLETED until 30 minutes after its scheduled end; never CANCELLED (CLASS_SESSION_SUBSTITUTE_WINDOW_CLOSED);
+   *  - one substitute at a time (CLASS_SESSION_SUBSTITUTE_ALREADY_ASSIGNED: remove it first);
+   *  - the substitute is a Teacher actively linked to the session's school and not the group's own Teacher (CLASS_SESSION_SUBSTITUTE_NOT_ELIGIBLE);
+   *  - the substitute has no other session (own or as a substitute, not cancelled) and no ACTIVE schedule slot overlapping this session (touching is allowed)
+   *    (CLASS_SESSION_SUBSTITUTE_BUSY). Concurrent assignments of the same Teacher are serialized by a per-Teacher lock row.
+   * Due transitions are applied first. History row + ClassSessionSubstituteAssigned in the same transaction. Recording the group's Teacher ABSENT is Module 26's part of the
+   * same use case (it calls this inside its own transaction).
+   */
+  async assignSubstitute(input: AssignSubstituteInput, tx?: TransactionContext): Promise<SubstituteChangeResult> {
+    const reason = ClassSession.normalizeSubstituteReason(input.reason);
+    return this.write(tx, async (t) => {
+      await this.sessions.lockSubstituteTeacher(input.substituteTeacherId, t);
+      const session = await this.sessions.lockById(input.sessionId, t);
+      if (!session) throw classSessionError('CLASS_SESSION_NOT_FOUND');
+      session.advance(this.clock);
+      // The aggregate checks the window, "one at a time" and "not the group's own Teacher" first (nothing is stored before every check passed).
+      session.assignSubstitute({ substituteTeacherId: input.substituteTeacherId, actorUserId: input.actorUserId, reason, clock: this.clock });
+      const s = session.snapshot;
+      if (!this.teachers.isLinkedToSchool || !(await this.teachers.isLinkedToSchool(input.substituteTeacherId, s.schoolId, t))) throw classSessionError('CLASS_SESSION_SUBSTITUTE_NOT_ELIGIBLE');
+      if (await this.isTeacherBusy(input.substituteTeacherId, s.id, s.occurrenceDate, s.scheduledStart, s.scheduledEnd, t)) throw classSessionError('CLASS_SESSION_SUBSTITUTE_BUSY');
+      await this.sessions.save(session, t);
+      await this.sessions.insertSubstitution(this.substitutionEntry(s.id, 'ASSIGNED', input.substituteTeacherId, input.actorUserId, reason), t);
+      await this.outbox.publishFrom(session, t);
+      return { session: toSessionDto(session), substituteTeacherId: input.substituteTeacherId };
+    });
+  }
+
+  /**
+   * A School Manager removes the substitute of a session (the group's Teacher arrived late): the group's Teacher acts again. Same window; CLASS_SESSION_NO_SUBSTITUTE when
+   * there is none. The removed substitute is NOT counted as having covered the session (owner decision); what they recorded stays. Recording the group's Teacher PRESENT is
+   * Module 26's part of the same use case.
+   */
+  async removeSubstitute(input: { readonly sessionId: string; readonly actorUserId: string; readonly reason?: unknown }, tx?: TransactionContext): Promise<SubstituteChangeResult> {
+    const reason = ClassSession.normalizeSubstituteReason(input.reason);
+    return this.write(tx, async (t) => {
+      const session = await this.sessions.lockById(input.sessionId, t);
+      if (!session) throw classSessionError('CLASS_SESSION_NOT_FOUND');
+      session.advance(this.clock);
+      const removed = session.removeSubstitute({ actorUserId: input.actorUserId, reason, clock: this.clock });
+      await this.sessions.save(session, t);
+      await this.sessions.insertSubstitution(this.substitutionEntry(session.id, 'REMOVED', removed, input.actorUserId, reason), t);
+      await this.outbox.publishFrom(session, t);
+      return { session: toSessionDto(session), substituteTeacherId: removed };
+    });
+  }
+
+  /** 0.82.0: the substitution history of a session, oldest first (read-only). */
+  async listSubstitutions(sessionId: string, tx?: TransactionContext): Promise<SessionSubstitutionEntry[]> {
+    if (!(await this.sessions.findById(sessionId, tx))) throw classSessionError('CLASS_SESSION_NOT_FOUND');
+    return this.sessions.listSubstitutions(sessionId, tx);
+  }
+
+  /**
+   * 0.82.0 (Module 20's group access for a substitute): the groups where the Teacher is the CURRENT substitute of a session whose window is open now (from 15 minutes before
+   * its start until 30 minutes after its end). Read-only.
+   */
+  async listGroupIdsSubstitutedNow(teacherId: string, tx?: TransactionContext): Promise<string[]> {
+    return this.sessions.listGroupIdsSubstitutedBy(teacherId, this.clock.now(), SESSION_LEAD_MINUTES, SUBSTITUTE_WINDOW_AFTER_END_MINUTES, tx);
+  }
+
+  /** 0.82.0 (Teacher report): the sessions the Teacher covered as a standing substitute, not cancelled, per school and group. Read-only; the caller restricts the schools. */
+  countSubstituteSessionsForReport(query: SubstituteSessionReportQuery, tx?: TransactionContext): Promise<SubstituteSessionReportRow[]> {
+    return this.sessions.countSubstituteSessionsForReport(query, tx);
   }
 
   // ------------------------------------------------------------------------------------------ reads
@@ -256,6 +343,14 @@ export class ClassSessionService {
   }
 
   /**
+   * Read-only (0.79.0): COMPLETED sessions whose scheduled end is at or before `endedAtOrBefore`, after the (scheduled end, id) cursor, oldest first. Module 26 uses it to record the
+   * Teacher ABSENT of a session whose post-end window (30 minutes) has passed. Writes nothing.
+   */
+  listCompletedSessionsEndedBetween(after: EndedSessionCursor, endedAtOrBefore: Date, limit: number, tx?: TransactionContext): Promise<EndedSessionRow[]> {
+    return this.sessions.listCompletedEndedBetween(after, endedAtOrBefore, limit, tx);
+  }
+
+  /**
    * Read-only (0.77.0, group lists): those of `groupIds` that have a session whose status is OPEN or IN_PROGRESS now (the status the Module 24 job maintains: OPEN from 15 minutes
    * before the start, IN_PROGRESS until the end). The caller has already authorized the groups. Writes nothing.
    */
@@ -290,6 +385,25 @@ export class ClassSessionService {
       if (now >= threshold && now < end && slot.createdAt <= threshold) out.push({ date, start, end });
     }
     return out;
+  }
+
+  /** 0.82.0: another session (own or as a substitute) or an ACTIVE schedule slot of the Teacher overlaps [start, end) on this business date (touching is not overlapping). */
+  private async isTeacherBusy(teacherId: string, sessionId: string, occurrenceDate: string, start: Date, end: Date, tx: TransactionContext): Promise<boolean> {
+    if (await this.sessions.hasOverlappingSession(teacherId, start, end, sessionId, tx)) return true;
+    for (const slot of await this.schedule.listActiveSlotsForSessions(tx)) {
+      if (slot.teacherId !== teacherId) continue;
+      for (const date of [addDays(occurrenceDate, -1), occurrenceDate, addDays(occurrenceDate, 1)]) {
+        if (isoWeekdayOfDate(date) !== isoNumberOf(slot.dayOfWeek)) continue;
+        const slotStart = cairoWallClockToUtc(date, parseMinutes(slot.startTime));
+        const slotEnd = cairoWallClockToUtc(date, parseMinutes(slot.endTime));
+        if (slotStart < end && slotEnd > start) return true;
+      }
+    }
+    return false;
+  }
+
+  private substitutionEntry(sessionId: string, action: SubstitutionAction, substituteTeacherId: string, actorId: string, reason: string | null): SessionSubstitutionEntry {
+    return { id: newUuid(), sessionId, action, substituteTeacherId, actorId, reason, occurredAt: this.clock.now() };
   }
 
   private write<T>(tx: TransactionContext | undefined, work: (tx: TransactionContext) => Promise<T>): Promise<T> {

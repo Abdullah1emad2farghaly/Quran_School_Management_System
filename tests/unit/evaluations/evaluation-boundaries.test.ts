@@ -31,7 +31,6 @@ describe('Module 29 error messages', () => {
     registerAllErrorMessages();
     for (const c of Object.values(EvaluationErrorCodes)) expect(defaultMessageCatalog.has(c), c).toBe(true);
     expect(defaultMessageCatalog.message('EVALUATION_NOTE_TOO_LONG', 'en', { max: 200 })).toContain('200');
-    expect(defaultMessageCatalog.message('EVALUATION_GRACE_CREATE_ONLY', 'en', { minutes: 15 })).toContain('15');
   });
   it('the attendance message for the new rule is registered too', () => {
     registerAllErrorMessages();

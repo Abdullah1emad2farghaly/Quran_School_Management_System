@@ -21,10 +21,10 @@ describe('only the assigned Teacher records, in one atomic batch, through Smart 
     expect(t.events[0]!.payload).toMatchObject({ studentId: 'student-1', note: 'أداء ممتاز', actorUserId: TEACHER.userId, scores: [{ category: 'MEMORIZATION', score: 8.5 }, { category: 'PERFORMANCE', score: 9 }, { category: 'TAJWEED', score: 7.75 }] });
   });
 
-  it('calls Smart Guard ONCE for the whole batch, with the Teacher record, the GPS reading and the 15-minute grace exception (and nobody else asks for it)', async () => {
+  it('calls Smart Guard ONCE for the whole batch, with the Teacher record and the GPS reading (the 30-minute post-end window is the Smart Guard window itself, no per-call option)', async () => {
     const t = createEvaluationFakes();
     await send(t, memFor(...STUDENTS));
-    expect(t.state.guardCalls).toEqual([{ teacherId: TEACHER.teacherId, sessionId: 'session-1', gps: GPS, allowAfterEndMinutes: 15 }]);
+    expect(t.state.guardCalls).toEqual([{ teacherId: TEACHER.teacherId, sessionId: 'session-1', gps: GPS }]);
   });
 
   it('when Smart Guard refuses, nothing is written, nothing is published and the session is not even locked', async () => {
@@ -221,12 +221,16 @@ describe('modifying scores while the session lasts, and the immutable note (appr
     await refused(send(t, [{ studentId: 'student-1', scores: [{ category: 'REVISION', score: 5 }] }]), 'EVALUATION_CATEGORIES_MISMATCH');
   });
 
-  it('modification works up to the very end instant of the session (inclusive), and 1 ms later it no longer does', async () => {
+  it('modification works up to the very end instant of the session (inclusive) AND during the 30 minutes after it (0.79.0), and 1 ms after that it no longer does', async () => {
     const t = await created();
     t.clock.set(END);
     expect((await send(t, [{ studentId: 'student-1', scores: [{ category: 'TAJWEED', score: 3 }] }])).results[0]!.outcome).toBe('UPDATED');
     t.clock.set(new Date(END.getTime() + 1));
-    await refused(send(t, [{ studentId: 'student-1', scores: [{ category: 'TAJWEED', score: 4 }] }]), 'EVALUATION_GRACE_CREATE_ONLY');
+    expect((await send(t, [{ studentId: 'student-1', scores: [{ category: 'TAJWEED', score: 4 }] }])).results[0]!.outcome).toBe('UPDATED');
+    t.clock.set(new Date(END.getTime() + 30 * 60_000));
+    expect((await send(t, [{ studentId: 'student-1', scores: [{ category: 'TAJWEED', score: 5 }] }])).results[0]!.outcome).toBe('UPDATED');
+    t.clock.set(new Date(END.getTime() + 30 * 60_000 + 1));
+    await refused(send(t, [{ studentId: 'student-1', scores: [{ category: 'TAJWEED', score: 6 }] }]), 'EVALUATION_WRITE_WINDOW_CLOSED');
   });
 });
 
@@ -268,7 +272,7 @@ describe('time windows by the SCHEDULED end (approved decision 6)', () => {
     expect((await send(t, memFor('student-1'))).results[0]!.outcome).toBe('RECORDED');
   });
 
-  it('GRACE: after the scheduled end only MISSING evaluations can be recorded (Smart Guard and GPS still required, with the exception passed)', async () => {
+  it('GRACE: after the scheduled end evaluations can still be recorded (Smart Guard and GPS still required)', async () => {
     const t = createEvaluationFakes();
     await send(t, memFor('student-1'));
     t.events.length = 0;
@@ -277,38 +281,39 @@ describe('time windows by the SCHEDULED end (approved decision 6)', () => {
     const late = await send(t, memFor('student-2'));
     expect(late.results[0]!.outcome).toBe('RECORDED');
     expect(t.state.guardCalls).toHaveLength(1);
-    expect(t.state.guardCalls[0]!.allowAfterEndMinutes).toBe(15);
     expect(t.types()).toEqual(['EvaluationRecorded']);
   });
 
-  it('GRACE: nothing already recorded can change: no score change, no duplicate, no note; a batch that includes one is rejected entirely (the missing one is not recorded either)', async () => {
+  it('GRACE (0.79.0): an existing evaluation CAN be modified after the scheduled end, a different note is still refused, the same scores again are UNCHANGED, and a batch mixing a new and an existing student works', async () => {
     const t = createEvaluationFakes();
     await send(t, [{ studentId: 'student-1', scores: MEM3, note: 'ن' }]);
     t.events.length = 0;
     t.clock.set(at('2026-11-02T17:05:00Z'));
-    await refused(send(t, [{ studentId: 'student-1', scores: [{ category: 'TAJWEED', score: 1 }] }]), 'EVALUATION_GRACE_CREATE_ONLY', { studentIds: ['student-1'], graceMinutes: 15 });
-    await refused(send(t, memFor('student-1')), 'EVALUATION_GRACE_CREATE_ONLY'); // the same scores again is still "touching" it: no duplicate creation
-    await refused(send(t, [...memFor('student-2'), { studentId: 'student-1', scores: MEM3 }]), 'EVALUATION_GRACE_CREATE_ONLY');
-    expect(t.repo.rows.size).toBe(1);
-    expect([...t.repo.rows.values()][0]!.scores.map((s) => s.score)).toEqual([8.5, 9, 7.75]);
-    expect(t.events).toHaveLength(0);
+    const changed = await send(t, [{ studentId: 'student-1', scores: [{ category: 'TAJWEED', score: 1 }] }]);
+    expect(changed.results[0]!.outcome).toBe('UPDATED');
+    expect((await send(t, memFor('student-1'))).results[0]!.outcome).toBe('UPDATED'); // back to the original scores
+    expect((await send(t, memFor('student-1'))).results[0]!.outcome).toBe('UNCHANGED');
+    const mixed = await send(t, [...memFor('student-2'), { studentId: 'student-1', scores: MEM3 }]);
+    expect(mixed.results.map((r) => r.outcome)).toEqual(['RECORDED', 'UNCHANGED']);
+    expect(t.repo.rows.size).toBe(2);
   });
 
-  it('the grace period lasts exactly 15 minutes after the scheduled end (inclusive); one millisecond later every write is closed for good', async () => {
+  it('the grace period lasts exactly 30 minutes after the scheduled end (inclusive); one millisecond later every write is closed for good', async () => {
     const t = createEvaluationFakes();
-    t.clock.set(new Date(END.getTime() + 15 * 60_000));
+    t.clock.set(new Date(END.getTime() + 30 * 60_000));
     expect((await send(t, memFor('student-1'))).results[0]!.outcome).toBe('RECORDED');
-    t.clock.set(new Date(END.getTime() + 15 * 60_000 + 1));
+    t.clock.set(new Date(END.getTime() + 30 * 60_000 + 1));
     await refused(send(t, memFor('student-2')), 'EVALUATION_WRITE_WINDOW_CLOSED');
     t.clock.set(at('2026-11-02T20:00:00Z'));
     await refused(send(t, memFor('student-2')), 'EVALUATION_WRITE_WINDOW_CLOSED');
     expect(t.repo.rows.size).toBe(1);
   });
 
-  it('the window follows the SCHEDULED end, not the session status or when the background job ran: a session still marked IN_PROGRESS after its end is in grace, and a COMPLETED one before the grace ends still accepts missing evaluations', async () => {
+  it('the window follows the SCHEDULED end, not the session status or when the background job ran: a session still marked IN_PROGRESS after its end is in grace, and a COMPLETED one before the grace ends still accepts evaluations', async () => {
     const lagging = createEvaluationFakes({ session: fakeSession({ status: 'IN_PROGRESS' }) });
     lagging.clock.set(at('2026-11-02T17:05:00Z'));
-    await refused(send(lagging, memFor('student-1')).then(() => send(lagging, memFor('student-1'))), 'EVALUATION_GRACE_CREATE_ONLY'); // second send touches the existing one: grace is create-only
+    expect((await send(lagging, memFor('student-1'))).results[0]!.outcome).toBe('RECORDED');
+    expect((await send(lagging, memFor('student-1'))).results[0]!.outcome).toBe('UNCHANGED'); // the second send touches the existing one: allowed since 0.79.0
     const completed = createEvaluationFakes({ session: fakeSession({ status: 'COMPLETED' }) });
     completed.clock.set(at('2026-11-02T17:05:00Z'));
     expect((await send(completed, memFor('student-1'))).results[0]!.outcome).toBe('RECORDED');
@@ -376,7 +381,7 @@ describe('the integration data for the pre-end warning (approved decisions 6 and
     await send(t, [{ studentId: 'student-2', scores: MEM3 }]);
     const status = await t.service.getSessionEvaluationStatus('session-1');
     expect(status.warningDueAt.toISOString()).toBe('2026-11-02T16:45:00.000Z');
-    expect(status.graceEndsAt.toISOString()).toBe('2026-11-02T17:15:00.000Z');
+    expect(status.graceEndsAt.toISOString()).toBe('2026-11-02T17:30:00.000Z');
     expect(Object.fromEntries(status.students.map((s) => [s.studentId, [s.attendance, s.evaluated, s.evaluationRequired]]))).toEqual({
       'student-1': ['PRESENT', false, true], 'student-2': ['PRESENT', true, false], 'student-3': ['PRESENT', false, false],
     });

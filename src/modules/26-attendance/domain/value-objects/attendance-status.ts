@@ -18,6 +18,10 @@ export const SYSTEM_ACTOR_ID = '00000000-0000-0000-0000-000000000000';
 /** The reason kept in the history when the system changes an existing PRESENT record to ABSENT because the Teacher cancelled the session. */
 export const SYSTEM_CANCELLATION_REASON = 'SESSION_CANCELLED_BY_TEACHER';
 
+/** 0.82.0: the reason kept on the group's Teacher record when a School Manager assigns / removes a substitute without typing one. */
+export const SUBSTITUTE_ASSIGNED_REASON = 'SUBSTITUTE_ASSIGNED';
+export const SUBSTITUTE_REMOVED_REASON = 'SUBSTITUTE_REMOVED';
+
 export const MAX_REASON_LENGTH = 500;
 /** Students in one batch (a technical limit; a group is far smaller). */
 export const MAX_BATCH_RECORDS = 200;

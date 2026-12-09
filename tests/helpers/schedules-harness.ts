@@ -35,7 +35,12 @@ export async function createSchedulesHarness(options: { extraStores?: Parameters
   });
   t.useGroupGuard(groups);
   t.useGroupAccess(groups);
-  registerGroupAuthorization({ policies: t.policies, resolvers: t.resolvers, groups, access: t.access, parents: t.parents, teachers: t.teachers });
+  /** 0.82.0: the groups a Teacher currently substitutes in (installed by the Class Sessions harness; none before). */
+  let substitutedGroupsOf: (teacherId: string) => Promise<readonly string[]> = async () => [];
+  registerGroupAuthorization({ policies: t.policies, resolvers: t.resolvers, groups, access: t.access, parents: t.parents, teachers: t.teachers, substitutes: { listGroupIdsSubstitutedNow: (teacherId) => substitutedGroupsOf(teacherId) } });
+  const useSubstitutes = (source: (teacherId: string) => Promise<readonly string[]>): void => {
+    substitutedGroupsOf = source;
+  };
   const archivedHandler = createStudentArchivedHandler(() => groups);
 
   schedules = new GroupScheduleService({ slots: slotRepo, groups, teachers: t.teachers, unitOfWork: t.unitOfWork, outbox: t.h.outbox, clock: t.h.clock });
@@ -59,5 +64,5 @@ export async function createSchedulesHarness(options: { extraStores?: Parameters
     const identity = identities.get(teacherId)!;
     await t.teachers.registerTeacher({ schoolId, name: identity.name, phone: identity.phone }, managerId);
   };
-  return { ...t, groupRepo, slotRepo, groups, schedules: lazy(), archivedHandler, newTeacher, newGroup, linkTeacher };
+  return { ...t, groupRepo, slotRepo, groups, schedules: lazy(), archivedHandler, newTeacher, newGroup, linkTeacher, useSubstitutes };
 }

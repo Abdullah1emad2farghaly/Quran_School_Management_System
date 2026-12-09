@@ -11,7 +11,7 @@ function service(rows: Array<Partial<StudentSnapshot> & { id: string }>) {
   const at = new Date('2026-09-01T00:00:00Z');
   for (const r of rows) {
     const snapshot: StudentSnapshot = {
-      schoolId: S1, organizationId: 'org', parentId: P1, fullName: 'اسم ثلاثي كامل', nationalId: `3000101${r.id.padStart(7, '0')}`, joinDate: '2026-09-01', status: 'ACTIVE', createdBy: 'u', createdAt: at, updatedAt: at, version: 1, ...r,
+      schoolId: S1, organizationId: 'org', parentId: P1, fullName: 'اسم ثلاثي كامل', nationalId: `3000101${r.id.padStart(7, '0')}`, gender: 'MALE', joinDate: '2026-09-01', status: 'ACTIVE', createdBy: 'u', createdAt: at, updatedAt: at, version: 1, ...r,
     } as StudentSnapshot;
     repo.rows.set(snapshot.id, snapshot);
   }

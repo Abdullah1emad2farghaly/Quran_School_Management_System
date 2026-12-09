@@ -3,12 +3,12 @@ import type { OutboxService } from '../../../06-domain-events-outbox/public';
 import type { ActingContext, SchoolManagementAccess, SchoolLookup } from '../../../16-schools/public';
 import type { TeacherLookup } from '../../../18-teachers/public';
 import type { GroupService } from '../../../20-groups/public';
-import type { ClassSessionDto, ClassSessionService } from '../../../24-sessions/public';
-import { smartGuardError, type SmartGuard } from '../../../25-smart-guard/public';
+import { actingTeacherOf, type ClassSessionDto, type ClassSessionService, type EndedSessionCursor } from '../../../24-sessions/public';
+import { POST_SESSION_WINDOW_MINUTES, smartGuardError, type SmartGuard } from '../../../25-smart-guard/public';
 import { AttendanceRecord } from '../../domain/entities/attendance-record';
 import type { AttendanceCorrection } from '../../domain/entities/attendance-record';
 import { attendanceError } from '../../domain/errors/attendance-errors';
-import { MAX_BATCH_RECORDS, SYSTEM_ACTOR_ID, SYSTEM_CANCELLATION_REASON, isAttendanceStatus, type ActorRole, type AttendanceStatus, type SubjectType } from '../../domain/value-objects/attendance-status';
+import { MAX_BATCH_RECORDS, SUBSTITUTE_ASSIGNED_REASON, SUBSTITUTE_REMOVED_REASON, SYSTEM_ACTOR_ID, SYSTEM_CANCELLATION_REASON, isAttendanceStatus, type ActorRole, type AttendanceStatus, type SubjectType } from '../../domain/value-objects/attendance-status';
 import { toAttendanceDto, type AttendanceBatchResultDto, type AttendanceChangeResultDto, type AttendanceRecordDto, type SessionAttendanceDto } from '../dto/attendance-dto';
 import type { AttendanceReportQuery, AttendanceReportRow, AttendanceRepository, SessionAttendanceStatusRow } from '../ports/attendance-repository';
 import type { StudentEvaluationGuard } from '../ports/student-evaluation-guard';
@@ -16,7 +16,8 @@ import type { StudentEvaluationGuard } from '../ports/student-evaluation-guard';
 export interface AttendanceServiceDeps {
   readonly attendance: AttendanceRepository;
   /** Module 24: the session (times, school, group, Teacher, status) and the group of a session. */
-  readonly sessions: Pick<ClassSessionService, 'getSession' | 'findGroupIdOf' | 'lockSession'>;
+  readonly sessions: Pick<ClassSessionService, 'getSession' | 'findGroupIdOf' | 'lockSession'> &
+    Partial<Pick<ClassSessionService, 'listCompletedSessionsEndedBetween' | 'assignSubstitute' | 'removeSubstitute'>>;
   /** Module 25: the protected Teacher actions go through it (GPS, time window, ownership, session not cancelled). */
   readonly smartGuard: Pick<SmartGuard, 'check'>;
   readonly teachers: Pick<TeacherLookup, 'findByUserId'>;
@@ -53,6 +54,25 @@ export interface ManagerAttendanceInput {
   readonly status: unknown;
   /** Required when an existing record changes status (a correction); not needed for a first marking. */
   readonly reason?: unknown;
+}
+
+/** 0.82.0: a School Manager assigns a substitute Teacher to one session (the caller comes from the verified token). */
+export interface SubstituteAssignmentInput {
+  /** The substitute's Teacher record id. */
+  readonly teacherId: unknown;
+  /** Optional; kept on the substitution history and on the group's Teacher record. */
+  readonly reason?: unknown;
+}
+
+/** 0.82.0: the outcome of a substitute change: the session's substitute now and the group's Teacher record that changed with it. */
+export interface SubstituteChangeDto {
+  readonly sessionId: string;
+  /** The group's own Teacher (Module 18 record id). */
+  readonly groupTeacherId: string;
+  /** The substitute now (null after a removal). */
+  readonly substituteTeacherId: string | null;
+  /** The group's Teacher record after the change (ABSENT after an assignment, PRESENT after a removal). */
+  readonly groupTeacherAttendance: AttendanceRecordDto;
 }
 
 export interface AttendanceListInput {
@@ -135,9 +155,13 @@ export class AttendanceService {
     return this.apply(session, { userId, role: 'TEACHER' }, 'STUDENT', changes, 'ALL');
   }
 
-  /** The Teacher records their own attendance as PRESENT. */
+  /**
+   * The Teacher records their own attendance as PRESENT. Only the group's own Teacher checks in: while a substitute is assigned Smart Guard refuses the group's Teacher (the
+   * substitute acts), and the substitute is refused here (0.82.0: the School Manager's assignment is the substitute's attendance).
+   */
   async checkInTeacher(sessionId: string, userId: string, input: TeacherCheckInInput): Promise<AttendanceBatchResultDto> {
     const session = await this.guard(sessionId, userId, input.gps);
+    if (session.substituteTeacherId) throw attendanceError('ATTENDANCE_SUBSTITUTE_CHECK_IN_NOT_NEEDED');
     return this.apply(session, { userId, role: 'TEACHER' }, 'TEACHER', [{ subjectId: session.teacherId, status: 'PRESENT', reason: input.reason }], 'NONE');
   }
 
@@ -147,6 +171,8 @@ export class AttendanceService {
   async setTeacherAttendanceByManager(sessionId: string, managerUserId: string, input: ManagerAttendanceInput): Promise<AttendanceBatchResultDto> {
     const status = parseStatus(input.status);
     const session = await this.openSession(sessionId);
+    // 0.82.0: while a substitute covers the session the group's Teacher stays ABSENT; recording them PRESENT is done by removing the substitute.
+    if (status === 'PRESENT' && session.substituteTeacherId) throw attendanceError('ATTENDANCE_SUBSTITUTE_ACTIVE');
     return this.apply(session, { userId: managerUserId, role: 'SCHOOL_MANAGER' }, 'TEACHER', [{ subjectId: session.teacherId, status, reason: input.reason }], 'NONE');
   }
 
@@ -157,14 +183,82 @@ export class AttendanceService {
     return this.apply(session, { userId: managerUserId, role: 'SCHOOL_MANAGER' }, 'STUDENT', [{ subjectId: studentId, status, reason: input.reason }], 'NEW_ONLY');
   }
 
+  // ------------------------------------------------------------------------------------------ the substitute Teacher (0.82.0, owner decision of 2026-12-09)
+
+  /**
+   * The School Manager assigns a substitute Teacher to ONE session (the group's own Teacher did not come) and, in the SAME transaction, records the group's Teacher ABSENT
+   * for it (a first marking, or a correction of an earlier record with the given reason or `SUBSTITUTE_ASSIGNED`). The substitution rules (window, eligibility, timetable
+   * conflicts) are Module 24's. From then on the substitute is the session's acting Teacher for every protected action.
+   */
+  async assignSubstitute(sessionId: string, managerUserId: string, input: SubstituteAssignmentInput): Promise<SubstituteChangeDto> {
+    const assign = this.sessions.assignSubstitute;
+    if (!assign) throw new Error('AttendanceService was built without Module 24 substitute writes');
+    if (typeof input.teacherId !== 'string' || input.teacherId.trim() === '') throw attendanceError('ATTENDANCE_INVALID_RECORD');
+    const teacherId = input.teacherId;
+    const reason = typeof input.reason === 'string' && input.reason.trim() !== '' ? input.reason : SUBSTITUTE_ASSIGNED_REASON;
+    return this.withRetry(() =>
+      this.unitOfWork.run(async (tx) => {
+        const { session } = await assign.call(this.sessions, { sessionId, substituteTeacherId: teacherId, actorUserId: managerUserId, reason: input.reason }, tx);
+        const [result] = await this.applyIn(tx, session, { userId: managerUserId, role: 'SCHOOL_MANAGER' }, 'TEACHER', [{ subjectId: session.teacherId, status: 'ABSENT', reason }], 'NONE');
+        return { sessionId: session.id, groupTeacherId: session.teacherId, substituteTeacherId: session.substituteTeacherId ?? null, groupTeacherAttendance: result!.record };
+      }),
+    );
+  }
+
+  /**
+   * The School Manager removes the substitute (the group's Teacher arrived late) and, in the SAME transaction, records the group's Teacher PRESENT (a correction of the ABSENT
+   * recorded at the assignment, with the given reason or `SUBSTITUTE_REMOVED`). The removed substitute is not counted as having covered the session; what they recorded stays.
+   */
+  async removeSubstitute(sessionId: string, managerUserId: string, input: { readonly reason?: unknown } = {}): Promise<SubstituteChangeDto> {
+    const remove = this.sessions.removeSubstitute;
+    if (!remove) throw new Error('AttendanceService was built without Module 24 substitute writes');
+    const reason = typeof input.reason === 'string' && input.reason.trim() !== '' ? input.reason : SUBSTITUTE_REMOVED_REASON;
+    return this.withRetry(() =>
+      this.unitOfWork.run(async (tx) => {
+        const { session } = await remove.call(this.sessions, { sessionId, actorUserId: managerUserId, reason: input.reason }, tx);
+        const [result] = await this.applyIn(tx, session, { userId: managerUserId, role: 'SCHOOL_MANAGER' }, 'TEACHER', [{ subjectId: session.teacherId, status: 'PRESENT', reason }], 'NONE');
+        return { sessionId: session.id, groupTeacherId: session.teacherId, substituteTeacherId: null, groupTeacherAttendance: result!.record };
+      }),
+    );
+  }
+
   // ------------------------------------------------------------------------------------------ the one automatic rule (the system, from Module 24 events)
 
   /**
-   * The session was COMPLETED: a Teacher with NO attendance record for it is ABSENT (created by the SYSTEM, AttendanceRecorded). An existing record (PRESENT or ABSENT,
+   * A COMPLETED session whose 30-minute post-end window has closed (driven by `markTeacherAbsentForSessionsPastWindow`, no longer by the COMPLETED event itself): a Teacher
+   * with NO attendance record for it is ABSENT (created by the SYSTEM, AttendanceRecorded). An existing record (PRESENT or ABSENT,
    * by the Teacher or the School Manager) is never touched. Idempotent: delivered twice, it changes nothing the second time.
    */
   markTeacherAbsentForCompletedSession(facts: SessionEndFacts): Promise<SystemAbsenceOutcome> {
     return this.systemTeacherAbsence(facts, false);
+  }
+
+  /**
+   * 0.79.0 (owner decision of 2026-12-06): the Teacher may record attendance until POST_SESSION_WINDOW_MINUTES (30) after the scheduled end, so the system no longer marks the
+   * Teacher ABSENT when the session is COMPLETED. It does so once that window has closed: this reads the COMPLETED sessions that ended at least 30 minutes ago, after `after`
+   * (the caller keeps the cursor), and applies the SAME idempotent rule as `markTeacherAbsentForCompletedSession` to each: a Teacher with no record is ABSENT (actor SYSTEM);
+   * an existing record (PRESENT or ABSENT, by the Teacher or the School Manager) is never touched. Stops at the first failure so the cursor never passes a session that was not
+   * handled (it is retried by the next call). Returns the new cursor and the counts.
+   */
+  async markTeacherAbsentForSessionsPastWindow(after: EndedSessionCursor, limit: number): Promise<{ processed: number; recorded: number; failed: number; cursor: EndedSessionCursor; more: boolean }> {
+    const list = this.sessions.listCompletedSessionsEndedBetween;
+    if (!list) throw new Error('AttendanceService: the sessions dependency has no listCompletedSessionsEndedBetween');
+    const cutoff = new Date(this.clock.now().getTime() - POST_SESSION_WINDOW_MINUTES * 60_000);
+    const rows = await list.call(this.sessions, after, cutoff, limit);
+    let cursor = after;
+    let recorded = 0;
+    let processed = 0;
+    for (const row of rows) {
+      try {
+        const outcome = await this.markTeacherAbsentForCompletedSession({ sessionId: row.id, schoolId: row.schoolId, groupId: row.groupId, teacherId: row.teacherId, occurrenceDate: row.occurrenceDate, scheduledStart: row.scheduledStart });
+        if (outcome === 'RECORDED') recorded += 1;
+      } catch {
+        return { processed, recorded, failed: 1, cursor, more: false };
+      }
+      processed += 1;
+      cursor = { scheduledEnd: row.scheduledEnd, id: row.id };
+    }
+    return { processed, recorded, failed: 0, cursor, more: rows.length >= limit };
   }
 
   /**
@@ -213,12 +307,18 @@ export class AttendanceService {
   async getSessionAttendance(sessionId: string, userId: string, tx?: TransactionContext, actor?: ActingContext): Promise<SessionAttendanceDto> {
     const session = await this.sessions.getSession(sessionId);
     const teacher = await this.teachers.findByUserId(userId, tx);
-    const isSessionTeacher = teacher !== undefined && teacher.id === session.teacherId;
+    // 0.82.0: the group's Teacher and the session's current substitute both read it.
+    const isSessionTeacher = teacher !== undefined && (teacher.id === session.teacherId || teacher.id === actingTeacherOf(session));
     const isRegionManager =
       actor?.role === 'REGION_MANAGER' && this.access !== undefined && (await this.access.canManage({ userId, role: 'REGION_MANAGER', schoolId: session.schoolId, activeEntityId: actor.activeEntityId }, tx));
     if (!isSessionTeacher && !isRegionManager && !(await this.schools.isSchoolManager(userId, session.schoolId, tx))) throw attendanceError('ATTENDANCE_READ_NOT_ALLOWED');
     const records = (await this.attendance.listBySession(sessionId, tx)).map(toAttendanceDto);
-    return { sessionId, teacher: records.find((r) => r.subjectType === 'TEACHER') ?? null, students: records.filter((r) => r.subjectType === 'STUDENT') };
+    return {
+      sessionId,
+      teacher: records.find((r) => r.subjectType === 'TEACHER') ?? null,
+      students: records.filter((r) => r.subjectType === 'STUDENT'),
+      substituteTeacherId: session.substituteTeacherId ?? null,
+    };
   }
 
   /** A student's attendance over time (the route guard allows the School Manager of the school and the student's own Parent). Newest session first by default. */
@@ -306,61 +406,77 @@ export class AttendanceService {
   ): Promise<AttendanceBatchResultDto> {
     if (session.status === 'CANCELLED') throw attendanceError('ATTENDANCE_SESSION_CANCELLED');
     if (roster === 'ALL') await this.assertCurrentlyAssigned(session.groupId, changes.map((c) => c.subjectId));
-    // Approved Module 29 rule: a student who already has an evaluation cannot be marked ABSENT. Marking ABSENT first takes the SESSION row lock (the same lock Module 29's
-    // evaluation writes take first), so the two can never interleave; the veto below then reads with a locking read. Writing PRESENT needs neither.
-    const markingStudentAbsent = subjectType === 'STUDENT' && changes.some((c) => c.status === 'ABSENT');
+    const results = await this.withRetry(() => this.unitOfWork.run((tx) => this.applyIn(tx, session, actor, subjectType, changes, roster)));
+    return { sessionId: session.id, results };
+  }
+
+  /** A concurrent insert of the same (session, subject) rolls everything back and the whole operation is retried (up to 3 attempts). */
+  private async withRetry<T>(work: () => Promise<T>): Promise<T> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        const results = await this.unitOfWork.run(async (tx) => {
-          if (markingStudentAbsent) await this.sessions.lockSession(session.id, tx);
-          const existing = new Map((await this.attendance.lockSubjects(session.id, subjectType, changes.map((c) => c.subjectId), tx)).map((r) => [r.snapshot.subjectId, r]));
-          if (roster === 'NEW_ONLY') await this.assertCurrentlyAssigned(session.groupId, changes.filter((c) => !existing.has(c.subjectId)).map((c) => c.subjectId));
-
-          // Phase 1: plan (pure). Any error here leaves nothing written.
-          const planned = changes.map((change) => {
-            const current = existing.get(change.subjectId);
-            if (!current) {
-              const record = AttendanceRecord.record({
-                sessionId: session.id, schoolId: session.schoolId, groupId: session.groupId, subjectType, subjectId: change.subjectId, status: change.status,
-                occurrenceDate: session.occurrenceDate, scheduledStart: session.scheduledStart, actorUserId: actor.userId, actorRole: actor.role, clock: this.clock,
-              });
-              return { change, record, correction: undefined as AttendanceCorrection | undefined, isNew: true };
-            }
-            const correction = current.correct({ status: change.status, reason: change.reason, actorUserId: actor.userId, actorRole: actor.role, clock: this.clock });
-            return { change, record: current, correction, isNew: false };
-          });
-
-          if (markingStudentAbsent && this.evaluationGuard) {
-            const becomingAbsent = planned.filter((p) => p.change.status === 'ABSENT' && (p.isNew || p.correction !== undefined)).map((p) => p.change.subjectId);
-            if (becomingAbsent.length > 0) {
-              const evaluated = await this.evaluationGuard.findEvaluatedStudents(session.id, becomingAbsent, tx);
-              if (evaluated.length > 0) throw attendanceError('ATTENDANCE_STUDENT_ALREADY_EVALUATED', { studentIds: [...evaluated] });
-            }
-          }
-
-          // Phase 2: write (one transaction).
-          const out: AttendanceChangeResultDto[] = [];
-          for (const p of planned) {
-            if (p.isNew) {
-              if (!(await this.attendance.insertIfAbsent(p.record, tx))) throw new ConcurrentInsert();
-              await this.outbox.publishFrom(p.record, tx);
-              out.push({ subjectId: p.change.subjectId, outcome: 'RECORDED', record: toAttendanceDto(p.record) });
-            } else if (p.correction) {
-              await this.attendance.applyCorrection(p.record, p.correction, tx);
-              await this.outbox.publishFrom(p.record, tx);
-              out.push({ subjectId: p.change.subjectId, outcome: 'CORRECTED', record: toAttendanceDto(p.record) });
-            } else {
-              out.push({ subjectId: p.change.subjectId, outcome: 'UNCHANGED', record: toAttendanceDto(p.record) });
-            }
-          }
-          return out;
-        });
-        return { sessionId: session.id, results };
+        return await work();
       } catch (error) {
         if (!(error instanceof ConcurrentInsert)) throw error;
         if (attempt >= MAX_ATTEMPTS) throw attendanceError('ATTENDANCE_CONCURRENT_CHANGE');
       }
     }
+  }
+
+  /** The planning and writing of `apply`, inside the caller's transaction (0.82.0: also used by the substitute use cases, which change Module 24 in the same transaction). */
+  private async applyIn(
+    tx: TransactionContext,
+    session: ClassSessionDto,
+    actor: { userId: string; role: ActorRole },
+    subjectType: SubjectType,
+    changes: readonly Change[],
+    roster: 'ALL' | 'NEW_ONLY' | 'NONE',
+  ): Promise<AttendanceChangeResultDto[]> {
+    if (session.status === 'CANCELLED') throw attendanceError('ATTENDANCE_SESSION_CANCELLED');
+    // Approved Module 29 rule: a student who already has an evaluation cannot be marked ABSENT. Marking ABSENT first takes the SESSION row lock (the same lock Module 29's
+    // evaluation writes take first), so the two can never interleave; the veto below then reads with a locking read. Writing PRESENT needs neither.
+    const markingStudentAbsent = subjectType === 'STUDENT' && changes.some((c) => c.status === 'ABSENT');
+    if (markingStudentAbsent) await this.sessions.lockSession(session.id, tx);
+    const existing = new Map((await this.attendance.lockSubjects(session.id, subjectType, changes.map((c) => c.subjectId), tx)).map((r) => [r.snapshot.subjectId, r]));
+    if (roster === 'NEW_ONLY') await this.assertCurrentlyAssigned(session.groupId, changes.filter((c) => !existing.has(c.subjectId)).map((c) => c.subjectId));
+
+    // Phase 1: plan (pure). Any error here leaves nothing written.
+    const planned = changes.map((change) => {
+      const current = existing.get(change.subjectId);
+      if (!current) {
+        const record = AttendanceRecord.record({
+          sessionId: session.id, schoolId: session.schoolId, groupId: session.groupId, subjectType, subjectId: change.subjectId, status: change.status,
+          occurrenceDate: session.occurrenceDate, scheduledStart: session.scheduledStart, actorUserId: actor.userId, actorRole: actor.role, clock: this.clock,
+        });
+        return { change, record, correction: undefined as AttendanceCorrection | undefined, isNew: true };
+      }
+      const correction = current.correct({ status: change.status, reason: change.reason, actorUserId: actor.userId, actorRole: actor.role, clock: this.clock });
+      return { change, record: current, correction, isNew: false };
+    });
+
+    if (markingStudentAbsent && this.evaluationGuard) {
+      const becomingAbsent = planned.filter((p) => p.change.status === 'ABSENT' && (p.isNew || p.correction !== undefined)).map((p) => p.change.subjectId);
+      if (becomingAbsent.length > 0) {
+        const evaluated = await this.evaluationGuard.findEvaluatedStudents(session.id, becomingAbsent, tx);
+        if (evaluated.length > 0) throw attendanceError('ATTENDANCE_STUDENT_ALREADY_EVALUATED', { studentIds: [...evaluated] });
+      }
+    }
+
+    // Phase 2: write (one transaction).
+    const out: AttendanceChangeResultDto[] = [];
+    for (const p of planned) {
+      if (p.isNew) {
+        if (!(await this.attendance.insertIfAbsent(p.record, tx))) throw new ConcurrentInsert();
+        await this.outbox.publishFrom(p.record, tx);
+        out.push({ subjectId: p.change.subjectId, outcome: 'RECORDED', record: toAttendanceDto(p.record) });
+      } else if (p.correction) {
+        await this.attendance.applyCorrection(p.record, p.correction, tx);
+        await this.outbox.publishFrom(p.record, tx);
+        out.push({ subjectId: p.change.subjectId, outcome: 'CORRECTED', record: toAttendanceDto(p.record) });
+      } else {
+        out.push({ subjectId: p.change.subjectId, outcome: 'UNCHANGED', record: toAttendanceDto(p.record) });
+      }
+    }
+    return out;
   }
 }
 

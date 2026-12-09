@@ -20,6 +20,14 @@ export interface ClassSessionDto {
   readonly cancelSource: CancelSource | null;
   readonly cancelReason: string | null;
   readonly slotRetireReason: SlotRetirementReason | null;
+  /**
+   * 0.82.0: the substitute Teacher of THIS session (assigned by a School Manager), present only while one is assigned. `teacherId` always stays the group's own Teacher.
+   * Use `actingTeacherOf(session)` for "who acts in this session" (ownership of every protected Teacher action).
+   */
+  readonly substituteTeacherId?: string | null;
 }
+
+/** 0.82.0: the Teacher who acts in the session now: its substitute when one is assigned, else the group's own Teacher. */
+export const actingTeacherOf = (session: { readonly teacherId: string; readonly substituteTeacherId?: string | null }): string => session.substituteTeacherId ?? session.teacherId;
 
 export const toSessionDto = (session: ClassSession): ClassSessionDto => ({ ...session.snapshot });

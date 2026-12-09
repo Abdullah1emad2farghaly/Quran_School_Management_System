@@ -8,7 +8,7 @@ import {
   type UnitOfWork,
 } from '../../../00-shared-kernel/public';
 import type { OutboxService } from '../../../06-domain-events-outbox/public';
-import { initialPasswordFromPhone, normalizePhone, type IdentityService } from '../../../08-identity-core/public';
+import { generateTemporaryPassword, initialPasswordFromPhone, normalizePhone, type IdentityService } from '../../../08-identity-core/public';
 import type { RoleService } from '../../../09-roles-permissions/public';
 import type { SchoolLookup } from '../../../16-schools/public';
 import { normalizeAddressText } from '../../../15-unified-address/public';
@@ -21,6 +21,7 @@ import { toParentAddressDto, toParentDto, toParentSchoolLinkDto, type ParentAddr
 import type { ParentAddressEntry, ParentRepository, ParentSortKey } from '../ports/parent-repository';
 import type { ParentSchoolLinkRepository } from '../ports/parent-school-link-repository';
 import type { ParentStudentDependencies } from '../ports/parent-student-dependencies';
+import { NO_ACCOUNT_EDITS, type AccountEditRequester, type PersonAccountEditGuard } from '../ports/person-account-edit-guard';
 
 /**
  * A Parent's address FOLLOWS THE SCHOOL: its administrative unit is the unit of the school the Parent is registered through (so the country and
@@ -44,10 +45,25 @@ export interface ParentRegistrationResult {
   readonly accountCreated: boolean;
 }
 
-/** V1: only the free-text locality can be corrected here (the administrative unit follows the school). The personal name is the account's canonical name (Module 08) shared by every role of the account. */
+/**
+ * The free-text locality (the administrative unit follows the school) and, since 0.81.0, the personal name and the phone. The name and the phone live on the shared login
+ * account (Module 08): they can be changed only when the account belongs to the requester's schools alone and holds no role other than PARENT / TEACHER.
+ */
 export interface UpdateParentInput {
   /** `undefined` = no change; a text or `null` = the new locality (null / blank clears it). */
   readonly villageName?: unknown;
+  /** 0.81.0: `undefined` = no change; otherwise the corrected personal name (exactly three parts). */
+  readonly name?: unknown;
+  /** 0.81.0: `undefined` = no change; otherwise the corrected phone (any accepted format, normalized to E.164; must not belong to another account). */
+  readonly phone?: unknown;
+  /** 0.81.0: the verified session (never the request body). Required to change the name or the phone; without it they are refused (fail closed). */
+  readonly requester?: AccountEditRequester;
+}
+
+/** 0.81.0: the result of a manager-initiated password reset. `temporaryPassword` is shown ONCE and never stored in plain text. */
+export interface ParentPasswordResetResult {
+  readonly parent: ParentDto;
+  readonly temporaryPassword: string;
 }
 
 export interface ListParentsInput {
@@ -61,10 +77,14 @@ export interface ParentServiceDeps {
   readonly parents: ParentRepository;
   readonly links: ParentSchoolLinkRepository;
   readonly schools: Pick<SchoolLookup, 'findById'>;
-  readonly identity: Pick<IdentityService, 'findById' | 'findByPhone' | 'createUser' | 'findManyByIds'>;
+  readonly identity: Pick<IdentityService, 'findById' | 'findByPhone' | 'createUser' | 'findManyByIds'> & Partial<Pick<IdentityService, 'changePhone' | 'correctFullName' | 'resetPassword'>>;
   readonly roles: Pick<RoleService, 'assignRole' | 'hasRole'>;
   /** Students that depend on a Parent-to-School relationship (Module 19 supplies the real one; see `parent-student-dependencies.ts`). */
   readonly studentDependencies: ParentStudentDependencies;
+  /** 0.81.0: may the requester change this account (see the port)? Absent = nothing about an account may be changed (fail closed). */
+  readonly accountGuard?: PersonAccountEditGuard;
+  /** 0.81.0: the temporary password of a reset (default: 8 random digits from a secure source). Tests inject a fixed one. */
+  readonly temporaryPassword?: () => string;
   readonly unitOfWork: UnitOfWork;
   readonly outbox: OutboxService;
   readonly clock?: Clock;
@@ -97,6 +117,8 @@ export class ParentService {
   private readonly identity: ParentServiceDeps['identity'];
   private readonly roles: ParentServiceDeps['roles'];
   private readonly studentDependencies: ParentStudentDependencies;
+  private readonly accountGuard: PersonAccountEditGuard;
+  private readonly temporaryPassword: () => string;
   private readonly unitOfWork: UnitOfWork;
   private readonly outbox: OutboxService;
   private readonly clock: Clock;
@@ -108,6 +130,8 @@ export class ParentService {
     this.identity = deps.identity;
     this.roles = deps.roles;
     this.studentDependencies = deps.studentDependencies;
+    this.accountGuard = deps.accountGuard ?? NO_ACCOUNT_EDITS;
+    this.temporaryPassword = deps.temporaryPassword ?? (() => generateTemporaryPassword());
     this.unitOfWork = deps.unitOfWork;
     this.outbox = deps.outbox;
     this.clock = deps.clock ?? new SystemClock();
@@ -222,33 +246,66 @@ export class ParentService {
   // ---------------------------------------------------------------------------------------------- update
 
   /**
-   * Corrects the Parent's free-text locality. The administrative unit stays the one the Parent's current address already has (it follows the school
-   * the Parent was registered through). A changed address becomes the current one and the previous one stays in the history; an unchanged address
-   * changes nothing. The phone, the name, the organization and the account never change here.
+   * Corrects the Parent. Every field is optional but at least one is required (PARENT_UPDATE_EMPTY):
+   *  - `villageName`: the free-text locality. The administrative unit stays the one the current address already has (it follows the school). A changed address becomes the
+   *    current one and the previous one stays in the history; an unchanged address changes nothing.
+   *  - `name` / `phone` (0.81.0): live on the shared login account (Module 08). Allowed only when the account holds no role other than PARENT / TEACHER
+   *    (PARENT_ACCOUNT_PRIVILEGED) and every school it is linked to (as a Parent and as a Teacher) is one the requester manages (PARENT_ACCOUNT_SHARED). A phone of another
+   *    account is USER_PHONE_ALREADY_EXISTS (never merged). A changed phone revokes every session of the account (Module 10, PHONE_CHANGED). The account's own events
+   *    (UserFullNameCorrected, UserPhoneChanged) are audited. The students' names are NOT changed automatically.
+   * Everything runs in ONE transaction. The organization, the password and the roles never change here.
    */
   async updateParent(parentId: string, input: UpdateParentInput, actorId: string, tx?: TransactionContext): Promise<ParentDto> {
-    if (input.villageName === undefined) throw parentError('PARENT_UPDATE_EMPTY');
-    const villageName = normalizeAddressText(input.villageName, 'village');
+    if (input.villageName === undefined && input.name === undefined && input.phone === undefined) throw parentError('PARENT_UPDATE_EMPTY');
+    const villageName = input.villageName === undefined ? undefined : normalizeAddressText(input.villageName, 'village');
+    const name = input.name === undefined ? undefined : normalizeParentName(input.name);
+    const phone = input.phone === undefined ? undefined : normalizePhone(input.phone);
 
     return this.inTransaction(tx, async (t) => {
       const parent = await this.parents.lockById(parentId, t);
       if (!parent) throw parentError('PARENT_NOT_FOUND');
 
-      let changed = false;
-      {
+      if (name !== undefined || phone !== undefined) {
+        const account = await this.identity.findById(parent.userId, t);
+        if (!account) throw new Error(`Parent account ${parent.userId} is missing`); // data-integrity failure, not a client error
+        const nameChanges = name !== undefined && name !== account.fullName;
+        const phoneChanges = phone !== undefined && phone !== account.phone;
+        if (nameChanges || phoneChanges) {
+          await this.requireEditableAccount(parent.userId, input.requester, 'NAME_PHONE', t);
+          const identity = this.accountWriter();
+          if (nameChanges) await identity.correctFullName(parent.userId, name, t);
+          if (phoneChanges) await identity.changePhone(parent.userId, phone, t);
+        }
+      }
+
+      if (villageName !== undefined) {
         const current = await this.parents.findCurrentAddress(parent.id, t);
         const next: ParentAddressValue = { administrativeUnitId: current?.administrativeUnitId ?? null, villageName };
         if (!current || !sameAddress(current, next)) {
           await this.parents.replaceCurrentAddress(this.addressEntry(parent.id, next, actorId), t);
           parent.addressChanged(actorId, this.clock);
-          changed = true;
+          await this.parents.update(parent, t);
+          await this.outbox.publishFrom(parent, t);
         }
       }
-      if (changed) {
-        await this.parents.update(parent, t);
-        await this.outbox.publishFrom(parent, t);
-      }
       return this.toDto(parent, t);
+    });
+  }
+
+  /**
+   * 0.81.0 (owner decision of 2026-12-09, replacing "show the password", which is impossible and forbidden by §23): the School Manager issues a NEW temporary password for the
+   * Parent's account. It is returned ONCE (to be handed to the Parent) and stored only as a hash; the account must change it at the next sign-in, and every session of the account
+   * is revoked (Module 10, PASSWORD_RESET). Refused for an account that holds a role other than PARENT / TEACHER (PARENT_ACCOUNT_PRIVILEGED); a Parent linked to several schools may
+   * be reset by a manager of any of them (the password is not shared data the way the name is).
+   */
+  async resetParentPassword(parentId: string, requester: AccountEditRequester | undefined, tx?: TransactionContext): Promise<ParentPasswordResetResult> {
+    return this.inTransaction(tx, async (t) => {
+      const parent = await this.parents.lockById(parentId, t);
+      if (!parent) throw parentError('PARENT_NOT_FOUND');
+      await this.requireEditableAccount(parent.userId, requester, 'PASSWORD', t);
+      const temporaryPassword = this.temporaryPassword();
+      await this.accountWriter().resetPassword(parent.userId, temporaryPassword, t);
+      return { parent: await this.toDto(parent, t), temporaryPassword };
     });
   }
 
@@ -352,6 +409,25 @@ export class ParentService {
     await this.links.insert(link, t);
     await this.outbox.publishFrom(link, t);
     return link;
+  }
+
+  /** 0.81.0: refuses unless the requester may change this account (privileged account: never; name / phone: only an account of the requester's schools alone). */
+  private async requireEditableAccount(userId: string, requester: AccountEditRequester | undefined, what: 'PASSWORD' | 'NAME_PHONE', t: TransactionContext): Promise<void> {
+    if (!requester) throw parentError('PARENT_ACCOUNT_PRIVILEGED'); // no verified session: fail closed
+    const assessment = await this.accountGuard.assess(userId, requester, t);
+    if (assessment.privileged) throw parentError('PARENT_ACCOUNT_PRIVILEGED');
+    if (what === 'NAME_PHONE' && !assessment.onlyRequesterSchools) throw parentError('PARENT_ACCOUNT_SHARED');
+  }
+
+  /** The account writes of Module 08 (wired in production; a composition without them cannot change an account). */
+  private accountWriter(): Pick<IdentityService, 'changePhone' | 'correctFullName' | 'resetPassword'> {
+    const { changePhone, correctFullName, resetPassword } = this.identity;
+    if (!changePhone || !correctFullName || !resetPassword) throw new Error('ParentService was built without the account writes of Module 08');
+    return {
+      changePhone: changePhone.bind(this.identity),
+      correctFullName: correctFullName.bind(this.identity),
+      resetPassword: resetPassword.bind(this.identity),
+    };
   }
 
   /** Gives an existing, identity-confirmed account the PARENT role only if it does not hold it. Nothing else about the account changes. */

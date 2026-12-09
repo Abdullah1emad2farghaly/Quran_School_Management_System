@@ -1,5 +1,6 @@
 import { listQueryParameters, ref, schema as s, type AuthorizationDoc, type ErrorDoc, type ModuleApiDoc, type OperationDoc } from '../../../04-validation-api/public';
 import { StudentPermissions } from '../../application/services/student-authorization';
+import { STUDENT_GENDERS } from '../../domain/value-objects/student-gender';
 import { STUDENT_STATUSES } from '../../domain/value-objects/student-status';
 import { STUDENT_LIST_SPEC } from './student-routes';
 
@@ -45,13 +46,14 @@ const studentSchema = s.object(
     parentId: s.uuid({ description: 'The Student\'s ONE Parent (Module 17). Never changes in V1.' }),
     fullName: s.string({ description: 'At least three parts; the second and third parts are the Parent\'s first and second names.', example: 'عمر أحمد محمد' }),
     nationalId: s.string({ description: 'The Egyptian National ID: exactly 14 digits, unique across the whole system. Never changes in V1.', example: '30001010123456' }),
+    gender: { type: 'string', nullable: true, enum: [...STUDENT_GENDERS, null], description: 'MALE or FEMALE. Required for every student registered since 0.80.0; null only for a student registered before that whose gender was never set (set it with `PATCH /students/{id}`).', example: 'MALE' },
     joinDate: s.string({ format: 'date', description: 'The join date (business date, Africa/Cairo).', example: '2026-10-18' }),
     status: s.string({ enum: STUDENT_STATUSES, description: 'ACTIVE, INACTIVE or ARCHIVED (final).' }),
     address: ref('StudentAddress'),
     createdAt: s.dateTime(),
     updatedAt: s.dateTime(),
   },
-  ['id', 'schoolId', 'organizationId', 'parentId', 'fullName', 'nationalId', 'joinDate', 'status', 'address', 'createdAt', 'updatedAt'],
+  ['id', 'schoolId', 'organizationId', 'parentId', 'fullName', 'nationalId', 'gender', 'joinDate', 'status', 'address', 'createdAt', 'updatedAt'],
 );
 
 const teacherStudentSchema = s.object(
@@ -79,10 +81,14 @@ const historySchema = s.object(
     newStatus: s.string({ nullable: true, description: 'ACTIVE, INACTIVE or ARCHIVED; null for a correction of the name or join date.' }),
     previousFullName: s.string({ nullable: true }),
     newFullName: s.string({ nullable: true }),
+    previousGender: { type: 'string', nullable: true, enum: [...STUDENT_GENDERS, null] },
+    newGender: { type: 'string', nullable: true, enum: [...STUDENT_GENDERS, null] },
     previousJoinDate: s.string({ nullable: true, format: 'date' }),
     newJoinDate: s.string({ nullable: true, format: 'date' }),
+    previousNationalId: s.string({ nullable: true, description: '0.81.0: the National ID before a correction; null when it did not change.' }),
+    newNationalId: s.string({ nullable: true, description: '0.81.0: the corrected National ID; null when it did not change.' }),
   },
-  ['id', 'studentId', 'action', 'actorId', 'occurredAt', 'reason', 'previousStatus', 'newStatus', 'previousFullName', 'newFullName', 'previousJoinDate', 'newJoinDate'],
+  ['id', 'studentId', 'action', 'actorId', 'occurredAt', 'reason', 'previousStatus', 'newStatus', 'previousFullName', 'newFullName', 'previousGender', 'newGender', 'previousJoinDate', 'newJoinDate', 'previousNationalId', 'newNationalId'],
 );
 
 const addressExample = { administrativeUnitId: UNIT_ID, villageName: 'برمشا', since: '2026-10-18T09:30:00.000Z' };
@@ -104,6 +110,7 @@ const studentExample = (overrides: Record<string, unknown> = {}): Record<string,
   parentId: PARENT_ID,
   fullName: 'عمر أحمد محمد',
   nationalId: '30001010123456',
+  gender: 'MALE',
   joinDate: '2026-10-18',
   status: 'ACTIVE',
   address: addressExample,
@@ -118,9 +125,9 @@ const schoolIdParam = { schoolId: { description: 'The school id.', example: SCHO
 
 const validationErrors: ErrorDoc = {
   status: 400,
-  codes: ['INVALID_STUDENT_NAME', 'INVALID_STUDENT_NATIONAL_ID', 'INVALID_STUDENT_JOIN_DATE', 'INVALID_STUDENT_REASON', 'STUDENT_UPDATE_EMPTY'],
+  codes: ['INVALID_STUDENT_NAME', 'INVALID_STUDENT_NATIONAL_ID', 'INVALID_STUDENT_JOIN_DATE', 'INVALID_STUDENT_GENDER', 'INVALID_STUDENT_REASON', 'STUDENT_UPDATE_EMPTY', 'STUDENT_NATIONAL_ID_REASON_REQUIRED'],
   description:
-    'The name has fewer than three parts or is longer than 200 characters, the National ID is not exactly 14 digits, the join date is not a real YYYY-MM-DD date, the reason is too long, or an update carries neither a name nor a join date.',
+    'The name has fewer than three parts or is longer than 200 characters, the National ID is not exactly 14 digits, the join date is not a real YYYY-MM-DD date, the reason is too long, an update carries nothing to change, or a National ID correction has no reason.',
 };
 const concurrent: ErrorDoc = { status: 409, codes: ['STUDENT_CONCURRENT_MODIFICATION'], description: 'A concurrent update could not be resolved; retry.' };
 const archivedErrors: ErrorDoc = { status: 422, codes: ['STUDENT_ARCHIVED', 'STUDENT_INVALID_STATUS_TRANSITION'], description: 'The action is not allowed in the Student\'s current status (an ARCHIVED student is read-only and final).' };
@@ -163,20 +170,21 @@ export const studentApiDoc: ModuleApiDoc = {
         'The School Manager registers a Student of THEIR school under a Parent who belongs to the school\'s organization and is actively linked to that school. **Name:** at least three parts; the second part is the Parent\'s first name and the third part the Parent\'s second name. **National ID:** exactly 14 digits, unique across the WHOLE system (every organization, school and status): a duplicate is `409 STUDENT_NATIONAL_ID_CONFLICT` and nothing about the existing student is revealed or changed. **Join date:** optional, defaults to today (Africa/Cairo). The Student has no login and no address of their own: the address read back is the Parent\'s current address. The group is assigned later by the Groups module.',
       authorization: schoolManager(StudentPermissions.CREATE, 'The school named in the body (the caller must be its active manager).'),
       request: {
-        description: 'The school, the Parent, the Student\'s full name and National ID, and optionally the join date.',
+        description: 'The school, the Parent, the Student\'s full name, National ID and gender, and optionally the join date.',
         schema: s.object(
           {
             schoolId: s.uuid({ example: SCHOOL_ID }),
             parentId: s.uuid({ example: PARENT_ID, description: 'A Parent actively linked to the school (see `GET /parents/schools/{schoolId}`).' }),
             fullName: s.string({ maxLength: 1000, description: 'At least three parts; parts 2 and 3 are the Parent\'s first and second names.', example: 'عمر أحمد محمد' }),
             nationalId: s.string({ maxLength: 40, description: 'Exactly 14 digits (Arabic-Indic digits are accepted and converted).', example: '30001010123456' }),
+            gender: s.string({ enum: STUDENT_GENDERS, maxLength: 20, description: 'REQUIRED: `MALE` or `FEMALE` (case-insensitive).', example: 'MALE' }),
             joinDate: s.string({ maxLength: 40, nullable: true, description: 'YYYY-MM-DD. Optional.', example: '2026-10-18' }),
           },
-          ['schoolId', 'parentId', 'fullName', 'nationalId'],
+          ['schoolId', 'parentId', 'fullName', 'nationalId', 'gender'],
         ),
         examples: {
-          minimal: { summary: 'Without a join date', value: { schoolId: SCHOOL_ID, parentId: PARENT_ID, fullName: 'عمر أحمد محمد', nationalId: '30001010123456' } },
-          withJoinDate: { summary: 'With a join date', value: { schoolId: SCHOOL_ID, parentId: PARENT_ID, fullName: 'عمر أحمد محمد', nationalId: '30001010123456', joinDate: '2026-10-18' } },
+          minimal: { summary: 'Without a join date', value: { schoolId: SCHOOL_ID, parentId: PARENT_ID, fullName: 'عمر أحمد محمد', nationalId: '30001010123456', gender: 'MALE' } },
+          withJoinDate: { summary: 'With a join date', value: { schoolId: SCHOOL_ID, parentId: PARENT_ID, fullName: 'عمر أحمد محمد', nationalId: '30001010123456', gender: 'MALE', joinDate: '2026-10-18' } },
         },
       },
       success: { status: 201, description: 'The Student was registered (ACTIVE).', data: ref('Student'), example: studentExample() },
@@ -263,7 +271,7 @@ export const studentApiDoc: ModuleApiDoc = {
         status: 200,
         description: 'The history entries.',
         data: s.array(ref('StudentHistoryEntry')),
-        example: [{ id: HISTORY_ID, studentId: STUDENT_ID, action: 'REGISTERED', actorId: USER_ID, occurredAt: '2026-10-18T09:30:00.000Z', reason: null, previousStatus: null, newStatus: 'ACTIVE', previousFullName: null, newFullName: 'عمر أحمد محمد', previousJoinDate: null, newJoinDate: '2026-10-18' }],
+        example: [{ id: HISTORY_ID, studentId: STUDENT_ID, action: 'REGISTERED', actorId: USER_ID, occurredAt: '2026-10-18T09:30:00.000Z', reason: null, previousStatus: null, newStatus: 'ACTIVE', previousFullName: null, newFullName: 'عمر أحمد محمد', previousGender: null, newGender: 'MALE', previousJoinDate: null, newJoinDate: '2026-10-18', previousNationalId: null, newNationalId: null }],
       },
       errors: [NOT_ALLOWED, notFound],
     },
@@ -271,24 +279,36 @@ export const studentApiDoc: ModuleApiDoc = {
       method: 'patch',
       path: '/:id',
       operationId: 'updateStudent',
-      summary: 'Correct a Student\'s name and/or join date',
+      summary: 'Correct a Student\'s name, gender, join date and/or National ID',
       description:
-        'Corrects the name and/or the join date of an ACTIVE or INACTIVE Student; the previous values stay in the history. A new name must keep the Parent\'s first and second names as its second and third parts. The **Parent, the school and the National ID never change** (no transfer and no automatic move to another Parent in V1). A value equal to the current one changes nothing. An ARCHIVED Student is read-only.',
+        'Corrects the name, the gender, the join date and/or (0.81.0) the National ID of an ACTIVE or INACTIVE Student; the previous values stay in the history. A new name must keep the Parent\'s first and second names as its second and third parts. A corrected National ID must still be 14 digits and unique in the whole system (`STUDENT_NATIONAL_ID_CONFLICT`, the other student is never revealed) and needs a `reason` (`STUDENT_NATIONAL_ID_REASON_REQUIRED`), kept in the history. The **Parent and the school never change** (no transfer and no automatic move to another Parent in V1; they are ignored if sent). A value equal to the current one changes nothing. An ARCHIVED Student is read-only.',
       authorization: schoolManager(StudentPermissions.UPDATE, 'The Student\'s school (the caller must be its active manager).'),
       pathParams: studentIdParam,
       request: {
-        description: 'The corrected name and/or join date (at least one).',
+        description: 'The corrected name, gender, join date and/or National ID (at least one). Sending the gender also sets it for a student registered before 0.80.0 that has none.',
         schema: s.object(
           {
             fullName: s.string({ maxLength: 1000, example: 'عمر أحمد محمد' }),
+            gender: s.string({ enum: STUDENT_GENDERS, maxLength: 20, example: 'FEMALE' }),
             joinDate: s.string({ maxLength: 40, example: '2026-10-20' }),
+            nationalId: s.string({ maxLength: 40, description: '0.81.0: the corrected National ID (14 digits; Arabic-Indic digits accepted). Requires `reason`.', example: '30001010123457' }),
+            reason: s.string({ nullable: true, maxLength: 500, description: '0.81.0: why the details are corrected; REQUIRED when the National ID changes. Kept in the history.', example: 'خطأ في كتابة الرقم القومي' }),
           },
           [],
         ),
-        examples: { correctJoinDate: { summary: 'Correct the join date', value: { joinDate: '2026-10-20' } } },
+        examples: {
+          correctJoinDate: { summary: 'Correct the join date', value: { joinDate: '2026-10-20' } },
+          correctNationalId: { summary: 'Correct the National ID (with a reason)', value: { nationalId: '30001010123457', reason: 'خطأ في كتابة الرقم القومي' } },
+        },
       },
       success: { status: 200, description: 'The Student after the change.', data: ref('Student'), example: studentExample({ joinDate: '2026-10-20' }) },
-      errors: [validationErrors, NOT_ALLOWED, notFound, concurrent, { status: 422, codes: ['STUDENT_NAME_PARENT_MISMATCH', 'STUDENT_ARCHIVED'], description: 'The new name does not carry the Parent\'s first and second names as its second and third parts, or the Student is ARCHIVED.' }],
+      errors: [
+        validationErrors,
+        NOT_ALLOWED,
+        notFound,
+        { status: 409, codes: ['STUDENT_CONCURRENT_MODIFICATION', 'STUDENT_NATIONAL_ID_CONFLICT'], description: 'A concurrent update could not be resolved (retry), or the corrected National ID already belongs to another student.' },
+        { status: 422, codes: ['STUDENT_NAME_PARENT_MISMATCH', 'STUDENT_ARCHIVED'], description: 'The new name does not carry the Parent\'s first and second names as its second and third parts, or the Student is ARCHIVED.' },
+      ],
     },
     lifecycleOperation('deactivate', StudentPermissions.DEACTIVATE, 'ACTIVE', 'INACTIVE', 'Moves an ACTIVE Student to INACTIVE (for example a temporary stop).', [concurrent, archivedErrors]),
     lifecycleOperation('reactivate', StudentPermissions.REACTIVATE, 'INACTIVE', 'ACTIVE', 'Moves an INACTIVE Student back to ACTIVE, only while the school is ACTIVE and the Parent is still linked to it. An ARCHIVED Student can never be reactivated.', [

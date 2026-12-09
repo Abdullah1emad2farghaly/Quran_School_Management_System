@@ -26,11 +26,17 @@ const schoolManager = (permissionId: string, scope: string): AuthorizationDoc =>
 
 const NOT_ALLOWED: ErrorDoc = { status: 403, codes: ['ACCESS_DENIED', 'PASSWORD_CHANGE_REQUIRED'], description: 'The caller lacks the permission or the scope (no reason is given), or the account must first change its initial password.' };
 const notFound: ErrorDoc = { status: 404, codes: ['PARENT_NOT_FOUND'], description: 'The Parent does not exist.' };
+/** 0.81.0: the account rules of a manager's change to a Parent's login account. */
+const accountRules = (what: string): ErrorDoc => ({
+  status: 422,
+  codes: ['PARENT_ACCOUNT_PRIVILEGED', 'PARENT_ACCOUNT_SHARED'],
+  description: `The account holds a role other than PARENT / TEACHER (a manager, a collector...), so a School Manager never changes it (\`PARENT_ACCOUNT_PRIVILEGED\`), or ${what}`,
+});
 const addressErrors: ErrorDoc = {
   status: 400,
   codes: ['INVALID_PARENT_NAME', 'PARENT_UPDATE_EMPTY', 'INVALID_PARENT_ADDRESS', 'INVALID_PHONE_NUMBER'],
   description:
-    'The name does not have exactly three parts, the phone is malformed, an update carries no `villageName` (`PARENT_UPDATE_EMPTY`), or the free-text locality is invalid (not text, too long or containing control characters).',
+    'The name does not have exactly three parts, the phone is malformed, an update carries nothing to change (`PARENT_UPDATE_EMPTY`), or the free-text locality is invalid (not text, too long or containing control characters).',
 };
 
 const addressSchema = s.object(
@@ -206,22 +212,55 @@ export const parentApiDoc: ModuleApiDoc = {
       method: 'patch',
       path: '/:id',
       operationId: 'updateParent',
-      summary: 'Correct a Parent\'s village / locality',
+      summary: 'Correct a Parent\'s name, phone and/or village / locality',
       description:
-        'Changes the free-text village / locality of the Parent\'s address; the administrative unit stays the one that follows the school. A changed address becomes the current one and the previous address stays in the history. An unchanged address changes nothing. The name (the account\'s canonical name, shared by every role of the account), the phone, the organization and the account (password, status, roles) are never changed here. `villageName` is required (`PARENT_UPDATE_EMPTY`); `null` or a blank text clears it.',
+        'Every field is optional but at least one is required (`PARENT_UPDATE_EMPTY`); a value equal to the current one changes nothing. **`villageName`:** the free-text village / locality of the address (the administrative unit stays the one that follows the school); a changed address becomes the current one and the previous address stays in the history; `null` or a blank text clears it. **`name` and `phone` (0.81.0):** they live on the Parent\'s login ACCOUNT, shared by every role and school of the account, so they change only when the account holds no role other than PARENT / TEACHER (`PARENT_ACCOUNT_PRIVILEGED`) and every school it is linked to (as a Parent and as a Teacher) is one the caller manages (`PARENT_ACCOUNT_SHARED`). The name must have exactly three parts; the phone must not belong to another account (`USER_PHONE_ALREADY_EXISTS`, never merged). A changed phone becomes the login identifier and every session of the account is revoked. The children\'s names are NOT changed automatically (correct them with `PATCH /students/{id}`). Name and phone changes are audited (`UserFullNameCorrected`, `UserPhoneChanged`). The organization, the password and the roles never change here (use `POST /parents/{id}/reset-password` for the password).',
       authorization: schoolManager(ParentPermissions.UPDATE, 'A school the Parent is actively linked to (loaded server-side).'),
       pathParams: parentIdParam,
       request: {
-        description: 'The corrected free-text village / locality.',
-        schema: s.object({ villageName: VILLAGE_NAME }, []),
-        examples: { newVillage: { summary: 'Correct the village', value: { villageName: 'مطاي' } } },
+        description: 'The corrected name, phone and/or free-text village / locality (at least one).',
+        schema: s.object(
+          {
+            name: s.string({ maxLength: 200, description: '0.81.0: the corrected personal name: EXACTLY three parts.', example: 'أحمد محمد علي' }),
+            phone: s.string({ maxLength: 40, description: '0.81.0: the corrected phone (any accepted format; normalized to E.164). It becomes the login identifier.', example: '01001234599' }),
+            villageName: VILLAGE_NAME,
+          },
+          [],
+        ),
+        examples: {
+          newVillage: { summary: 'Correct the village', value: { villageName: 'مطاي' } },
+          nameAndPhone: { summary: 'Correct the name and the phone', value: { name: 'أحمد محمد علي', phone: '01001234599' } },
+        },
       },
       success: { status: 200, description: 'The Parent after the change.', data: ref('Parent'), example: parentExample({ address: { ...addressExample, villageName: 'مطاي' } }) },
       errors: [
         addressErrors,
         NOT_ALLOWED,
         notFound,
-        { status: 409, codes: ['PARENT_CONCURRENT_MODIFICATION'], description: 'A concurrent update could not be resolved; retry.' },
+        { status: 409, codes: ['PARENT_CONCURRENT_MODIFICATION', 'USER_PHONE_ALREADY_EXISTS', 'USER_CONCURRENT_MODIFICATION'], description: 'The new phone belongs to another account (never merged), or a concurrent update could not be resolved (retry).' },
+        accountRules('the account is also linked to schools the caller does not manage, so its name and phone (shared by all of them) cannot be changed here (`PARENT_ACCOUNT_SHARED`).'),
+      ],
+    },
+    {
+      method: 'post',
+      path: '/:id/reset-password',
+      operationId: 'resetParentPassword',
+      summary: 'Issue a new temporary password for a Parent (0.81.0)',
+      description:
+        'Existing passwords are stored only as one-way hashes and can never be shown to anyone (Master Specification §23). Instead the School Manager issues a NEW temporary password: 8 random digits, returned ONCE in this response (hand it to the Parent; it is never stored in plain text and cannot be read again). The account must change it at the next sign-in (only `POST /auth/change-password` and logout work until then) and every session of the account is revoked. Refused for an account that holds a role other than PARENT / TEACHER (`PARENT_ACCOUNT_PRIVILEGED`). The reset is audited (`UserPasswordReset`, actor = the manager). No request body.',
+      authorization: schoolManager(ParentPermissions.RESET_PASSWORD, 'A school the Parent is actively linked to (loaded server-side).'),
+      pathParams: parentIdParam,
+      success: {
+        status: 200,
+        description: 'The Parent and the new temporary password (shown once).',
+        data: ref('ParentPasswordReset'),
+        example: { parent: parentExample(), temporaryPassword: '48215937', mustChangePassword: true },
+      },
+      errors: [
+        NOT_ALLOWED,
+        notFound,
+        { status: 409, codes: ['PARENT_CONCURRENT_MODIFICATION', 'USER_CONCURRENT_MODIFICATION'], description: 'A concurrent update could not be resolved; retry.' },
+        { status: 422, codes: ['PARENT_ACCOUNT_PRIVILEGED'], description: 'The account holds a role other than PARENT / TEACHER (a manager, a collector...): a School Manager never resets it.' },
       ],
     },
     {
@@ -247,6 +286,14 @@ export const parentApiDoc: ModuleApiDoc = {
     Parent: parentSchema,
     ParentWithChildrenCount: parentWithChildrenCountSchema,
     ParentSchoolLink: linkSchema,
+    ParentPasswordReset: s.object(
+      {
+        parent: ref('Parent'),
+        temporaryPassword: s.string({ description: 'The NEW temporary password (8 digits), shown ONCE. It is never stored in plain text and cannot be read again.', example: '48215937' }),
+        mustChangePassword: s.boolean({ description: 'Always true: the Parent must change this password at the next sign-in.' }),
+      },
+      ['parent', 'temporaryPassword', 'mustChangePassword'],
+    ),
     ParentRegistration: s.object(
       {
         parent: ref('Parent'),

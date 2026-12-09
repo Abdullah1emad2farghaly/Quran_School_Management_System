@@ -67,3 +67,8 @@ Parent + Teacher (and ORGANIZATION_MANAGER/SCHOOL_MANAGER + Teacher) share ONE a
 
 ## `schoolIds` for the School Manager (0.78.1)
 In `GET /teachers/{id}` and `GET /teachers/schools/{schoolId}`, when the session acts as SCHOOL_MANAGER, `schoolIds` holds only the session's ACTIVE school (`activeEntityId` from the verified token; the route guard has already proven the Teacher is linked to it). The Teacher's other schools are not revealed. Every other role (REGION_MANAGER keeps all the Teacher's schools), `GET /teachers/me` (the Teacher's own profile) and the registration response are unchanged. Presentation-layer only (`teacher-handlers.ts`, `teacher-routes.ts`): no service, permission or query change.
+
+## Name / phone corrections and password reset (0.81.0, owner decision of 2026-12-09)
+- New `PATCH /teachers/{id}` (`teachers.teacher.update`): `name` and/or `phone` (at least one; `TEACHER_UPDATE_EMPTY`), under the same account rules as the Parent (`TEACHER_ACCOUNT_PRIVILEGED`, `TEACHER_ACCOUNT_SHARED`, `USER_PHONE_ALREADY_EXISTS`; a changed phone revokes every session). `schoolIds` in the answer is narrowed like `GET /teachers/{id}`.
+- New `POST /teachers/{id}/reset-password` (`teachers.teacher.reset-password`): a NEW 8-digit temporary password returned once; mandatory change at next sign-in; every session revoked; never for a privileged account.
+- The guard is the Module 17 port `PersonAccountEditGuard` (the same instance as Parents), so a person who is both a Parent and a Teacher is judged on all their school links. See `docs/PARENTS.md`.

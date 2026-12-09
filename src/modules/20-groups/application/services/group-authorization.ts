@@ -33,6 +33,11 @@ export interface GroupAuthorizationDeps {
   readonly access: Pick<SchoolManagementAccess, 'canManage'>;
   readonly parents: Pick<ParentLookup, 'findByUserId'>;
   readonly teachers: Pick<TeacherLookup, 'findByUserId'>;
+  /**
+   * 0.82.0 (optional; Module 24 through the composition root, Module 20 never imports it): the groups where this Teacher is the CURRENT substitute of a session whose window
+   * is open now (15 minutes before its start until 30 minutes after its end). Such a Teacher acts as the Teacher of that group for that window only.
+   */
+  readonly substitutes?: { listGroupIdsSubstitutedNow(teacherId: string): Promise<readonly string[]> };
 }
 
 /**
@@ -42,7 +47,8 @@ export interface GroupAuthorizationDeps {
  *     student's assignment history; all resolved from server data, never from a client-claimed school).
  *   - SCHOOL_MANAGER: list the groups of ONE Teacher (`groups.group.list-by-teacher`, scope target TEACHER, resolved by Module 18: an active manager link to at least one school of the Teacher). The
  *     service then narrows the list to the schools the viewer manages, so a Teacher's groups in another school are never revealed.
- *   - TEACHER: read ONLY the ACTIVE groups they teach (and list their students), in a school they are actively linked to; list their own groups.
+ *   - TEACHER: read ONLY the ACTIVE groups they teach (and list their students), in a school they are actively linked to; list their own groups. 0.82.0: a Teacher who is the
+ *     current substitute of one of the group's sessions is treated as its Teacher while that session's window is open (the per-session ownership is checked by each module).
  *   - PARENT: read ONLY the ACTIVE group of one of their own children (the Parent view: name and Teacher name, no student list).
  *   - ORGANIZATION_MANAGER and MAIN_ADMIN: NO Group permission (a scope never grants a permission).
  * The MANAGEMENT/GROUP resolver answers `true` only on positive proof and per ROLE: a role is never allowed through another role's proof.
@@ -69,7 +75,9 @@ export function registerGroupAuthorization(deps: GroupAuthorizationDeps): void {
           return deps.access.canManage({ userId, role, schoolId: group.schoolId, ...entity });
         case 'TEACHER': {
           const teacher = await deps.teachers.findByUserId(userId);
-          return group.status === 'ACTIVE' && teacher !== undefined && group.teacherId === teacher.id && teacher.schoolIds.includes(group.schoolId) && entityAllowsSchool(activeEntityId, group.schoolId);
+          if (group.status !== 'ACTIVE' || teacher === undefined || !teacher.schoolIds.includes(group.schoolId) || !entityAllowsSchool(activeEntityId, group.schoolId)) return false;
+          if (group.teacherId === teacher.id) return true;
+          return deps.substitutes !== undefined && (await deps.substitutes.listGroupIdsSubstitutedNow(teacher.id)).includes(group.id);
         }
         case 'PARENT': {
           const parent = await deps.parents.findByUserId(userId);

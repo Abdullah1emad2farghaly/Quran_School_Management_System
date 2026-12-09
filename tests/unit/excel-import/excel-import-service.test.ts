@@ -278,6 +278,28 @@ describe('group schedule rules (Module 23 rules apply, nothing new is invented)'
 });
 
 describe('Arabic and English messages', () => {
+  it('0.80.0: the student gender is required and checked per row; an accepted value is shown in the preview and a wrong or empty one blocks the confirmation', async () => {
+    const { t, school, manager } = await setup();
+    const ok = await t.upload(school.id, manager.id, workbook([validRow('ar'), validRow('en', { studentGender: 'FEMALE' })]));
+    expect(ok.rows.items.map((r) => r.student.gender)).toEqual(['MALE', 'FEMALE']);
+    const bad = await t.upload(school.id, manager.id, workbook([validRow('ar', { studentGender: 'غير معروف' }), validRow('ar', { studentGender: '' })]));
+    expect(bad.issues.filter((i) => i.column === 'studentGender').map((i) => i.code)).toEqual([ImportIssueCodes.EXCEL_IMPORT_INVALID_GENDER, ImportIssueCodes.EXCEL_IMPORT_REQUIRED_VALUE]);
+    expect(bad.canConfirm).toBe(false);
+  });
+
+  it('0.80.0: confirming registers a NEW student with the gender of the sheet, and never changes the gender of an existing student', async () => {
+    const { t, school, manager } = await setup();
+    const girl = validRow('ar', { studentGender: 'أنثى' });
+    const p = await t.upload(school.id, manager.id, workbook([girl]));
+    await t.importer.confirmPreview(p.id, manager.id, 'ar');
+    const created = (await t.students.findByNationalId(girl.studentNationalId!))!;
+    expect(created.gender).toBe('FEMALE');
+    const again = await t.upload(school.id, manager.id, workbook([{ ...girl, studentGender: 'ذكر' }]));
+    expect(again.rows.items[0]!.student.decision).toBe('EXISTING');
+    await t.importer.confirmPreview(again.id, manager.id, 'ar');
+    expect((await t.students.findByNationalId(girl.studentNationalId!))!.gender).toBe('FEMALE');
+  });
+
   it('every finding carries a stable code and its message in BOTH languages (Arabic in Arabic letters, naming the column in the template\'s own words)', async () => {
     const { t, school, manager } = await setup();
     const p = await t.upload(school.id, manager.id, workbook([validRow('ar', { groupName: '', learningMode: 'غير معروف', startingSurah: '300', groupSchedule: 'Funday 16:00-17:00', studentNationalId: '12' })]));

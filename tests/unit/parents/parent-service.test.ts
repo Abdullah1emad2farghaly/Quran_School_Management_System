@@ -260,7 +260,7 @@ describe('update, history and school links', () => {
     expect((await t.parents.updateParent(parent.id, { villageName: null }, t.orgAdmin.id)).address).toMatchObject({ administrativeUnitId: before.administrativeUnitId, villageName: null });
   });
 
-  it('an unchanged address writes nothing; an empty update is refused; the name is not updatable here', async () => {
+  it('an unchanged address writes nothing; an empty update is refused; the name needs a verified requester (0.81.0)', async () => {
     const { t, register } = await setup();
     const { parent } = await register();
     const before = t.h.store.messages.length;
@@ -269,6 +269,8 @@ describe('update, history and school links', () => {
     expect((await t.parents.listAddressHistory(parent.id)).length).toBe(1);
     expect(await codeOf(t.parents.updateParent(parent.id, {}, t.orgAdmin.id))).toBe('PARENT_UPDATE_EMPTY');
     expect(await codeOf(t.parents.updateParent('00000000-0000-4000-8000-000000000000', { ...ADDRESS }, t.orgAdmin.id))).toBe('PARENT_NOT_FOUND');
+    // 0.81.0: without the verified session a name change is refused (fail closed) and nothing changes
+    expect(await codeOf(t.parents.updateParent(parent.id, { name: 'محمود خالد سعيد' }, t.orgAdmin.id))).toBe('PARENT_ACCOUNT_PRIVILEGED');
     expect((await t.parents.getParent(parent.id)).name).toBe(NAME);
   });
 

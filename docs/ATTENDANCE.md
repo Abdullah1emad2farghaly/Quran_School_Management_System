@@ -9,7 +9,7 @@ Master Specification §51 and the approved Module 26 decisions of the project ow
 
 ## The one automatic rule: a Teacher who does not check in, or who cancels, is ABSENT
 Approved by the project owner. It is applied **by the system** (actor role `SYSTEM`, user id the nil UUID `00000000-0000-0000-0000-000000000000`), driven by Module 24's existing events through the outbox, with no timer or job of its own:
-- **Session COMPLETED** (`ClassSessionCompleted`, at the scheduled end) and the Teacher has **no** attendance record → an `ABSENT` record is created (`AttendanceRecorded`). An existing record (PRESENT or ABSENT, by the Teacher or the School Manager) is never touched.
+- **30 minutes after a COMPLETED session ended** (0.79.0, owner decision of 2026-12-06; earlier: at `ClassSessionCompleted`) and the Teacher has **no** attendance record → an `ABSENT` record is created (`AttendanceRecorded`). It is done by `TeacherAbsenceScheduler` (polls every 30 s, `AttendanceService.markTeacherAbsentForSessionsPastWindow`, reads Module 24's `listCompletedSessionsEndedBetween`, cursor kept in memory, first scan looks back 7 days: a longer outage is not recovered automatically). An existing record (PRESENT or ABSENT, by the Teacher or the School Manager) is never touched.
 - **The Teacher cancels the session** (`ClassSessionCancelled` with `cancelSource = TEACHER`) → the Teacher is `ABSENT`. No record → created. An existing `PRESENT` record (the Teacher had checked in) becomes `ABSENT` as a **SYSTEM correction** with the fixed reason `SESSION_CANCELLED_BY_TEACHER`, and the previous value is kept in the append-only history (`AttendanceCorrected`).
 - **A cancellation by the system** (a retired schedule slot, `cancelSource = SCHEDULE_SLOT_RETIRED`) marks nobody: the Teacher is not at fault.
 - Idempotent (delivery is at least once): the same event twice changes nothing the second time. **Students are never touched** (a boundary test checks the handler does not mention them).
@@ -19,7 +19,7 @@ Approved by the project owner. It is applied **by the system** (actor role `SYST
 ## Who does what
 | Action | Who | GPS / Smart Guard | Reason |
 |---|---|---|---|
-| Record students (one batch) | the session's Teacher | **yes**: one GPS reading for the whole batch (Module 25: ownership, window start−15 min..end inclusive, ≤ 50 m, accuracy ≤ 20 m, session not cancelled) | only for a student whose **existing** record changes status |
+| Record students (one batch) | the session's Teacher | **yes**: one GPS reading for the whole batch (Module 25: ownership, window start−15 min..end + 30 min inclusive, ≤ 50 m, accuracy ≤ 20 m, session not cancelled) | only for a student whose **existing** record changes status |
 | Teacher check-in (PRESENT) | the session's Teacher | **yes** (only inside the window, which ends with the session) | only if an `ABSENT` record exists (a correction) |
 | Automatic Teacher `ABSENT` (session completed with no record, or cancelled by the Teacher) | the system (`SYSTEM`) | no (not an action of a person) | not needed for a first record; fixed reason `SESSION_CANCELLED_BY_TEACHER` when it overrides a PRESENT record |
 | Record / correct the Teacher (PRESENT or ABSENT) | School Manager of the school | **no**, any time | only if an existing record changes status |
@@ -46,6 +46,8 @@ Approved with Module 29 (spec §52): a student who already has an evaluation for
 | `POST /sessions/:id/teacher/check-in` `{ gps, reason? }` | `attendance.teacher.check-in` | the session's Teacher + Smart Guard |
 | `PUT /sessions/:id/teacher` `{ status, reason? }` | `attendance.record.correct` | School Manager |
 | `PUT /sessions/:id/students/:studentId` `{ status, reason? }` | `attendance.record.correct` | School Manager |
+| `POST /sessions/:id/substitute` `{ teacherId, reason? }` (0.82.0) | `attendance.substitute.manage` | School Manager: assigns a substitute Teacher to this session; the group's Teacher is recorded ABSENT |
+| `POST /sessions/:id/substitute/remove` `{ reason? }` (0.82.0) | `attendance.substitute.manage` | School Manager: removes the substitute; the group's Teacher is recorded PRESENT |
 
 Every write returns `{ sessionId, results: [{ subjectId, outcome: RECORDED | CORRECTED | UNCHANGED, record }] }`. Permissions are registered through the Authorization Engine; no new scope resolver (Module 20's MANAGEMENT/GROUP through the session, Module 19's MANAGEMENT/STUDENT). Documented in OpenAPI. The `gps` field is not marked required in the schema on purpose so that a missing reading returns `SMART_GUARD_GPS_REQUIRED` (and an invalid one `SMART_GUARD_GPS_INVALID`) and not a generic validation error.
 
@@ -66,7 +68,7 @@ Contract the Notifications phase can build on (nothing to change in Module 26):
 - **Whether:** only for activities scheduled for that session that still have no record. **Approved definition (project owner, 2026-10-31):** an activity is "scheduled" only when a specific assignment for it was explicitly defined for the session BEFORE it starts (§48, §63); a session has no scheduled activity unless one was defined, and missing records never justify creating records automatically. Modules 27 and 28 must expose, through public read interfaces, the scheduled activities of a session and the teaching records that exist for it, before Modules 31–34 can implement the reminder. Attendance records are unrelated to the reminder.
 
 ## Technical interpretations (not business rules; please confirm or change)
-0. **Timing at the very end of the session:** Smart Guard's window is inclusive of the scheduled end and the system marks the Teacher ABSENT when the session is COMPLETED at that same end. A check-in in the last instant that loses this race then needs a reason (it is a correction of the automatic ABSENT). Likewise a Teacher who checked in and then cancels becomes ABSENT (the approved rule is applied literally); a School Manager cannot undo it because the session is cancelled.
+0. **Timing after the end of the session:** Smart Guard's window is inclusive up to 30 minutes after the scheduled end, and the system marks the Teacher ABSENT only after that window (see above), so a Teacher who checks in during those 30 minutes is simply PRESENT with no reason needed; after the system ABSENT exists, changing it is a correction that needs a reason. A Teacher who checked in and then cancels becomes ABSENT (the approved rule is applied literally); a School Manager cannot undo it because the session is cancelled.
 1. **A School Manager may also make a first marking** of a student or the Teacher (not only correct): the approved text allows the Manager to "record the Teacher as ABSENT" and to "correct"; for students I applied the same rule (no reason for a first marking; a reason for any change).
 2. A Teacher can only correct **students currently assigned** to the group (the batch rule); the School Manager can correct a record of a student who has left.
 3. Teacher correction of their own record: a check-in over an `ABSENT` record counts as a correction and needs a reason.
@@ -95,3 +97,6 @@ npm run build
 
 ## School Manager dashboard read (additive, 0.76.0)
 `AttendanceService.listStatusesOfSessions(sessionIds)` (+ `AttendanceRepository.listStatusesOfSessions`, in-memory and SQL): `{ sessionId, subjectType, subjectId, status }` of every PERSISTED record of the given sessions (served by `uq_attendance_session_subject`). A subject without a record is simply not returned; nothing is inferred. No attendance rule, write path or the automatic Teacher-absence rule changed; no new import (the boundary test is unchanged).
+
+## Substitute Teacher (0.82.0)
+Owner decision of 2026-12-09. Assign / remove run in ONE transaction with the Module 24 change. The group's Teacher record: first marking ABSENT (no reason needed) or a correction with the given reason or `SUBSTITUTE_ASSIGNED`; on removal a correction to PRESENT with the reason or `SUBSTITUTE_REMOVED`. The substitute records the students (Smart Guard checks the acting Teacher) and does not check in (`ATTENDANCE_CHECK_IN_NOT_NEEDED`); the manager cannot set the group's Teacher PRESENT while a substitute is assigned (`ATTENDANCE_SUBSTITUTE_ACTIVE`). `GET /sessions/:id` returns `substituteTeacherId` and is readable by the substitute.

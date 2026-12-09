@@ -47,6 +47,26 @@ export interface TeacherTaughtGroup {
   readonly exams: StudentExamCounts;
 }
 
+/** 0.82.0: the sessions of ONE group the Teacher covered as a substitute (a School Manager assigned them and did not remove them; cancelled sessions are not counted). */
+export interface TeacherSubstituteGroup {
+  readonly schoolId: string;
+  readonly schoolName: string | null;
+  readonly groupId: string;
+  readonly groupName: string | null;
+  readonly sessions: number;
+}
+
+/**
+ * 0.82.0 (owner decision of 2026-12-09): the Teacher's two kinds of sessions in the period, inside the authorized schools:
+ *  - `ownSessions`: the Teacher's OWN attendance in the sessions of the groups they taught (every stint, not only the page): present of total (a session covered by a substitute
+ *    counts as ABSENT, because the Teacher was recorded ABSENT for it);
+ *  - `substituteSessions`: how many sessions they covered as a substitute (no "of": substitute sessions are not planned), with the groups.
+ */
+export interface TeacherSessionSummary {
+  readonly ownSessions: AttendanceCounts;
+  readonly substituteSessions: { readonly total: number; readonly groups: readonly TeacherSubstituteGroup[] };
+}
+
 /**
  * The report of ONE Teacher (Master Specification §68), data only, limited to the requester's authorized schools: a School Manager only ever sees their own schools, an Organization Manager the schools of their
  * organization, even when the Teacher also works elsewhere. `groups` is ONE PAGE of the Teacher's taught groups (the only pagination; files hold every entry). No subscription, payment or other financial data, no score,
@@ -58,5 +78,7 @@ export interface TeacherReport {
   /** When the report was produced (UTC ISO). */
   readonly generatedAt: string;
   readonly teacher: TeacherReportTeacher;
+  /** 0.82.0: own sessions (present / absent / total) and substitute sessions, over the whole period (never just the page). */
+  readonly summary: TeacherSessionSummary;
   readonly groups: readonly TeacherTaughtGroup[];
 }

@@ -10,6 +10,7 @@ import {
   SessionService,
   createRequireAuthentication,
   createRevokeSessionsOnUserDeactivatedHandler,
+  createRevokeSessionsOnCredentialsResetHandler,
 } from '../modules/10-sessions-jwt/public';
 import { getSequelize, getUnitOfWork } from './database';
 import { env } from './env';
@@ -61,6 +62,7 @@ export function registerSessionEventHandlers(): void {
   if (handlersRegistered) return;
   handlersRegistered = true;
   getEventHandlerRegistry().register(createRevokeSessionsOnUserDeactivatedHandler(getSessionService()));
+  getEventHandlerRegistry().register(createRevokeSessionsOnCredentialsResetHandler(getSessionService()));
 }
 
 let expiryScheduler: SessionExpiryScheduler | undefined;

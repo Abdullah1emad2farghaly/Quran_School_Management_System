@@ -3,16 +3,16 @@ import type { OutboxService } from '../../../06-domain-events-outbox/public';
 import type { SchoolLookup } from '../../../16-schools/public';
 import type { TeacherLookup } from '../../../18-teachers/public';
 import type { GroupService } from '../../../20-groups/public';
-import type { ClassSessionService } from '../../../24-sessions/public';
+import { actingTeacherOf, type ClassSessionService } from '../../../24-sessions/public';
 import { smartGuardError, type SmartGuard } from '../../../25-smart-guard/public';
 import type { AttendanceService } from '../../../26-attendance/public';
 import type { MemorizationService } from '../../../27-memorization/public';
 import type { RevisionService } from '../../../28-revision/public';
 import { Evaluation, normalizeNote, type EvaluationScore } from '../../domain/entities/evaluation';
 import { evaluationError } from '../../domain/errors/evaluation-errors';
-import { evaluationPhaseAt, graceEndsAt, warningDueAt, type EvaluationPhase } from '../../domain/services/evaluation-window';
+import { evaluationPhaseAt, graceEndsAt, warningDueAt } from '../../domain/services/evaluation-window';
 import {
-  GRACE_MINUTES, MAX_BATCH_STUDENTS, assignmentRefsOf, availableCategories, isAcceptableScore, isEvaluationCategory, roundScore, type AssignmentContext, type EvaluationCategory,
+  MAX_BATCH_STUDENTS, assignmentRefsOf, availableCategories, isAcceptableScore, isEvaluationCategory, roundScore, type AssignmentContext, type EvaluationCategory,
 } from '../../domain/value-objects/evaluation-rules';
 import {
   toEvaluationDto, withAssignments, type AttendanceView, type EvaluationBatchResultDto, type EvaluationChangeResultDto, type EvaluationDto, type SessionEvaluationStatusDto, type SessionEvaluationsDto, type StudentEvaluationStatusDto,
@@ -23,7 +23,7 @@ export interface EvaluationServiceDeps {
   readonly evaluations: EvaluationRepository;
   /** Module 24: the session, its group, and the session row lock (the per-session serialization that makes the attendance/evaluation rule hold under concurrency). */
   readonly sessions: Pick<ClassSessionService, 'getSession' | 'findGroupIdOf' | 'lockSession'>;
-  /** Module 25: every Teacher write goes through it, with the approved narrow post-completion grace exception (`allowAfterEndMinutes`). */
+  /** Module 25: every Teacher write goes through it (its window closes 30 minutes after the scheduled end, the same window as this module's). */
   readonly smartGuard: Pick<SmartGuard, 'check'>;
   readonly teachers: Pick<TeacherLookup, 'findByUserId'>;
   /** Module 20: the eligible roster (students currently assigned to the group). */
@@ -73,8 +73,8 @@ const ROSTER_PAGE_SIZE = 100;
  *    ONE optional note of at most 200 characters, saved once and never changed.
  *  - ATTENDANCE (cross-module invariant, enforced in ONE transaction under the session row lock): a student marked ABSENT cannot be evaluated, and (Module 26's veto, fed by
  *    `findEvaluatedStudents`) a student already evaluated cannot be marked ABSENT. UNMARKED is never read as ABSENT.
- *  - WINDOW (by the SCHEDULED end, Module 24): until the end the Teacher records and may modify scores; for 15 minutes after the end only MISSING evaluations can be recorded
- *    (Smart Guard + GPS still required: the narrow `allowAfterEndMinutes` exception); then every write is closed for good. A missing evaluation is NEVER created by the system.
+ *  - WINDOW (by the SCHEDULED end, Module 24): the Teacher records and may modify scores until 30 minutes after the end (Smart Guard + GPS still required); then every
+ *    write is closed for good. A missing evaluation is NEVER created by the system.
  *  - NO history: a score change overwrites the score. Events (EvaluationRecorded / EvaluationScoresUpdated) carry the integration data the Notifications modules need for the
  *    Parent; nothing is notified here. `getSessionEvaluationStatus` is the read for the pre-end warning.
  * Route guards authorize first (roles, permissions, scope); this service adds ownership, the window and the business rules.
@@ -112,14 +112,14 @@ export class EvaluationService {
 
   /**
    * Creates the evaluations of students that have none and modifies scores of existing ones, all of it or none of it. Outcomes per student: RECORDED (created), UPDATED (a score
-   * changed), UNCHANGED (the same scores again). After the scheduled end (grace) an existing evaluation cannot be touched: only missing ones are created.
+   * changed), UNCHANGED (the same scores again). Until 30 minutes after the scheduled end both creating and modifying are allowed.
    */
   async recordEvaluations(sessionId: string, userId: string, input: RecordEvaluationsInput): Promise<EvaluationBatchResultDto> {
     const entries = parseEntries(input.records);
     const teacher = await this.teachers.findByUserId(userId);
     if (!teacher) throw smartGuardError('SMART_GUARD_NOT_SESSION_TEACHER');
-    // The ONLY caller that passes the grace exception (approved). Smart Guard checks ownership, the window (start - 15 min .. end + 15 min), GPS and a non-cancelled session.
-    await this.smartGuard.check({ teacherId: teacher.id, sessionId, gps: input.gps, allowAfterEndMinutes: GRACE_MINUTES });
+    // Smart Guard checks ownership, the window (start - 15 min .. end + 30 min), GPS and a non-cancelled session.
+    await this.smartGuard.check({ teacherId: teacher.id, sessionId, gps: input.gps });
     const session = await this.sessions.getSession(sessionId);
     await this.assertCurrentlyAssigned(session.groupId, entries.map((e) => e.studentId));
     const studentIds = entries.map((e) => e.studentId);
@@ -140,7 +140,7 @@ export class EvaluationService {
           // 4. The current state.
           const existing = new Map((await this.repo.lockBySessionAndStudents(session.id, studentIds, tx)).map((e) => [e.snapshot.studentId, e]));
           const contexts = await this.assignmentContexts(session.id, studentIds, tx);
-          return this.applyEntries(locked, userId, entries, existing, contexts, phase, tx);
+          return this.applyEntries(locked, userId, entries, existing, contexts, tx);
         });
         return { sessionId: session.id, results };
       } catch (error) {
@@ -157,17 +157,11 @@ export class EvaluationService {
     entries: readonly Entry[],
     existing: ReadonlyMap<string, Evaluation>,
     contexts: ReadonlyMap<string, AssignmentContext>,
-    phase: EvaluationPhase,
     tx: TransactionContext,
   ): Promise<EvaluationChangeResultDto[]> {
     // Students without an evaluation need an applicable assignment (the assignment is what makes an evaluation available).
     const noAssignment = entries.filter((e) => !existing.has(e.studentId) && availableCategories(contexts.get(e.studentId) ?? NO_CONTEXT).length === 0).map((e) => e.studentId);
     if (noAssignment.length > 0) throw evaluationError('EVALUATION_NO_APPLICABLE_ASSIGNMENT', { studentIds: noAssignment });
-    // After the scheduled end ONLY missing evaluations can be recorded: an existing one cannot be touched (no score change, no duplicate).
-    if (phase === 'GRACE') {
-      const touched = entries.filter((e) => existing.has(e.studentId)).map((e) => e.studentId);
-      if (touched.length > 0) throw evaluationError('EVALUATION_GRACE_CREATE_ONLY', { studentIds: touched, graceMinutes: GRACE_MINUTES }, { minutes: GRACE_MINUTES });
-    }
 
     type Planned = { entry: Entry; evaluation: Evaluation; isNew: boolean };
     const planned: Planned[] = entries.map((entry) => {
@@ -231,7 +225,8 @@ export class EvaluationService {
   async getSessionEvaluations(sessionId: string, userId: string, tx?: TransactionContext): Promise<SessionEvaluationsDto> {
     const session = await this.sessions.getSession(sessionId, tx);
     const teacher = await this.teachers.findByUserId(userId, tx);
-    const isSessionTeacher = teacher !== undefined && teacher.id === session.teacherId;
+    // 0.82.0: the group's Teacher and the session's current substitute both read it.
+    const isSessionTeacher = teacher !== undefined && (teacher.id === session.teacherId || teacher.id === actingTeacherOf(session));
     if (!isSessionTeacher && !(await this.schools.isSchoolManager(userId, session.schoolId, tx))) throw evaluationError('EVALUATION_READ_NOT_ALLOWED');
     return { sessionId, evaluations: await this.withAssignmentObjects((await this.repo.listBySession(sessionId, tx)).map(toEvaluationDto), tx) };
   }
@@ -272,7 +267,8 @@ export class EvaluationService {
       return { studentId, attendance, availableCategories: categories, evaluated: isEvaluated, evaluationRequired: attendance === 'PRESENT' && categories.length > 0 && !isEvaluated };
     });
     return {
-      sessionId, groupId: session.groupId, teacherId: session.teacherId, status: session.status, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd,
+      // 0.82.0: the ACTING Teacher (the substitute while one is assigned) receives the session warnings.
+      sessionId, groupId: session.groupId, teacherId: actingTeacherOf(session), status: session.status, scheduledStart: session.scheduledStart, scheduledEnd: session.scheduledEnd,
       warningDueAt: warningDueAt(session.scheduledEnd), graceEndsAt: graceEndsAt(session.scheduledEnd), students, incompleteStudentIds: students.filter((s) => s.evaluationRequired).map((s) => s.studentId),
     };
   }

@@ -70,3 +70,15 @@ IMPLEMENTED, UNVERIFIED: owner corrections to `GET /schools/{id}/dashboard` (can
 
 ## 0.78.0 addendum
 IMPLEMENTED, UNVERIFIED: `groupId` / `groupName` on the student read endpoints; `childrenCount` on the school's Parent list. Details: `docs/PROJECT-CHANGELOG.md` 0.78.0.
+
+## 0.79.0 addendum: 30 minutes after the end of the session
+IMPLEMENTED, UNVERIFIED: Teacher attendance, memorization, revision and evaluations (create and modify) stay open until 30 minutes after the scheduled end; the automatic Teacher ABSENT moved to a polling job after that window (`TeacherAbsenceScheduler`). Touches Modules 24, 25, 26, 27, 28 and 29; no migration. Details: `docs/PROJECT-CHANGELOG.md` 0.79.0.
+
+## 0.80.0 addendum: student gender
+IMPLEMENTED, UNVERIFIED: required `gender` (MALE / FEMALE) when registering a student, editable with history; new required Excel column; migration `20261207100000-students-gender.js`. Details: `docs/PROJECT-CHANGELOG.md` 0.80.0.
+
+## 0.81.0 addendum: manager corrections and password reset
+IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-09): `PATCH /parents/{id}` also corrects the name and phone; new `PATCH /teachers/{id}`; new `POST /parents/{id}/reset-password` and `POST /teachers/{id}/reset-password` (a new temporary password shown once, never the old one); `PATCH /students/{id}` also corrects the National ID with a reason. Touches Modules 08, 10, 17, 18, 19 and 35; migrations `20261209100000-auth-sessions-phone-changed-reason` and `20261209110000-student-history-national-id`. No module status above changes. The owner must run `npm run db:migrate`, `npm run typecheck`, `npm test`, `npm run api:verify`, `npm run test:db` and `npm run build`. Details: `docs/PROJECT-CHANGELOG.md` 0.81.0.
+
+## 0.82.0 addendum: substitute Teacher of one session
+IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-09): `POST /attendance/sessions/{id}/substitute` and `/substitute/remove` (School Manager), the group's Teacher recorded ABSENT / PRESENT in the same transaction, the substitute acting for the session through Smart Guard (Modules 25, 27, 28, 29, 20), notifications to the substitute (Module 32), audit (Module 35), and the Teacher report summary (own sessions "X of Y" + substitute count). Touches Modules 20, 24, 25, 26, 27, 28, 29, 32, 35, 38; migration `20261210100000-class-session-substitutes`. No module status above changes. The owner must run `npm run db:migrate`, `npm run typecheck`, `npm test`, `npm run api:verify`, `npm run test:db` and `npm run build`. Details: `docs/PROJECT-CHANGELOG.md` 0.82.0.

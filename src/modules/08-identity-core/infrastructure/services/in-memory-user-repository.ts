@@ -15,6 +15,7 @@ export class InMemoryUserRepository implements UserRepository {
   async update(user: User, _tx: TransactionContext): Promise<void> {
     const row = this.rows.get(user.id);
     if (!row || row.version !== user.version) throw identityError('USER_CONCURRENT_MODIFICATION');
+    for (const other of this.rows.values()) if (other.id !== user.id && other.phone === user.phone) throw identityError('USER_PHONE_ALREADY_EXISTS'); // the unique phone index
     this.rows.set(user.id, this.snapshotOf(user, user.version + 1));
   }
 

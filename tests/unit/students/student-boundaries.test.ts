@@ -75,14 +75,15 @@ describe('Module 19 boundaries', () => {
     }
   });
 
-  it('never deletes a student and never updates the Parent, school or National ID', () => {
+  it('never deletes a student and never updates the Parent or school (the National ID can be corrected since 0.81.0)', () => {
     for (const f of files) {
       const text = stripComments(f);
       expect([path.basename(f), /DELETE\s+FROM\s+student|deleteStudent|removeStudent|destroy\(/i.test(text)]).toEqual([path.basename(f), false]);
     }
     const repo = stripComments(path.join(root, 'infrastructure/persistence/sequelize/repositories/sequelize-student-repository.ts'));
     const update = /UPDATE students SET ([^']+) WHERE/.exec(repo)![1]!;
-    expect(update).not.toMatch(/national_id|parent_id|school_id|organization_id/);
+    expect(update).not.toMatch(/parent_id|school_id|organization_id/);
+    expect(update).toMatch(/national_id = :nationalId/);
   });
 
   it('stores no group and no address of its own (Module 20 owns the group, the Parent owns the address)', () => {

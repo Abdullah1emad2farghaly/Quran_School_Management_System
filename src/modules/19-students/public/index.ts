@@ -12,6 +12,7 @@ export type { StudentHistoryEntry, StudentHistoryAction } from '../domain/entiti
 export { StudentErrorCodes, studentError, type StudentErrorCode } from '../domain/errors/student-errors';
 export { StudentEventTypes, STUDENT_AGGREGATE_TYPE, type StudentEventType, type StudentEventPayload } from '../domain/events/student-events';
 export { STUDENT_STATUSES, LIFECYCLE as STUDENT_LIFECYCLE, isStudentStatus, type StudentStatus, type StudentLifecycleAction } from '../domain/value-objects/student-status';
+export { STUDENT_GENDERS, isStudentGender, normalizeStudentGender, type StudentGender } from '../domain/value-objects/student-gender';
 export { normalizeNationalId, NATIONAL_ID_LENGTH } from '../domain/value-objects/student-national-id';
 export { normalizeStudentName, studentNameMatchesParent, STUDENT_NAME_MIN_PARTS } from '../domain/value-objects/student-name';
 export { InMemoryStudentRepository } from '../infrastructure/services/in-memory-student-repository';

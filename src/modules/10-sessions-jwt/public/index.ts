@@ -28,6 +28,7 @@ export {
 } from '../domain/events/session-events';
 export { SESSION_ERROR_MESSAGES } from '../application/services/session-error-messages';
 export { createRevokeSessionsOnUserDeactivatedHandler } from '../application/handlers/revoke-sessions-on-user-deactivated';
+export { createRevokeSessionsOnCredentialsResetHandler } from '../application/handlers/revoke-sessions-on-credentials-reset';
 export { JwtAccessTokenService } from '../infrastructure/security/jwt-access-token-service';
 export { HmacRefreshTokenHasher, CryptoRefreshTokenGenerator } from '../infrastructure/security/refresh-token-crypto';
 export { SessionExpiryScheduler, type SessionExpiryJob, type SessionExpirySchedulerOptions } from '../infrastructure/jobs/session-expiry-scheduler';

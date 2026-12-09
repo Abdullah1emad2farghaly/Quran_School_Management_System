@@ -19,6 +19,10 @@ export const AttendanceErrorCodes = {
   ATTENDANCE_CONCURRENT_CHANGE: 'ATTENDANCE_CONCURRENT_CHANGE',
   /** A student who already has an evaluation for the session cannot be marked ABSENT for it (approved Module 29 rule). */
   ATTENDANCE_STUDENT_ALREADY_EVALUATED: 'ATTENDANCE_STUDENT_ALREADY_EVALUATED',
+  /** 0.82.0: the session has a substitute: the group's Teacher cannot be recorded PRESENT directly (remove the substitute instead). */
+  ATTENDANCE_SUBSTITUTE_ACTIVE: 'ATTENDANCE_SUBSTITUTE_ACTIVE',
+  /** 0.82.0: a substitute does not check in: the School Manager's assignment is their attendance for the session. */
+  ATTENDANCE_SUBSTITUTE_CHECK_IN_NOT_NEEDED: 'ATTENDANCE_SUBSTITUTE_CHECK_IN_NOT_NEEDED',
 } as const;
 export type AttendanceErrorCode = (typeof AttendanceErrorCodes)[keyof typeof AttendanceErrorCodes];
 
@@ -35,6 +39,8 @@ const KIND: Record<AttendanceErrorCode, ErrorKind> = {
   ATTENDANCE_READ_NOT_ALLOWED: 'FORBIDDEN',
   ATTENDANCE_CONCURRENT_CHANGE: 'CONFLICT',
   ATTENDANCE_STUDENT_ALREADY_EVALUATED: 'BUSINESS_RULE',
+  ATTENDANCE_SUBSTITUTE_ACTIVE: 'CONFLICT',
+  ATTENDANCE_SUBSTITUTE_CHECK_IN_NOT_NEEDED: 'BUSINESS_RULE',
 };
 
 export function attendanceError(code: AttendanceErrorCode, details?: unknown, params?: ErrorMessageParams): AppError {

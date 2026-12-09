@@ -13,7 +13,7 @@ async function setup() {
   const managerA = await t.newSchoolManager(schoolA.id);
   const managerB = await t.newSchoolManager(schoolB.id);
   const parent = await t.newParent(schoolA.id, managerA.id);
-  const body = (over: Record<string, unknown> = {}) => ({ schoolId: schoolA.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, ...over });
+  const body = (over: Record<string, unknown> = {}) => ({ schoolId: schoolA.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, gender: 'MALE', ...over });
   return { ...api, schoolA, schoolB, managerA, managerB, parent, body, authA: await api.login(managerA), authB: await api.login(managerB) };
 }
 
@@ -48,7 +48,7 @@ describe('POST /students', () => {
     expect(dup.status).toBe(409);
     expect(dup.body.error.code).toBe('STUDENT_NATIONAL_ID_CONFLICT');
     const parentB = await t.newParent(schoolB.id, managerB.id, 'سعيد حسن محمود');
-    const cross = await request(app).post(STUDENTS).set(authB).send({ schoolId: schoolB.id, parentId: parentB.id, fullName: 'علي سعيد حسن', nationalId: NATIONAL_ID });
+    const cross = await request(app).post(STUDENTS).set(authB).send({ schoolId: schoolB.id, parentId: parentB.id, fullName: 'علي سعيد حسن', nationalId: NATIONAL_ID, gender: 'MALE' });
     expect(cross.status).toBe(409);
     expect(JSON.stringify(cross.body)).not.toMatch(/مدرسة أ|عمر/);
   });
@@ -154,15 +154,51 @@ describe('GET /students/parents/:parentId', () => {
 });
 
 describe('update and lifecycle', () => {
-  it('corrects the join date, ignores attempts to change the National ID / Parent / school, and keeps the history', async () => {
+  it('0.80.0: the gender is required on registration (400 INVALID_STUDENT_GENDER), returned in every full view, and can be corrected', async () => {
+    const { app, authA, body } = await setup();
+    const missing = body();
+    delete (missing as Record<string, unknown>).gender;
+    expect((await request(app).post(STUDENTS).set(authA).send(missing)).status).toBe(400); // rejected by the request validation (a required field)
+    expect((await request(app).post(STUDENTS).set(authA).send(body({ gender: 'robot' }))).body.error.code).toBe('INVALID_STUDENT_GENDER');
+    const created = await request(app).post(STUDENTS).set(authA).send(body({ gender: 'female' }));
+    expect(created.status).toBe(201);
+    expect(created.body.data.gender).toBe('FEMALE');
+    const id = created.body.data.id as string;
+    expect((await request(app).get(`${STUDENTS}/${id}`).set(authA)).body.data.gender).toBe('FEMALE');
+    const patched = await request(app).patch(`${STUDENTS}/${id}`).set(authA).send({ gender: 'MALE' });
+    expect(patched.body.data.gender).toBe('MALE');
+    expect((await request(app).patch(`${STUDENTS}/${id}`).set(authA).send({ gender: 'x' })).body.error.code).toBe('INVALID_STUDENT_GENDER');
+    const history = await request(app).get(`${STUDENTS}/${id}/history`).set(authA);
+    expect(history.body.data.at(-1)).toMatchObject({ previousGender: 'FEMALE', newGender: 'MALE' });
+  });
+
+  it('corrects the join date, ignores attempts to change the Parent / school, and keeps the history', async () => {
     const { app, authA, schoolB, body } = await setup();
     const id = (await request(app).post(STUDENTS).set(authA).send(body({ joinDate: '2026-09-01' }))).body.data.id as string;
-    const res = await request(app).patch(`${STUDENTS}/${id}`).set(authA).send({ joinDate: '2026-09-15', nationalId: '30001010999999', schoolId: schoolB.id, parentId: UNKNOWN });
+    const res = await request(app).patch(`${STUDENTS}/${id}`).set(authA).send({ joinDate: '2026-09-15', schoolId: schoolB.id, parentId: UNKNOWN });
     expect(res.status).toBe(200);
     expect(res.body.data).toMatchObject({ joinDate: '2026-09-15', nationalId: NATIONAL_ID });
     expect((await request(app).patch(`${STUDENTS}/${id}`).set(authA).send({})).body.error.code).toBe('STUDENT_UPDATE_EMPTY');
     const history = await request(app).get(`${STUDENTS}/${id}/history`).set(authA);
     expect(history.body.data.map((h: { action: string }) => h.action)).toEqual(['REGISTERED', 'DETAILS_UPDATED']);
+  });
+
+  it('0.81.0: corrects the National ID with a mandatory reason (history kept); a National ID of another student is refused', async () => {
+    const { app, authA, body } = await setup();
+    const id = (await request(app).post(STUDENTS).set(authA).send(body())).body.data.id as string;
+    const without = await request(app).patch(`${STUDENTS}/${id}`).set(authA).send({ nationalId: '30001010999999' });
+    expect(without.status).toBe(400);
+    expect(without.body.error.code).toBe('STUDENT_NATIONAL_ID_REASON_REQUIRED');
+    const fixed = await request(app).patch(`${STUDENTS}/${id}`).set(authA).send({ nationalId: '30001010999999', reason: 'خطأ في كتابة الرقم' });
+    expect(fixed.status).toBe(200);
+    expect(fixed.body.data.nationalId).toBe('30001010999999');
+    const history = await request(app).get(`${STUDENTS}/${id}/history`).set(authA);
+    expect(history.body.data.at(-1)).toMatchObject({ action: 'DETAILS_UPDATED', previousNationalId: NATIONAL_ID, newNationalId: '30001010999999', reason: 'خطأ في كتابة الرقم' });
+    // another student keeps the old number free again, but cannot take one that is in use
+    const other = (await request(app).post(STUDENTS).set(authA).send(body({ fullName: 'علي أحمد محمد', nationalId: NATIONAL_ID }))).body.data.id as string;
+    const clash = await request(app).patch(`${STUDENTS}/${other}`).set(authA).send({ nationalId: '30001010999999', reason: 'تجربة' });
+    expect(clash.status).toBe(409);
+    expect(clash.body.error.code).toBe('STUDENT_NATIONAL_ID_CONFLICT');
   });
 
   it('deactivate -> reactivate -> archive; archived is final and read-only; other schools\' managers are denied', async () => {

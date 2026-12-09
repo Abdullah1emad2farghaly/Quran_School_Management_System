@@ -7,6 +7,7 @@ import { SCHOOL_TARGET_TYPE } from '../../../16-schools/public';
 import { PARENT_TARGET_TYPE, ParentPermissions } from '../../application/services/parent-authorization';
 import { createParentHandlers, type ParentHandlerService } from './parent-handlers';
 import { sessionAuthRequired } from './session-required';
+import type { AccountEditRequester } from '../../application/ports/person-account-edit-guard';
 
 export interface ParentRouterDeps {
   readonly getService: () => ParentHandlerService;
@@ -34,6 +35,13 @@ const requiredUuid = (field: string): ValidationChain => body(field).isString().
 /** The only address input: the optional free-text last section (village / locality). The rest of the address comes from the school. */
 const addressChains = (): ValidationChain[] => [optionalText('villageName', 200)];
 
+/** 0.81.0: the verified session that asks for an account change (never taken from the request). */
+const requesterOf = (req: Request): AccountEditRequester => ({
+  userId: sessionAuthRequired(req),
+  role: req.auth?.activeRole ?? null,
+  ...(req.auth && req.auth.activeEntityId !== undefined ? { activeEntityId: req.auth.activeEntityId } : {}),
+});
+
 export const PARENT_LIST_SPEC: ListQuerySpec = {
   sortable: { createdAt: 'createdAt' },
   defaultSort: [{ key: 'createdAt', direction: 'desc' }],
@@ -46,7 +54,8 @@ export const PARENT_LIST_SPEC: ListQuerySpec = {
  *   GET    /parents/me                       parents.parent.read-own       PARENT                              the caller's own profile (no id accepted)
  *   GET    /parents/schools/:schoolId        parents.parent.list           SCHOOL_MANAGER of the school        the Parents linked to the school (paginated)
  *   GET    /parents/:id                      parents.parent.read           SCHOOL_MANAGER of a linked school   one Parent
- *   PATCH  /parents/:id                      parents.parent.update         same                                correct the free-text locality (history kept)
+ *   PATCH  /parents/:id                      parents.parent.update         same                                correct the name, the phone and/or the free-text locality (0.81.0)
+ *   POST   /parents/:id/reset-password       parents.parent.reset-password same                                issue a new temporary password (0.81.0; shown once)
  *   DELETE /parents/:id/schools/:schoolId    parents.school-link.remove    SCHOOL_MANAGER of that school       end the Parent-to-School link (account and other links untouched)
  * There is deliberately no deactivate/delete of a Parent (decision D-3 is open). ORGANIZATION_MANAGER and MAIN_ADMIN have no Parent permission.
  * The actor always comes from the verified token. The scope target is the school (creation, listing, link removal) or the Parent (read, update);
@@ -100,9 +109,17 @@ export function createParentRouter(deps: ParentRouterDeps): Router {
   router.patch(
     '/:id',
     auth,
-    validate(parentId, ...addressChains()),
+    validate(parentId, optionalText('name', 200), optionalText('phone', 40), ...addressChains()),
     guard(ParentPermissions.UPDATE, onParent),
-    handle(async (req, res) => sendSuccess(res, await h.updateParent(req.params.id as string, sessionAuthRequired(req), req.body))),
+    handle(async (req, res) => sendSuccess(res, await h.updateParent(req.params.id as string, sessionAuthRequired(req), req.body, requesterOf(req)))),
+  );
+
+  router.post(
+    '/:id/reset-password',
+    auth,
+    validate(parentId),
+    guard(ParentPermissions.RESET_PASSWORD, onParent),
+    handle(async (req, res) => sendSuccess(res, await h.resetParentPassword(req.params.id as string, requesterOf(req)))),
   );
 
   router.delete(

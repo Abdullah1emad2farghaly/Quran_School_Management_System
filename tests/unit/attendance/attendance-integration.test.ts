@@ -38,7 +38,7 @@ describe('Attendance over the real Smart Guard, sessions and group assignments',
     await expect(t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: { ...GPS, latitude: 30.0444 + 0.00046 }, records: rec })).rejects.toMatchObject({ code: 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE' });
     await expect(t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: { ...GPS, accuracyMeters: 25 }, records: rec })).rejects.toMatchObject({ code: 'SMART_GUARD_GPS_ACCURACY_TOO_LOW' });
     await expect(t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: undefined, records: rec })).rejects.toMatchObject({ code: 'SMART_GUARD_GPS_REQUIRED' });
-    t.sessionClock.set(new Date('2026-11-02T17:00:01Z'));
+    t.sessionClock.set(new Date('2026-11-02T17:30:01Z'));
     await expect(t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: GPS, records: rec })).rejects.toMatchObject({ code: 'SMART_GUARD_OUTSIDE_SESSION_WINDOW' });
     expect(t.attendanceRepo.rows.size).toBe(0);
   });

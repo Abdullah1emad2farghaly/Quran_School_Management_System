@@ -16,7 +16,6 @@ export const EVALUATION_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
   { code: C.EVALUATION_NO_APPLICABLE_ASSIGNMENT, message: { ar: 'لا يوجد للطالب تكليف حفظ أو مراجعة لهذه الجلسة، فلا يوجد ما يُقيَّم.', en: 'The student has no memorization or revision assignment for this session, so there is nothing to evaluate.' } },
   { code: C.EVALUATION_STUDENT_ABSENT, message: { ar: 'لا يمكن تقييم طالب مسجّل غائبًا في هذه الجلسة.', en: 'A student marked ABSENT in this session cannot be evaluated.' } },
   { code: C.EVALUATION_STUDENT_NOT_IN_GROUP, message: { ar: 'بعض الطلاب غير مسجلين حاليًا في مجموعة هذه الجلسة.', en: 'Some students are not currently assigned to the group of this session.' } },
-  { code: C.EVALUATION_GRACE_CREATE_ONLY, message: { ar: 'بعد نهاية الجلسة يمكن فقط تسجيل التقييمات الناقصة خلال {minutes} دقيقة، ولا يمكن تعديل تقييم مسجّل.', en: 'After the session ends only missing evaluations can be recorded, within {minutes} minutes; a recorded evaluation cannot be changed.' } },
   { code: C.EVALUATION_WRITE_WINDOW_CLOSED, message: { ar: 'انتهت مهلة تسجيل التقييمات لهذه الجلسة نهائيًا.', en: 'The time allowed for recording evaluations for this session has closed permanently.' } },
   { code: C.EVALUATION_SESSION_CANCELLED, message: { ar: 'لا يمكن تسجيل التقييم لجلسة ملغاة.', en: 'Evaluations cannot be recorded for a cancelled session.' } },
   { code: C.EVALUATION_READ_NOT_ALLOWED, message: { ar: 'لا يمكنك الاطلاع على تقييمات هذه الجلسة.', en: 'You cannot read the evaluations of this session.' } },

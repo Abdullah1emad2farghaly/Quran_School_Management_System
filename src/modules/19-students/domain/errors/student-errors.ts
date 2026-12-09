@@ -8,9 +8,13 @@ export const StudentErrorCodes = {
   /** The National ID must be exactly 14 digits (§38). */
   INVALID_STUDENT_NATIONAL_ID: 'INVALID_STUDENT_NATIONAL_ID',
   INVALID_STUDENT_JOIN_DATE: 'INVALID_STUDENT_JOIN_DATE',
+  /** The gender is required for a new Student and must be MALE or FEMALE (0.80.0). */
+  INVALID_STUDENT_GENDER: 'INVALID_STUDENT_GENDER',
   INVALID_STUDENT_REASON: 'INVALID_STUDENT_REASON',
-  /** A student update must change something (V1: the name and/or the join date). */
+  /** A student update must change something (the name, the gender, the join date and/or the National ID). */
   STUDENT_UPDATE_EMPTY: 'STUDENT_UPDATE_EMPTY',
+  /** 0.81.0: correcting the National ID needs a non-empty reason (kept in the history). */
+  STUDENT_NATIONAL_ID_REASON_REQUIRED: 'STUDENT_NATIONAL_ID_REASON_REQUIRED',
   STUDENT_NOT_FOUND: 'STUDENT_NOT_FOUND',
   /** Students are registered only in an existing ACTIVE school (and reactivated only while their school is ACTIVE). */
   STUDENT_SCHOOL_NOT_ACTIVE: 'STUDENT_SCHOOL_NOT_ACTIVE',
@@ -30,8 +34,10 @@ const KIND: Record<StudentErrorCode, ErrorKind> = {
   STUDENT_NAME_PARENT_MISMATCH: 'BUSINESS_RULE',
   INVALID_STUDENT_NATIONAL_ID: 'VALIDATION',
   INVALID_STUDENT_JOIN_DATE: 'VALIDATION',
+  INVALID_STUDENT_GENDER: 'VALIDATION',
   INVALID_STUDENT_REASON: 'VALIDATION',
   STUDENT_UPDATE_EMPTY: 'VALIDATION',
+  STUDENT_NATIONAL_ID_REASON_REQUIRED: 'VALIDATION',
   STUDENT_NOT_FOUND: 'NOT_FOUND',
   STUDENT_SCHOOL_NOT_ACTIVE: 'BUSINESS_RULE',
   STUDENT_PARENT_NOT_LINKED_TO_SCHOOL: 'BUSINESS_RULE',
