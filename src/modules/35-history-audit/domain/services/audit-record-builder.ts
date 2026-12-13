@@ -58,6 +58,7 @@ export function buildAuditRecord(event: DomainEvent, recordedAt: Date): AuditRec
   return {
     id: newUuid(),
     eventId: event.eventId,
+    eventType: text(event.eventType, 80),
     actorUserId: text(meta?.actorUserId, 36) ?? text(payload.actorUserId, 36) ?? text(payload.actorId, 36),
     action: entry.action,
     module: entry.module,

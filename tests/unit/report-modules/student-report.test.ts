@@ -117,7 +117,7 @@ function fixture() {
   const deps = { scopes: new ReportScopeResolver(scopeSources), periods: new ReportPeriodService({ clock }), sources, clock };
   const run = (role: string, request: { period: { kind: string; startDate?: string; endDate?: string }; studentId: string }, page?: { page: number; pageSize: number }) =>
     buildStudentReport(deps, delegates, { userId: role === 'TEACHER' ? TEACHER_USER : 'user-1', activeRole: role, ...entityOf(role) }, request, page);
-  return { run, reads };
+  return { run, reads, sources };
 }
 
 const ACROSS = { kind: 'ACROSS_TIME' };
@@ -280,6 +280,7 @@ describe('STUDENT report: exam results', () => {
     expect(examined).toEqual({
       examId: 'exam-2', examDate: '2026-11-02', startAt: '2026-11-01T22:30:00.000Z', groupId: G1, groupName: 'حلقة الفجر', outcome: 'EXAMINED',
       questionCount: 2, maxScorePerQuestion: 10, scores: [10, 7], total: 17, maxTotal: 20,
+      resultsApproved: true, errors: null, errorTotals: null, // 0.83.0: a fixture without the approval flag or counters
     });
     const absent = rows.find((r) => r.examId === 'exam-3')!;
     expect(absent.outcome).toBe('ABSENT');
@@ -340,5 +341,36 @@ describe('PublicStudentReportSources (reads only through the owning modules, any
     expect(await sources.schoolIdOfStudent('inactive')).toBe(S1);
     expect(await sources.studentFacts('archived')).toEqual({ fullName: 'اسم', joinDate: '2026-01-01' });
     expect(calls).toEqual(['scope:archived', 'scope:inactive']);
+  });
+});
+
+describe('STUDENT report: exam results, 0.83.0 (approval and counters, owner decision of 2026-12-09)', () => {
+  const withApproval = (approved: boolean) => {
+    const f = fixture();
+    const sources = f.sources as { -readonly [K in keyof StudentReportSources]: StudentReportSources[K] };
+    const original = sources.examOutcomes;
+    sources.examOutcomes = async (query) =>
+      (await original(query)).map((r) => ({
+        ...r, resultsApproved: approved,
+        errors: r.outcome === 'ABSENT' ? null : r.scores.map(() => ({ hiddenErrors: 1, clearErrors: 2, prompts: 3 })),
+        errorTotals: r.outcome === 'ABSENT' ? null : { hiddenErrors: r.scores.length, clearErrors: 2 * r.scores.length, prompts: 3 * r.scores.length },
+      }));
+    return f;
+  };
+
+  it('before the approval a Parent sees "examined" without score, total or counters, and no absence; the School Manager sees everything', async () => {
+    const parent = (await withApproval(false).run('PARENT', { period: { kind: 'THIS_MONTH' }, studentId: ST1 })).report.sections.examResults;
+    expect(parent.rows.some((r) => r.outcome === 'ABSENT')).toBe(false);
+    const masked = parent.rows.find((r) => r.examId === 'exam-2')!;
+    expect(masked).toMatchObject({ outcome: 'EXAMINED', resultsApproved: false, scores: [], total: null, errors: null, errorTotals: null, maxTotal: 20 });
+    const manager = (await withApproval(false).run('SCHOOL_MANAGER', { period: { kind: 'THIS_MONTH' }, studentId: ST1 })).report.sections.examResults;
+    expect(manager.rows.find((r) => r.examId === 'exam-2')).toMatchObject({ resultsApproved: false, scores: [10, 7], total: 17, errors: [{ hiddenErrors: 1, clearErrors: 2, prompts: 3 }, {}], errorTotals: { hiddenErrors: 2, clearErrors: 4, prompts: 6 } });
+    expect(manager.rows.some((r) => r.outcome === 'ABSENT')).toBe(true);
+  });
+
+  it('after the approval a Parent sees the final total and every question with its counters', async () => {
+    const parent = (await withApproval(true).run('PARENT', { period: { kind: 'THIS_MONTH' }, studentId: ST1 })).report.sections.examResults;
+    expect(parent.rows.find((r) => r.examId === 'exam-2')).toMatchObject({ resultsApproved: true, scores: [10, 7], total: 17, errorTotals: { hiddenErrors: 2, clearErrors: 4, prompts: 6 } });
+    expect(parent.rows.some((r) => r.outcome === 'ABSENT')).toBe(true);
   });
 });

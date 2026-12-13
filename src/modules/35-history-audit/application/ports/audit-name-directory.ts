@@ -23,3 +23,8 @@ export interface AuditNameDirectory {
 
 /** The entity types that have a name of their own (every other type, such as an assignment or a record, has `entityName: null`). */
 export const NAMED_AUDIT_ENTITY_TYPES = ['Organization', 'School', 'Student', 'Parent', 'Teacher', 'Group', 'User'] as const;
+/**
+ * 0.84.0: the types an id inside `before` / `after` may point to (asked in the same `entities` list): the named types above plus `Country` (an organization's country).
+ * They are only ever asked for ids carried by records the caller may already see.
+ */
+export const AUDIT_REFERENCE_TYPES = [...NAMED_AUDIT_ENTITY_TYPES, 'Country'] as const;

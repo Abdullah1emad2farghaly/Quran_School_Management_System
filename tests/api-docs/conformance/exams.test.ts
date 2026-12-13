@@ -115,11 +115,11 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     expect(pendingLive.body.data.map((s: { examinationStatus: string }) => s.examinationStatus)).toEqual(['PENDING', 'PENDING']);
     api.conforms(await get(`/${exam.id}/groups/${group.id}/students`, t2Auth)); // 403
     // a result cannot be recorded before the exam started: Smart Guard's window opens 15 minutes before the start, and even inside it the exam must be STARTED
-    const tooEarly = await post(`/${exam.id}/results`, tAuth, { studentId: s1.id, scores: [1, 2, 3], gps: GPS });
+    const tooEarly = await post(`/${exam.id}/results`, tAuth, { studentId: s1.id, scores: [1, 2, 3], errors: [1, 2, 3].map(() => ({ hiddenErrors: 0, clearErrors: 0, prompts: 0 })), gps: GPS });
     expect(tooEarly.body.error.code).toBe('SMART_GUARD_OUTSIDE_SESSION_WINDOW');
     api.conforms(tooEarly);
     t.sessionClock.set(at('2026-12-01T08:50:00Z'));
-    const early = await post(`/${exam.id}/results`, tAuth, { studentId: s1.id, scores: [1, 2, 3], gps: GPS });
+    const early = await post(`/${exam.id}/results`, tAuth, { studentId: s1.id, scores: [1, 2, 3], errors: [1, 2, 3].map(() => ({ hiddenErrors: 0, clearErrors: 0, prompts: 0 })), gps: GPS });
     expect(early.body.error.code).toBe('EXAM_NOT_STARTED');
     api.conforms(early);
 
@@ -127,8 +127,12 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     await startAndRun();
     expect((await get(`/${exam.id}`, mAuth)).body.data.status).toBe('STARTED');
     api.conforms(await request(app).patch(`${EXAMS}/${exam.id}`).set(mAuth).send({ questionCount: 9 })); // locked
-    const record = (studentId: string, scores: unknown, extra: Record<string, unknown> = {}) => post(`/${exam.id}/results`, tAuth, { studentId, scores, gps: GPS, ...extra });
-    const ok = api.conforms(await record(s1.id, [8, 9.5, 7.555]));
+    // 0.83.0: the counters of every question are required next to the score.
+    const zeros = (scores: unknown) => (Array.isArray(scores) ? scores.map(() => ({ hiddenErrors: 0, clearErrors: 0, prompts: 0 })) : []);
+    const record = (studentId: string, scores: unknown, extra: Record<string, unknown> = {}) => post(`/${exam.id}/results`, tAuth, { studentId, scores, errors: zeros(scores), gps: GPS, ...extra });
+    expect(api.conforms(await record(s1.id, [8, 9.5, 7.555], { errors: [{ hiddenErrors: 1, clearErrors: 0, prompts: 0 }] })).body.error.code).toBe('EXAM_INVALID_ERROR_COUNTS');
+    api.conforms(await post(`/${exam.id}/results`, tAuth, { studentId: s1.id, scores: [8, 9.5, 7.555], gps: GPS })); // 400: errors missing
+    const ok = api.conforms(await record(s1.id, [8, 9.5, 7.555], { errors: [{ hiddenErrors: 2, clearErrors: 0, prompts: 1 }, { hiddenErrors: 0, clearErrors: 1, prompts: 0 }, { hiddenErrors: 1, clearErrors: 1, prompts: 2 }] }));
     expect(ok.status).toBe(201);
     expect(ok.body.data).toEqual({ examId: exam.id, studentId: s1.id, groupId: group.id });
     const again = await record(s1.id, [1, 1, 1]);
@@ -136,15 +140,15 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(again);
     api.conforms(await record(s2.id, [1, 2])); // EXAM_INVALID_SCORES
     api.conforms(await record(s2.id, [1, 2, 11])); // EXAM_SCORE_OUT_OF_RANGE
-    api.conforms(await post(`/${exam.id}/results`, tAuth, { studentId: s2.id, scores: [1, 2, 3] })); // SMART_GUARD_GPS_REQUIRED
+    api.conforms(await post(`/${exam.id}/results`, tAuth, { studentId: s2.id, scores: [1, 2, 3], errors: zeros([1, 2, 3]) })); // SMART_GUARD_GPS_REQUIRED
     const far = await record(s2.id, [1, 2, 3], { gps: { ...GPS, latitude: 31 } });
     expect(far.body.error.code).toBe('SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE');
     api.conforms(far);
     const notTarget = await record(outsider.id, [1, 2, 3]);
     expect(notTarget.body.error.code).toBe('EXAM_STUDENT_NOT_TARGET');
     api.conforms(notTarget);
-    for (const auth of [t2Auth, mAuth, pAuth]) api.conforms(await post(`/${exam.id}/results`, auth, { studentId: s2.id, scores: [1, 2, 3], gps: GPS })); // 403: not an examiner
-    api.conforms(await post(`/${exam.id}/results`, undefined, { studentId: s2.id, scores: [1, 2, 3], gps: GPS }));
+    for (const auth of [t2Auth, mAuth, pAuth]) api.conforms(await post(`/${exam.id}/results`, auth, { studentId: s2.id, scores: [1, 2, 3], errors: zeros([1, 2, 3]), gps: GPS })); // 403: not an examiner
+    api.conforms(await post(`/${exam.id}/results`, undefined, { studentId: s2.id, scores: [1, 2, 3], errors: zeros([1, 2, 3]), gps: GPS }));
     // the examiner NEVER reads a result, not even their own; the pending list no longer shows the examined student
     api.conforms(await get(`/${exam.id}/results`, tAuth));
     expect((await get(`/${exam.id}/results`, tAuth)).status).toBe(403);
@@ -153,7 +157,11 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     expect(api.conforms(await get(`/${exam.id}/groups`, tAuth)).body.data[0]).toMatchObject({ total: 3, pending: 2 });
     // the School Manager reads all recorded results
     const results = api.conforms(await get(`/${exam.id}/results`, mAuth));
-    expect(results.body.data.results).toEqual([expect.objectContaining({ studentId: s1.id, scores: [8, 9.5, 7.56], total: 25.06, maxTotal: 30 })]);
+    expect(results.body.data.results).toEqual([expect.objectContaining({ studentId: s1.id, scores: [8, 9.5, 7.56], total: 25.06, maxTotal: 30, errorTotals: { hiddenErrors: 3, clearErrors: 2, prompts: 3 } })]);
+    expect(results.body.data.results[0].questions[0]).toEqual({ question: 1, score: 8, hiddenErrors: 2, clearErrors: 0, prompts: 1 });
+    const tooEarlyApproval = await post(`/${exam.id}/approve-results`, mAuth); // 422: not COMPLETED yet
+    expect(tooEarlyApproval.body.error.code).toBe('EXAM_RESULTS_NOT_COMPLETED');
+    api.conforms(tooEarlyApproval);
     for (const auth of [t2Auth, pAuth, m2Auth]) api.conforms(await get(`/${exam.id}/results`, auth));
 
     // ---- examiners can change after STARTED; the end time is editable with the future rule
@@ -202,6 +210,19 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     const afterComplete = api.conforms(await get(`/${exam.id}/results`, mAuth));
     expect(afterComplete.body.data.absent.map((a: { studentId: string }) => a.studentId).sort()).toEqual([s2.id, s3.id].sort());
     expect(afterComplete.body.data.results).toHaveLength(1); // no zero-score result was invented for the absent
+    // 0.83.0: before the approval the Parent sees only "examined" (no score) and no absence
+    expect(api.conforms(await get(`/students/${s1.id}`, pAuth)).body.data[0]).toMatchObject({ outcome: 'EXAMINED', resultApproved: false, result: null });
+    expect(api.conforms(await get(`/students/${s2.id}`, pAuth)).body.data).toEqual([]);
+    expect(api.conforms(await get(`/students/${s1.id}`, mAuth)).body.data[0]).toMatchObject({ resultApproved: false, result: { total: 25.06 } });
+    api.conforms(await post(`/${exam.id}/approve-results`, tAuth)); // 403: an examiner
+    api.conforms(await post(`/${exam.id}/approve-results`, pAuth)); // 403
+    api.conforms(await post(`/${exam.id}/approve-results`, undefined)); // 401
+    const approved = api.conforms(await post(`/${exam.id}/approve-results`, mAuth));
+    expect(approved.status).toBe(200);
+    expect(approved.body.data.resultsApprovedAt).not.toBeNull();
+    const twice = await post(`/${exam.id}/approve-results`, mAuth);
+    expect(twice.body.error.code).toBe('EXAM_RESULTS_ALREADY_APPROVED');
+    api.conforms(twice);
     // the Parent sees ONLY their own children's recorded result / ABSENT status
     const own = api.conforms(await get(`/students/${s1.id}`, pAuth));
     expect(own.body.data[0]).toMatchObject({ outcome: 'EXAMINED', result: { scores: [8, 9.5, 7.56], total: 25.06, maxTotal: 30 } });
@@ -233,7 +254,7 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(await post(`/${open.id}/schedule`, mAuth));
     t.sessionClock.set(at('2026-12-11T09:00:01Z'));
     await t.exams.runCycle();
-    const openRecord = (studentId: string) => post(`/${open.id}/results`, tAuth, { studentId, scores: [3, 3, 3], gps: GPS });
+    const openRecord = (studentId: string) => post(`/${open.id}/results`, tAuth, { studentId, scores: [3, 3, 3], errors: [0, 0, 0].map(() => ({ hiddenErrors: 0, clearErrors: 0, prompts: 0 })), gps: GPS });
     expect((await openRecord(s1.id)).status).toBe(201);
     api.conforms(await request(app).delete(`${EXAMS}/${open.id}/examiners/${teacher1.id}`).set(mAuth));
     expect((await openRecord(s2.id)).status).toBe(403); // removed: the exam-scoped permission is gone immediately
@@ -250,7 +271,7 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
   });
 
   it('exercised every documented operation of Module 30', () => {
-    expect(api.operationCount('30')).toBe(19);
+    expect(api.operationCount('30')).toBe(20); // 0.83.0: + POST /exams/{id}/approve-results
     api.assertAllExercised('30');
   });
 });

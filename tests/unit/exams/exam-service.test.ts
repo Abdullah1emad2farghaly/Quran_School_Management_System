@@ -11,8 +11,10 @@ const world = () => {
   return t;
 };
 type World = ReturnType<typeof world>;
-const submit = (t: World, examId: string, studentId: string, scores: unknown = [8, 9, 10], over: { userId?: string; gps?: unknown } = {}) =>
-  t.service.submitResult(examId, over.userId ?? 'user-teacher-1', { studentId, scores, gps: 'gps' in over ? over.gps : GPS });
+/** 0.83.0: the counters are required; by default one all-zero entry per submitted score. */
+const zeroErrors = (scores: unknown) => (Array.isArray(scores) ? scores.map(() => ({ hiddenErrors: 0, clearErrors: 0, prompts: 0 })) : []);
+const submit = (t: World, examId: string, studentId: string, scores: unknown = [8, 9, 10], over: { userId?: string; gps?: unknown; errors?: unknown } = {}) =>
+  t.service.submitResult(examId, over.userId ?? 'user-teacher-1', { studentId, scores, errors: 'errors' in over ? over.errors : zeroErrors(scores), gps: 'gps' in over ? over.gps : GPS });
 const afterStart = (t: World, ms = 1000) => t.clock.set(new Date(START.getTime() + ms));
 
 describe('creating and scheduling (approved decision A)', () => {
@@ -502,5 +504,86 @@ describe('notification integration events (nothing is notified inside the module
     t.events.length = 0;
     expect(await t.service.onGroupMembershipChanged({ kind: 'UNASSIGNED', schoolId: 'school-1', groupId: 'group-1', studentId: 's1', reason: 'MOVED' })).toBe(0);
     expect(await t.service.onGroupMembershipChanged({ kind: 'UNASSIGNED', schoolId: 'school-1', groupId: 'group-1', studentId: 's1', reason: 'REMOVED' })).toBe(1);
+  });
+});
+
+describe('0.83.0: error counters per question and the approval of the results (owner decision of 2026-12-09)', () => {
+  const counts = (hiddenErrors: number, clearErrors: number, prompts: number) => ({ hiddenErrors, clearErrors, prompts });
+  const completed = async (t: World) => {
+    const id = await t.started();
+    await submit(t, id, 's1', [8, 9, 10], { errors: [counts(2, 0, 1), counts(0, 1, 0), counts(3, 2, 4)] });
+    t.clock.set(new Date(END.getTime() + 1));
+    await t.service.runCycle();
+    return id;
+  };
+
+  it('records, per question, the typed score with its hidden errors, clear errors and prompts (never derived from each other), and sums the counters', async () => {
+    const t = world();
+    const id = await t.started();
+    await submit(t, id, 's1', [8, 9, 10], { errors: [counts(2, 0, 1), counts(0, 1, 0), counts(3, 2, 4)] });
+    const [result] = (await t.service.getResults(id)).results;
+    expect(result!.total).toBe(27); // the typed scores, untouched by the counters
+    expect(result!.questions).toEqual([
+      { question: 1, score: 8, hiddenErrors: 2, clearErrors: 0, prompts: 1 },
+      { question: 2, score: 9, hiddenErrors: 0, clearErrors: 1, prompts: 0 },
+      { question: 3, score: 10, hiddenErrors: 3, clearErrors: 2, prompts: 4 },
+    ]);
+    expect(result!.errorTotals).toEqual({ hiddenErrors: 5, clearErrors: 3, prompts: 5 });
+  });
+
+  it('the three counters of EVERY question are required, whole numbers from 0 to 1000; nothing is stored on a refusal', async () => {
+    const t = world();
+    const id = await t.started();
+    for (const bad of [undefined, [], [counts(0, 0, 0), counts(0, 0, 0)], [counts(0, 0, 0), counts(0, 0, 0), { hiddenErrors: 0, clearErrors: 0 }], [counts(0, 0, 0), counts(-1, 0, 0), counts(0, 0, 0)], [counts(0, 0, 0), counts(0, 1.5, 0), counts(0, 0, 0)], [counts(0, 0, 0), counts(0, 0, 1001), counts(0, 0, 0)], [counts(0, 0, 0), counts(0, 0, 0), 'x']]) {
+      await refused(submit(t, id, 's1', [1, 2, 3], { errors: bad }), 'EXAM_INVALID_ERROR_COUNTS');
+    }
+    expect((await t.service.getResults(id)).results).toEqual([]);
+    expect((await submit(t, id, 's1', [1, 2, 3], { errors: [counts(0, 0, 0), counts(1000, 1000, 1000), counts(0, 0, 0)] })).studentId).toBe('s1');
+  });
+
+  it('the School Manager approves the WHOLE exam once, only after COMPLETED (also after ENDED); the event carries each final total and the absences, never the question details', async () => {
+    const t = world();
+    const early = world();
+    const running = await early.started();
+    await refused(early.service.approveResults(running, MANAGER), 'EXAM_RESULTS_NOT_COMPLETED');
+    const id = await completed(t);
+    expect((await t.service.getExam(id)).resultsApprovedAt).toBeNull();
+    t.events.length = 0;
+    const approved = await t.service.approveResults(id, MANAGER);
+    expect(approved.resultsApprovedAt).toEqual(t.clock.now());
+    expect(t.events.map((e) => e.eventType)).toEqual(['ExamResultsApproved']);
+    expect(t.events[0]!.payload).toMatchObject({ examId: id, approvedResults: [{ studentId: 's1', total: 27 }], absentStudentIds: ['s2', 's3'], maxTotal: 30, actorId: MANAGER });
+    expect(JSON.stringify(t.events[0]!.payload)).not.toMatch(/hiddenErrors|"scores"/);
+    await refused(t.service.approveResults(id, MANAGER), 'EXAM_RESULTS_ALREADY_APPROVED');
+    expect((await t.service.getResults(id)).results[0]!.total).toBe(27); // nothing about a result changed
+
+    const other = world();
+    const ended = await completed(other);
+    await other.service.endExam(ended, MANAGER);
+    expect((await other.service.approveResults(ended, MANAGER)).status).toBe('ENDED');
+  });
+
+  it('a Parent sees only "examined" (no score) and no absence until the approval; then the result with its details. The School Manager always sees it', async () => {
+    const t = world();
+    const id = await completed(t);
+    const page = { page: 1, pageSize: 10 };
+    const asParent = (await t.service.listStudentOutcomes('s1', page, 'PARENT')).items[0]!;
+    expect(asParent).toMatchObject({ outcome: 'EXAMINED', resultApproved: false, result: null });
+    expect(await t.service.listStudentOutcomes('s2', page, 'PARENT')).toMatchObject({ items: [], total: 0 }); // the absence is not shown yet
+    expect((await t.service.listStudentOutcomes('s1', page, 'MANAGER')).items[0]!.result).toMatchObject({ total: 27, errorTotals: { hiddenErrors: 5, clearErrors: 3, prompts: 5 } });
+    await t.service.approveResults(id, MANAGER);
+    expect((await t.service.listStudentOutcomes('s1', page, 'PARENT')).items[0]).toMatchObject({ resultApproved: true, result: { total: 27, maxTotal: 30, questions: [{ question: 1, score: 8, hiddenErrors: 2 }, {}, {}] } });
+    expect((await t.service.listStudentOutcomes('s2', page, 'PARENT')).items[0]).toMatchObject({ outcome: 'ABSENT', resultApproved: true, result: null });
+  });
+
+  it('the report read carries the approval and the counters of each question', async () => {
+    const t = world();
+    const id = await completed(t);
+    const [examined] = await t.service.listStudentOutcomesForReport({ studentId: 's1' });
+    expect(examined).toMatchObject({ examId: id, resultsApproved: false, errors: [counts(2, 0, 1), counts(0, 1, 0), counts(3, 2, 4)], errorTotals: { hiddenErrors: 5, clearErrors: 3, prompts: 5 } });
+    const [absent] = await t.service.listStudentOutcomesForReport({ studentId: 's2' });
+    expect(absent).toMatchObject({ outcome: 'ABSENT', errors: null, errorTotals: null });
+    await t.service.approveResults(id, MANAGER);
+    expect((await t.service.listStudentOutcomesForReport({ studentId: 's1' }))[0]!.resultsApproved).toBe(true);
   });
 });

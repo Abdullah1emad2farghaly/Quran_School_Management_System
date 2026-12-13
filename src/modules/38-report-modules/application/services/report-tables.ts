@@ -106,7 +106,7 @@ export function evaluationReportTable(report: EvaluationReport, language: Report
 
 const ST = {
   ar: {
-    sheets: { attendance: 'الحضور', memorization: 'الحفظ', revision: 'المراجعة', evaluations: 'التقييمات', exams: 'الاختبارات', subscriptions: 'الاشتراكات', groupHistory: 'تاريخ الحلقات' },
+    sheets: { attendance: 'الحضور', memorization: 'الحفظ', revision: 'المراجعة', evaluations: 'التقييمات', exams: 'الاختبارات', subscriptions: 'الاشتراكات', groupHistory: 'تاريخ الحلقات', examQuestions: 'تفاصيل أسئلة الاختبارات' },
     student: 'الطالب', group: 'الحلقة', total: 'الإجمالي', present: 'حاضر', absent: 'غائب', records: 'عدد السجلات', fulfilled: 'مطابق للمقرر', notFulfilled: 'غير مطابق للمقرر', unscheduled: 'بلا مقرر',
     evaluations: 'عدد التقييمات', memorizationCount: 'الحفظ (عدد)', memorizationAverage: 'الحفظ (المتوسط)', revisionCount: 'المراجعة (عدد)', revisionAverage: 'المراجعة (المتوسط)', performanceCount: 'الأداء (عدد)',
     performanceAverage: 'الأداء (المتوسط)', tajweedCount: 'التجويد (عدد)', tajweedAverage: 'التجويد (المتوسط)',
@@ -114,13 +114,14 @@ const ST = {
     month: 'الشهر', status: 'الحالة (الحالية)', paid: 'مدفوع', unpaid: 'غير مدفوع', waived: 'معفى', from: 'من', to: 'إلى', current: 'حالية', yes: 'نعم', no: 'لا',
     section: 'القسم', item: 'البند', measure: 'المقياس', value: 'القيمة', school: 'المدرسة', joinDate: 'تاريخ الالتحاق', period: 'الفترة', effectiveStart: 'بداية الفترة الفعلية', statusAsOf: 'تاريخ قراءة الحالات',
     examCounts: 'عدد الاختبارات', examinedCount: 'تم الاختبار (عدد)', absentCount: 'غائب (عدد)',
+    score: 'الدرجة', hiddenErrors: 'لحن خفي', clearErrors: 'لحن جلي', prompts: 'استفتاح', awaitingApproval: 'تم الاختبار (النتيجة بانتظار الاعتماد)',
     parent: 'ولي الأمر', parentName: 'اسم ولي الأمر', child: 'ابن', parentReportSheet: 'تقرير ولي الأمر',
     groupName: 'اسم الحلقة', learningMode: 'نمط التعلم', groupStatus: 'حالة الحلقة', teacher: 'المعلم', studentsCount: 'عدد الطلاب', teacherAttendance: 'حضور المعلم', groupReportSheet: 'تقرير الحلقة',
     teacherName: 'اسم المعلم', groupsTaught: 'الحلقات التي درّسها', stillTeaching: 'يدرّسها حاليًا', taughtGroupsCount: 'عدد الحلقات', teacherReportSheet: 'تقرير المعلم',
     sessionsSummary: 'ملخص الجلسات', ownSessions: 'جلساته الأساسية', substituteSessions: 'الجلسات الاحتياطية', substituteSessionsCount: 'عدد الجلسات الاحتياطية',
   },
   en: {
-    sheets: { attendance: 'Attendance', memorization: 'Memorization', revision: 'Revision', evaluations: 'Evaluations', exams: 'Exam results', subscriptions: 'Subscriptions', groupHistory: 'Group history' },
+    sheets: { attendance: 'Attendance', memorization: 'Memorization', revision: 'Revision', evaluations: 'Evaluations', exams: 'Exam results', subscriptions: 'Subscriptions', groupHistory: 'Group history', examQuestions: 'Exam question details' },
     student: 'Student', group: 'Group', total: 'Total', present: 'Present', absent: 'Absent', records: 'Records', fulfilled: 'Matched the assignment', notFulfilled: 'Did not match the assignment', unscheduled: 'No assignment',
     evaluations: 'Evaluations', memorizationCount: 'Memorization (scores)', memorizationAverage: 'Memorization (average)', revisionCount: 'Revision (scores)', revisionAverage: 'Revision (average)', performanceCount: 'Performance (scores)',
     performanceAverage: 'Performance (average)', tajweedCount: 'Tajweed (scores)', tajweedAverage: 'Tajweed (average)',
@@ -128,6 +129,7 @@ const ST = {
     month: 'Month', status: 'Status (current)', paid: 'Paid', unpaid: 'Unpaid', waived: 'Waived', from: 'From', to: 'To', current: 'Current', yes: 'Yes', no: 'No',
     section: 'Section', item: 'Item', measure: 'Measure', value: 'Value', school: 'School', joinDate: 'Join date', period: 'Period', effectiveStart: 'Effective start', statusAsOf: 'Statuses read at',
     examCounts: 'Exams', examinedCount: 'Examined (count)', absentCount: 'Absent (count)',
+    score: 'Score', hiddenErrors: 'Hidden errors', clearErrors: 'Clear errors', prompts: 'Prompts', awaitingApproval: 'Examined (result awaiting approval)',
     parent: 'Parent', parentName: 'Parent name', child: 'Child', parentReportSheet: 'Parent report',
     groupName: 'Group name', learningMode: 'Learning mode', groupStatus: 'Group status', teacher: 'Teacher', studentsCount: 'Students', teacherAttendance: 'Teacher attendance', groupReportSheet: 'Group report',
     teacherName: 'Teacher name', groupsTaught: 'Groups taught', stillTeaching: 'Still teaching', taughtGroupsCount: 'Taught groups', teacherReportSheet: 'Teacher report',
@@ -175,12 +177,14 @@ export function studentReportTables(report: StudentReport, language: ReportLangu
   // Exam results: one row per exam; the per-question scores are spread over fixed columns (as many as the most questions of any exam). No sum across exams.
   const questionColumns = sec.examResults.rows.reduce((n, r) => Math.max(n, r.scores.length), minQuestionColumns);
   const questionHeaders = Array.from({ length: questionColumns }, (_, i) => `${t.question} ${i + 1}`);
+  // 0.83.0: the three counters summed over the exam's questions (empty when the result has none), and the per-question details in their own sheet (at the end).
   const exams: Cells[] = sec.examResults.rows.map((r) => [
-    name, r.examDate, r.groupName ?? r.groupId, r.outcome === 'EXAMINED' ? t.examined : t.absentOutcome, r.questionCount, r.maxScorePerQuestion,
+    name, r.examDate, r.groupName ?? r.groupId, examOutcomeLabel(t, r), r.questionCount, r.maxScorePerQuestion,
     ...Array.from({ length: questionColumns }, (_, i) => r.scores[i] ?? ''), r.total ?? '', r.maxTotal,
+    r.errorTotals?.hiddenErrors ?? '', r.errorTotals?.clearErrors ?? '', r.errorTotals?.prompts ?? '',
   ]);
-  exams.push([t.examCounts, '', '', `${t.examined}: ${sec.examResults.counts.examined} / ${t.absentOutcome}: ${sec.examResults.counts.absent}`, '', '', ...questionHeaders.map(() => ''), '', '']);
-  tables.push({ sheetName: t.sheets.exams, headers: [t.student, t.examDate, t.group, t.outcome, t.questions, t.maxPerQuestion, ...questionHeaders, t.examTotal, t.maxTotal], rows: exams });
+  exams.push([t.examCounts, '', '', `${t.examined}: ${sec.examResults.counts.examined} / ${t.absentOutcome}: ${sec.examResults.counts.absent}`, '', '', ...questionHeaders.map(() => ''), '', '', '', '', '']);
+  tables.push({ sheetName: t.sheets.exams, headers: [t.student, t.examDate, t.group, t.outcome, t.questions, t.maxPerQuestion, ...questionHeaders, t.examTotal, t.maxTotal, t.hiddenErrors, t.clearErrors, t.prompts], rows: exams });
 
   if (sec.subscriptions) {
     const subs: Cells[] = sec.subscriptions.rows.map((r) => [name, r.month, subscriptionStatusLabel(t, r.status)]);
@@ -194,8 +198,22 @@ export function studentReportTables(report: StudentReport, language: ReportLangu
     headers: [t.student, t.group, t.from, t.to, t.current],
     rows: sec.groupHistory.rows.map((r) => [name, r.groupName ?? r.groupId, r.from, r.to ?? '', r.current ? t.yes : t.no]),
   });
+
+  // 0.83.0: one row per question of every exam with a visible result: the score and the counters (empty counters for a result recorded before 0.83.0).
+  const questionRows: Cells[] = [];
+  for (const r of sec.examResults.rows) {
+    r.scores.forEach((score, i) => {
+      const e = r.errors?.[i];
+      questionRows.push([name, r.examDate, r.groupName ?? r.groupId, i + 1, score, e?.hiddenErrors ?? '', e?.clearErrors ?? '', e?.prompts ?? '']);
+    });
+  }
+  tables.push({ sheetName: t.sheets.examQuestions, headers: [t.student, t.examDate, t.group, t.question, t.score, t.hiddenErrors, t.clearErrors, t.prompts], rows: questionRows });
   return tables;
 }
+
+/** 0.83.0: an EXAMINED row whose result a Parent may not see yet says so. */
+const examOutcomeLabel = (t: (typeof ST)[ReportLanguage], r: StudentReport['sections']['examResults']['rows'][number]): string =>
+  r.outcome === 'ABSENT' ? t.absentOutcome : r.resultsApproved === false && r.total === null ? t.awaitingApproval : t.examined;
 
 /**
  * The STUDENT report as ONE CSV table (a CSV file has no sheets): `section | student | group | item | measure | value`. One row per measure, so every section fits the same columns. The student's details come first
@@ -234,12 +252,23 @@ export function studentReportCsvTable(report: StudentReport, language: ReportLan
 
   for (const r of sec.examResults.rows) {
     const group = r.groupName ?? r.groupId;
-    add(t.sheets.exams, group, r.examDate, t.outcome, r.outcome === 'EXAMINED' ? t.examined : t.absentOutcome);
+    add(t.sheets.exams, group, r.examDate, t.outcome, examOutcomeLabel(t, r));
     add(t.sheets.exams, group, r.examDate, t.questions, r.questionCount);
     add(t.sheets.exams, group, r.examDate, t.maxPerQuestion, r.maxScorePerQuestion);
     r.scores.forEach((score, i) => add(t.sheets.exams, group, r.examDate, `${t.question} ${i + 1}`, score));
     add(t.sheets.exams, group, r.examDate, t.examTotal, r.total ?? '');
     add(t.sheets.exams, group, r.examDate, t.maxTotal, r.maxTotal);
+    // 0.83.0: the counters, per question then summed (only when the result has them).
+    r.errors?.forEach((e, i) => {
+      add(t.sheets.exams, group, r.examDate, `${t.question} ${i + 1} - ${t.hiddenErrors}`, e.hiddenErrors);
+      add(t.sheets.exams, group, r.examDate, `${t.question} ${i + 1} - ${t.clearErrors}`, e.clearErrors);
+      add(t.sheets.exams, group, r.examDate, `${t.question} ${i + 1} - ${t.prompts}`, e.prompts);
+    });
+    if (r.errorTotals) {
+      add(t.sheets.exams, group, r.examDate, t.hiddenErrors, r.errorTotals.hiddenErrors);
+      add(t.sheets.exams, group, r.examDate, t.clearErrors, r.errorTotals.clearErrors);
+      add(t.sheets.exams, group, r.examDate, t.prompts, r.errorTotals.prompts);
+    }
   }
   add(t.sheets.exams, t.total, '', t.examinedCount, sec.examResults.counts.examined);
   add(t.sheets.exams, t.total, '', t.absentCount, sec.examResults.counts.absent);

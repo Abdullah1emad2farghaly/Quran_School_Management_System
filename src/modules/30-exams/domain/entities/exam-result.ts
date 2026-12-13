@@ -1,7 +1,7 @@
 import { AggregateRoot, newUuid, type Clock } from '../../../00-shared-kernel/public';
 import { createDomainEvent } from '../../../06-domain-events-outbox/public';
 import { EXAM_RESULT_AGGREGATE_TYPE, ExamEventTypes, type ExamResultEventPayload } from '../events/exam-events';
-import { fromHundredths, toHundredths, totalOf } from '../value-objects/exam-rules';
+import { fromHundredths, toHundredths, totalOf, type QuestionErrorCounts } from '../value-objects/exam-rules';
 
 export interface ExamResultSnapshot {
   readonly id: string;
@@ -12,6 +12,11 @@ export interface ExamResultSnapshot {
   /** One score per question, in the order of the questions (rounded to two decimals). */
   readonly scores: readonly number[];
   readonly total: number;
+  /**
+   * 0.83.0: one entry per question, in the same order as `scores` (hidden errors, clear errors, prompts). null for a result recorded before 0.83.0 (none was counted;
+   * no number is invented). Optional in the type only so older in-memory fixtures stay valid; the repositories always fill it.
+   */
+  readonly errors?: readonly QuestionErrorCounts[] | null;
   readonly examinerTeacherId: string;
   readonly examinerUserId: string;
   readonly recordedAt: Date;
@@ -27,10 +32,11 @@ export class ExamResult extends AggregateRoot<string> {
     super(state.id);
   }
 
-  static create(input: { examId: string; schoolId: string; groupId: string; studentId: string; scores: readonly number[]; maxScore: number; examinerTeacherId: string; examinerUserId: string; clock: Clock }): ExamResult {
+  static create(input: { examId: string; schoolId: string; groupId: string; studentId: string; scores: readonly number[]; errors?: readonly QuestionErrorCounts[] | null; maxScore: number; examinerTeacherId: string; examinerUserId: string; clock: Clock }): ExamResult {
     const scores = input.scores.map((s) => fromHundredths(toHundredths(s)));
     const result = new ExamResult({
       id: newUuid(), examId: input.examId, schoolId: input.schoolId, groupId: input.groupId, studentId: input.studentId, scores, total: totalOf(scores),
+      errors: input.errors ? input.errors.map((e) => ({ hiddenErrors: e.hiddenErrors, clearErrors: e.clearErrors, prompts: e.prompts })) : null,
       examinerTeacherId: input.examinerTeacherId, examinerUserId: input.examinerUserId, recordedAt: input.clock.now(),
     });
     result.addDomainEvent(

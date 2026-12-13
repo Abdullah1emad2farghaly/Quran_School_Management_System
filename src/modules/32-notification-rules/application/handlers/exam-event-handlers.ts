@@ -19,7 +19,8 @@ const timesOf = (p: Partial<ExamEventPayload>): Times => ({ start: formatCairoDa
  *    examiners. A change of targets tells the parents of the students ADDED ("an exam was scheduled") and REMOVED; the other changes tell the parents of the current targets the
  *    current schedule. ExamEndTimeChanged (also after the start) is told the same way. Module 30 only publishes changes its own rules permit, so nothing else can arrive here.
  *  - ExamCancelled / ExamDeleted of a scheduled exam       -> the parents of the target students and the examiners; the pending reminder is suppressed (decision 9).
- *  - ExamResultRecorded                                   -> the parents of that student, immediately, with the question scores and the total.
+ *  - ExamResultRecorded                                   -> the parents of that student, immediately: 0.83.0: only that the child was examined (no score).
+ *  - ExamResultsApproved (0.83.0)                         -> the parents of every examined student, with the FINAL total only; the parents of every ABSENT student, the absence.
  * Who was told is remembered (a snapshot of students and examiners) so a removed student's parents and a cancelled exam's audience can still be reached. The notification is created
  * BEFORE the snapshot is updated, so a retry after a partial failure re-sends nothing twice (the once-only keys) and loses nothing.
  */
@@ -181,18 +182,37 @@ export function createExamEventHandlers(deps: RuleDeps): EventHandler[] {
         const p = payloadOf<ExamResultEventPayload>(event);
         const examId = idOf(p.examId);
         const studentId = idOf(p.studentId);
-        if (!examId || !studentId || !Array.isArray(p.scores) || typeof p.total !== 'number' || typeof p.maxTotal !== 'number') return;
+        if (!examId || !studentId) return;
         const student = await deps.students.find(studentId);
         if (!student) return;
-        const scores = p.scores.filter((n): n is number => typeof n === 'number');
-        await notifyParentsOf(
-          deps,
-          student,
-          TEMPLATE_KEYS.examResultParent,
-          { student: student.fullName, total: formatScore(p.total), max: formatScore(p.maxTotal), scores: scores.map(formatScore).join(', ') },
-          { examId, studentId },
-          dedupKeys.examResult(event.eventId),
-        );
+        // 0.83.0 (owner decision of 2026-12-09): the Parent learns only that the child was examined; the score waits for the School Manager's approval.
+        await notifyParentsOf(deps, student, TEMPLATE_KEYS.examExaminedParent, { student: student.fullName }, { examId, studentId }, dedupKeys.examResult(event.eventId));
+      },
+    },
+    {
+      name: 'notification-rules.exam-results-approved',
+      eventTypes: [ExamEventTypes.RESULTS_APPROVED],
+      async handle(event: DomainEvent): Promise<void> {
+        const p = payloadOf<ExamEventPayload>(event);
+        const examId = idOf(p.examId);
+        if (!examId || typeof p.maxTotal !== 'number') return;
+        for (const r of Array.isArray(p.approvedResults) ? p.approvedResults : []) {
+          const studentId = idOf(r?.studentId);
+          if (!studentId || typeof r.total !== 'number') continue;
+          const student = await deps.students.find(studentId);
+          if (!student) continue;
+          await notifyParentsOf(
+            deps, student, TEMPLATE_KEYS.examResultParent, { student: student.fullName, total: formatScore(r.total), max: formatScore(p.maxTotal) }, { examId, studentId },
+            dedupKeys.examResultsApproved(event.eventId, studentId),
+          );
+        }
+        for (const raw of Array.isArray(p.absentStudentIds) ? p.absentStudentIds : []) {
+          const studentId = idOf(raw);
+          if (!studentId) continue;
+          const student = await deps.students.find(studentId);
+          if (!student) continue;
+          await notifyParentsOf(deps, student, TEMPLATE_KEYS.examAbsentParent, { student: student.fullName }, { examId, studentId }, dedupKeys.examResultsApproved(event.eventId, studentId));
+        }
       },
     },
     {

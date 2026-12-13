@@ -1,6 +1,6 @@
 import type { Exam } from '../../domain/entities/exam';
 import type { ExamResultSnapshot } from '../../domain/entities/exam-result';
-import { fromHundredths, toHundredths, type ExamStatus } from '../../domain/value-objects/exam-rules';
+import { errorTotalsOf, fromHundredths, toHundredths, type ExamStatus, type QuestionErrorCounts } from '../../domain/value-objects/exam-rules';
 import type { ExamStudentRow, ExamStudentStatus } from '../ports/exam-repository';
 
 export interface ExaminerDto {
@@ -22,6 +22,8 @@ export interface ExamDto {
   readonly maxTotal: number;
   readonly examiners: readonly ExaminerDto[];
   readonly createdAt: Date;
+  /** 0.83.0: when the School Manager approved the results (null: not approved yet). */
+  readonly resultsApprovedAt: Date | null;
 }
 
 /** The schedule a Parent sees: when, for which school, and the status. Nothing about targets, examiners or other students. */
@@ -32,6 +34,17 @@ export interface ExamScheduleDto {
   readonly wholeSchool: boolean;
   readonly startAt: Date;
   readonly endAt: Date | null;
+  /** 0.83.0: whether the School Manager approved the results (before it a Parent sees no score). */
+  readonly resultsApproved: boolean;
+}
+
+/** 0.83.0: one question of a recorded result: the score and the three counters (null for a result recorded before 0.83.0, when none was counted). */
+export interface ExamQuestionResultDto {
+  readonly question: number;
+  readonly score: number;
+  readonly hiddenErrors: number | null;
+  readonly clearErrors: number | null;
+  readonly prompts: number | null;
 }
 
 export interface ExamResultDto {
@@ -43,6 +56,10 @@ export interface ExamResultDto {
   readonly total: number;
   readonly maxTotal: number;
   readonly recordedAt: Date;
+  /** 0.83.0: every question with its score and counters. */
+  readonly questions: readonly ExamQuestionResultDto[];
+  /** 0.83.0: the counters summed over the questions; null for a result recorded before 0.83.0. */
+  readonly errorTotals: QuestionErrorCounts | null;
 }
 
 export interface ExamAbsentDto {
@@ -55,6 +72,7 @@ export interface ExamAbsentDto {
 export interface ExamResultsDto {
   readonly examId: string;
   readonly status: ExamStatus;
+  readonly resultsApprovedAt: Date | null;
   readonly results: readonly ExamResultDto[];
   readonly absent: readonly ExamAbsentDto[];
 }
@@ -62,8 +80,13 @@ export interface ExamResultsDto {
 export interface StudentExamOutcomeDto {
   readonly exam: ExamScheduleDto & { readonly questionCount: number; readonly maxScore: number };
   readonly outcome: 'EXAMINED' | 'ABSENT';
-  /** null for ABSENT: no score and no result exist. */
-  readonly result: { readonly scores: readonly number[]; readonly total: number; readonly maxTotal: number; readonly recordedAt: Date } | null;
+  /** 0.83.0: whether the exam's results are approved. For a Parent, before approval an EXAMINED outcome carries no result and an ABSENT outcome is not listed. */
+  readonly resultApproved: boolean;
+  /** null for ABSENT (no score and no result exist), and for a Parent before the approval. */
+  readonly result: {
+    readonly scores: readonly number[]; readonly total: number; readonly maxTotal: number; readonly recordedAt: Date;
+    readonly questions: readonly ExamQuestionResultDto[]; readonly errorTotals: QuestionErrorCounts | null;
+  } | null;
 }
 
 /**
@@ -82,6 +105,15 @@ export interface StudentExamReportRowDto {
   readonly scores: readonly number[];
   readonly total: number | null;
   readonly maxTotal: number;
+  /**
+   * 0.83.0: whether the School Manager approved the exam's results (Module 38 hides an unapproved result from a Parent). Module 30 ALWAYS sets the three 0.83.0 fields; they are
+   * optional in the type only so that report fixtures written before 0.83.0 stay valid.
+   */
+  readonly resultsApproved?: boolean;
+  /** 0.83.0: per question (same order as `scores`); null for ABSENT and for a result recorded before 0.83.0. */
+  readonly errors?: readonly QuestionErrorCounts[] | null;
+  /** 0.83.0: the counters summed over the questions; null when `errors` is null. */
+  readonly errorTotals?: QuestionErrorCounts | null;
 }
 
 export interface PendingGroupDto {
@@ -123,15 +155,25 @@ export function toExamDto(exam: Exam): ExamDto {
   return {
     id: s.id, schoolId: s.schoolId, status: s.status, wholeSchool: s.wholeSchool, groupIds: [...s.groupIds], startAt: s.startAt, endAt: s.endAt, questionCount: s.questionCount, maxScore: s.maxScore, maxTotal: maxTotalOf(exam),
     examiners: s.examiners.filter((e) => e.releasedAt === null).map((e) => ({ teacherId: e.teacherId, assignedAt: e.assignedAt })), createdAt: s.createdAt,
+    resultsApprovedAt: s.resultsApprovedAt ?? null,
   };
 }
 
 export const toScheduleDto = (exam: Exam): ExamScheduleDto => {
   const s = exam.snapshot;
-  return { id: s.id, schoolId: s.schoolId, status: s.status, wholeSchool: s.wholeSchool, startAt: s.startAt, endAt: s.endAt };
+  return { id: s.id, schoolId: s.schoolId, status: s.status, wholeSchool: s.wholeSchool, startAt: s.startAt, endAt: s.endAt, resultsApproved: exam.resultsApproved };
 };
 
-export const toResultDto = (r: ExamResultSnapshot, maxTotal: number): ExamResultDto => ({ id: r.id, examId: r.examId, studentId: r.studentId, groupId: r.groupId, scores: [...r.scores], total: r.total, maxTotal, recordedAt: r.recordedAt });
+/** 0.83.0: the questions of a recorded result (score + counters; the counters are null for a result recorded before 0.83.0). */
+export const questionsOf = (r: ExamResultSnapshot): ExamQuestionResultDto[] =>
+  r.scores.map((score, i) => {
+    const e = r.errors?.[i];
+    return { question: i + 1, score, hiddenErrors: e?.hiddenErrors ?? null, clearErrors: e?.clearErrors ?? null, prompts: e?.prompts ?? null };
+  });
+
+export const toResultDto = (r: ExamResultSnapshot, maxTotal: number): ExamResultDto => ({
+  id: r.id, examId: r.examId, studentId: r.studentId, groupId: r.groupId, scores: [...r.scores], total: r.total, maxTotal, recordedAt: r.recordedAt, questions: questionsOf(r), errorTotals: errorTotalsOf(r.errors),
+});
 
 export const toPendingStudentDto = (row: ExamStudentRow): PendingStudentDto => ({ studentId: row.studentId, fullName: row.fullName, groupId: row.groupId, groupName: row.groupName, examinationStatus: 'PENDING' });
 

@@ -13,6 +13,8 @@ export const dedupKeys = {
   examEventStudent: (eventId: string, studentId: string): string => `exam-event:${eventId}:${studentId}`,
   examEventExaminer: (eventId: string, teacherId: string): string => `exam-event:${eventId}:examiner:${teacherId}`,
   examResult: (eventId: string): string => `exam-result:${eventId}`,
+  /** 0.83.0: one per approval event and student (the final total, or the absence). */
+  examResultsApproved: (eventId: string, studentId: string): string => `exam-approved:${eventId}:${studentId}`,
   /** Bound to the START TIME, so an exam moved to another time is reminded again for the new time, and the same time is never reminded twice. */
   examReminderStudent: (examId: string, startAtMs: number, studentId: string): string => `exam-reminder:${examId}:${startAtMs}:${studentId}`,
   examReminderExaminer: (examId: string, startAtMs: number, teacherId: string): string => `exam-reminder:${examId}:${startAtMs}:examiner:${teacherId}`,

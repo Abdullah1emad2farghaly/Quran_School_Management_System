@@ -14,6 +14,8 @@ export interface AuditNameDirectoryDeps {
   readonly teachers: { findById(id: string): Promise<{ readonly name: string } | undefined> };
   readonly groups: { listNamesByIds(ids: readonly string[]): Promise<ReadonlyMap<string, string>> };
   readonly identity: { findManyByIds(ids: readonly string[]): Promise<ReadonlyArray<{ readonly id: string; readonly fullName: string | null }>> };
+  /** 0.84.0 (optional): a country's name (Module 14), for `countryId` inside an audit record. */
+  readonly countries?: { getCountry(id: string): Promise<{ readonly name: string } | undefined> };
 }
 
 const safely = async <T>(read: () => Promise<T>): Promise<T | undefined> => {
@@ -41,7 +43,8 @@ export function createAuditNameDirectory(deps: AuditNameDirectoryDeps): AuditNam
       const idsOf = (type: string) => request.entities.filter((e) => e.type === type).map((e) => e.id);
       const organizationIds = [...request.organizationIds, ...idsOf('Organization')];
       const schoolIds = [...request.schoolIds, ...idsOf('School')];
-      const [organizations, schools, students, parents, teachers, groups, users] = await Promise.all([
+      const countries = deps.countries;
+      const [organizations, schools, students, parents, teachers, groups, users, countryNames] = await Promise.all([
         namesByOne(organizationIds, async (id) => (await deps.organizations.findById(id))?.name),
         namesByOne(schoolIds, async (id) => (await deps.schools.findById(id))?.name),
         namesByOne(idsOf('Student'), async (id) => (await deps.students.findById(id))?.fullName),
@@ -49,6 +52,7 @@ export function createAuditNameDirectory(deps: AuditNameDirectoryDeps): AuditNam
         namesByOne(idsOf('Teacher'), async (id) => (await deps.teachers.findById(id))?.name),
         idsOf('Group').length > 0 ? safely(() => deps.groups.listNamesByIds([...new Set(idsOf('Group'))])) : Promise.resolve(new Map<string, string>()),
         idsOf('User').length > 0 ? safely(() => deps.identity.findManyByIds([...new Set(idsOf('User'))])) : Promise.resolve([]),
+        countries ? namesByOne(idsOf('Country'), async (id) => (await countries.getCountry(id))?.name) : Promise.resolve(new Map<string, string>()),
       ]);
       const entities = new Map<string, string>();
       const put = (type: string, names: ReadonlyMap<string, string> | undefined) => {
@@ -63,6 +67,7 @@ export function createAuditNameDirectory(deps: AuditNameDirectoryDeps): AuditNam
       put('Parent', parents);
       put('Teacher', teachers);
       put('Group', groups);
+      put('Country', countryNames);
       put('User', new Map((users ?? []).filter((u) => u.fullName).map((u) => [u.id, u.fullName as string])));
       return { organizations, schools, entities };
     },

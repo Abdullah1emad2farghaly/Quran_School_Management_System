@@ -85,6 +85,8 @@ Migration `20261102100000-create-revision` (Module 28, additive, no foreign keys
 
 Migration `20261103100000-create-evaluations` (Module 29, additive, no foreign keys to other modules' tables): `evaluations` (UNIQUE session + student; optional note CHECKed to 1-200 non-blank characters) and `evaluation_scores` (PK evaluation + category; `DECIMAL(4,2)` CHECK 0..10; NULL-safe assignment CHECK; its only foreign key is to its own parent `evaluations`). No history table. Nothing is ever deleted. See `docs/EVALUATIONS.md`.
 
+Migration `20261211100000-exam-error-counters-and-approval` (0.83.0, additive): `exam_result_scores.hidden_errors / clear_errors / prompts` (NULL for results before 0.83.0; CHECK all-or-none, 0..1000) and `exams.results_approved_at / results_approved_by` (CHECK only when COMPLETED/ENDED; existing COMPLETED/ENDED exams back-filled as approved at completion).
+
 Migration `20261104100000-create-exams` (Module 30, additive, no foreign keys to other modules' tables): `exams` (status CHECK, 1-200 questions, `max_score` 0-1000, `end_at IS NULL OR end_at > start_at`, soft-delete `deleted_at`), `exam_groups`, `exam_examiners` (released with a reason or not at all, NULL-safe CHECK; rows kept), `exam_students` (the frozen target list, status PENDING / EXAMINED / ABSENT), `exam_results` (UNIQUE exam + student) and `exam_result_scores` (PK result + question). Foreign keys only to this module's own parent tables (`ON DELETE RESTRICT`). Results are never updated or deleted by any code path. See `docs/EXAMS.md`.
 
 ## Audit trail (Module 35, migration `20261116100000-create-audit-logs`)
@@ -114,3 +116,5 @@ Release 0.43.1 (Module 33 enhancements) changes NO schema: group statistics read
 
 ## TLS to the database (0.78.3)
 `DATABASE_SSL=true` makes the application (`createSequelize`) and sequelize-cli (`database/config.cjs`) connect over TLS with `rejectUnauthorized: true` and `verifyIdentity: true` (mysql2 only checks the hostname when `verifyIdentity` is set). Use the provider's exact hostname as `DATABASE_HOST`: an IP address does not match a hostname certificate. `DATABASE_SSL_CA` is optional (PEM file) for certificates Node.js does not already trust. `new Sequelize(` exists only in `createSequelize`, and `database/config.cjs` is the only other connection configuration. See CONFIGURATION.md for the variables.
+
+Migration `20261213100000-audit-log-event-type` (0.84.0, additive): `audit_logs.event_type VARCHAR(80) NULL` (the audited event, for the readable sentence; NULL for records written before 0.84.0; no row is changed).

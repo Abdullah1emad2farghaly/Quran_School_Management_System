@@ -34,5 +34,30 @@ export function parseMaxScore(value: unknown): number | undefined {
 
 export const isValidQuestionCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_QUESTION_COUNT;
 
+/**
+ * 0.83.0 (owner decision of 2026-12-09): per question, the examiner counts the student's hidden tajweed errors (لحن خفي), clear tajweed errors (لحن جلي) and prompts
+ * (استفتاح). They are recorded NEXT to the score the examiner types; the score is never derived from them. Each is a whole number from 0 to `MAX_ERROR_COUNT` (a technical limit).
+ */
+export interface QuestionErrorCounts {
+  readonly hiddenErrors: number;
+  readonly clearErrors: number;
+  readonly prompts: number;
+}
+export const MAX_ERROR_COUNT = 1000;
+export const ERROR_COUNT_FIELDS = ['hiddenErrors', 'clearErrors', 'prompts'] as const;
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_ERROR_COUNT;
+/** One question's counters, or undefined when any of the three is missing or not a whole number from 0 to 1000. */
+export function parseErrorCounts(value: unknown): QuestionErrorCounts | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const v = value as Record<string, unknown>;
+  if (!isCount(v.hiddenErrors) || !isCount(v.clearErrors) || !isCount(v.prompts)) return undefined;
+  return { hiddenErrors: v.hiddenErrors, clearErrors: v.clearErrors, prompts: v.prompts };
+}
+/** The three counters summed over the questions (null when the result has none: recorded before 0.83.0). */
+export function errorTotalsOf(errors: readonly QuestionErrorCounts[] | null | undefined): QuestionErrorCounts | null {
+  if (!errors) return null;
+  return errors.reduce((sum, e) => ({ hiddenErrors: sum.hiddenErrors + e.hiddenErrors, clearErrors: sum.clearErrors + e.clearErrors, prompts: sum.prompts + e.prompts }), { hiddenErrors: 0, clearErrors: 0, prompts: 0 });
+}
+
 /** The sum of the (already rounded) question scores, exact to two decimals. */
 export const totalOf = (scores: readonly number[]): number => fromHundredths(scores.reduce((sum, s) => sum + toHundredths(s), 0));

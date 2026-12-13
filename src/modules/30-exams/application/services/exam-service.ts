@@ -8,9 +8,9 @@ import type { SmartGuard } from '../../../25-smart-guard/public';
 import { Exam, type ExamConfigInput } from '../../domain/entities/exam';
 import { ExamResult } from '../../domain/entities/exam-result';
 import { examError } from '../../domain/errors/exam-errors';
-import { EXAM_REMINDER_HOURS, EXAM_SMART_GUARD_LEAD_MINUTES, fromHundredths, toHundredths, type ExamStatus } from '../../domain/value-objects/exam-rules';
+import { EXAM_REMINDER_HOURS, EXAM_SMART_GUARD_LEAD_MINUTES, errorTotalsOf, fromHundredths, parseErrorCounts, toHundredths, type ExamStatus, type QuestionErrorCounts } from '../../domain/value-objects/exam-rules';
 import {
-  maxTotalOf, type StudentExamReportRowDto, toExamDto, toPendingStudentDto, toResultDto, toScheduleDto, type ExamDto, type ExamReminderStatusDto, type ExamResultReceiptDto, type ExamResultsDto, type ExamScheduleDto, type PendingGroupDto,
+  maxTotalOf, questionsOf, type StudentExamReportRowDto, toExamDto, toPendingStudentDto, toResultDto, toScheduleDto, type ExamDto, type ExamReminderStatusDto, type ExamResultReceiptDto, type ExamResultsDto, type ExamScheduleDto, type PendingGroupDto,
   type PendingStudentDto, type StudentExamOutcomeDto,
 } from '../dto/exam-dto';
 import type { ExamRepository, ExamStudentRow, StudentExamReportQuery } from '../ports/exam-repository';
@@ -54,6 +54,8 @@ export interface SubmitExamResultInput {
   readonly studentId: string;
   /** One score per question, in the order of the questions. */
   readonly scores: unknown;
+  /** 0.83.0: one `{ hiddenErrors, clearErrors, prompts }` per question, same order as `scores` (required). */
+  readonly errors: unknown;
   /** `{ latitude, longitude, accuracyMeters }`: validated by Smart Guard. */
   readonly gps: unknown;
 }
@@ -84,6 +86,8 @@ interface LiveTarget {
  *  - TARGETS: before STARTED the list is computed LIVE from the groups' current students (so it can never drift); STARTED stores it. Later group changes never touch it.
  *  - RESULTS: only an examiner currently assigned to the exam records them, ONLY while STARTED, through Smart Guard, one student per request with ALL the question scores in one atomic
  *    operation; first wins on a concurrent submission; immutable for everyone, forever. No pass mark, percentage or ranking.
+ *  - 0.83.0: each question also records the hidden errors, clear errors and prompts (counters next to the typed score). The School Manager approves the WHOLE exam's results once,
+ *    after COMPLETED; before it a Parent learns only that the child was examined, at approval the final total (or the absence) is released.
  *  - READS: the School Manager reads everything of their school; an examiner reads their exams and the PENDING students (never any result); a Parent reads the schedule and only their
  *    own children's recorded results or ABSENT status. Nothing is notified here: events and reads feed the Notifications modules (31-34).
  * Concurrency: every change and transition takes the exam row `FOR UPDATE`; a result submission takes it `FOR SHARE` (submissions run in parallel, never while a change or the
@@ -179,6 +183,18 @@ export class ExamService {
     return this.mutate(examId, async (exam) => exam.end(actorUserId, this.clock));
   }
 
+  /**
+   * 0.83.0 (owner decision of 2026-12-09): the School Manager approves the results of the WHOLE exam, once, after it COMPLETED (or ENDED). Nothing about any result changes; the
+   * approval releases each student's final total (and the absences) to the parents, through ExamResultsApproved (delivered by Module 32), in the same transaction.
+   */
+  approveResults(examId: string, actorUserId: string): Promise<ExamDto> {
+    return this.mutate(examId, async (exam, tx) => {
+      const results = await this.repo.listResultsOfExam(examId, tx);
+      const absent = await this.repo.listAbsentStudents(examId, tx);
+      exam.approveResults(actorUserId, this.clock, { approvedResults: results.map((r) => ({ studentId: r.studentId, total: r.total })), absentStudentIds: absent.map((a) => a.studentId), maxTotal: maxTotalOf(exam) });
+    });
+  }
+
   /** The School Manager may add an examiner until the exam ENDED. The examiner must be a Teacher registered in the exam's school. */
   assignExaminer(examId: string, actorUserId: string, teacherId: string): Promise<ExamDto> {
     return this.mutate(examId, async (exam, tx) => {
@@ -227,11 +243,12 @@ export class ExamService {
           if (current.status !== 'STARTED') throw examError('EXAM_SUBMISSION_CLOSED', { status: current.status });
           if (current.endAt !== null && this.clock.now().getTime() > current.endAt.getTime()) throw examError('EXAM_SUBMISSION_CLOSED', { status: current.status });
           const scores = this.parseScores(input.scores, current.questionCount, current.maxScore);
+          const errors = this.parseErrors(input.errors, current.questionCount);
           const marked = await this.repo.markStudentExamined(examId, input.studentId, tx);
           if (marked.outcome === 'MISSING') throw examError('EXAM_STUDENT_NOT_TARGET');
           if (marked.outcome !== 'OK') throw examError('EXAM_RESULT_ALREADY_RECORDED');
           const result = ExamResult.create({
-            examId, schoolId: current.schoolId, groupId: marked.groupId, studentId: input.studentId, scores, maxScore: current.maxScore, examinerTeacherId: teacher.id, examinerUserId: userId, clock: this.clock,
+            examId, schoolId: current.schoolId, groupId: marked.groupId, studentId: input.studentId, scores, errors, maxScore: current.maxScore, examinerTeacherId: teacher.id, examinerUserId: userId, clock: this.clock,
           });
           if (!(await this.repo.insertResult(result, tx))) throw new ConcurrentInsert();
           await this.outbox.publishFrom(result, tx);
@@ -348,20 +365,28 @@ export class ExamService {
     const results = await this.repo.listResultsOfExam(examId);
     const absent = await this.repo.listAbsentStudents(examId);
     return {
-      examId, status: exam.snapshot.status, results: results.map((r) => toResultDto(r, maxTotal)),
+      examId, status: exam.snapshot.status, resultsApprovedAt: exam.snapshot.resultsApprovedAt ?? null, results: results.map((r) => toResultDto(r, maxTotal)),
       absent: absent.map((a) => ({ studentId: a.studentId, groupId: a.groupId, fullName: a.fullName })),
     };
   }
 
-  /** A student's recorded results and ABSENT statuses (the route allows the School Manager of the school and the student's own Parent). Pending and unreleased information is never included. */
-  async listStudentOutcomes(studentId: string, page: PageRequest): Promise<PageResult<StudentExamOutcomeDto>> {
-    const { items, total } = await this.repo.listOutcomesOfStudent(studentId, page);
+  /**
+   * A student's recorded results and ABSENT statuses (the route allows the School Manager of the school and the student's own Parent). Pending and unreleased information is never included.
+   * 0.83.0: a PARENT viewer, before the School Manager approved the exam's results, sees only that the child was examined (no score, no question detail) and no ABSENT outcome.
+   */
+  async listStudentOutcomes(studentId: string, page: PageRequest, viewer: 'MANAGER' | 'PARENT' = 'MANAGER'): Promise<PageResult<StudentExamOutcomeDto>> {
+    const { items, total } = await this.repo.listOutcomesOfStudent(studentId, page, undefined, { hideUnapprovedAbsent: viewer === 'PARENT' });
     const dtos: StudentExamOutcomeDto[] = items.map((row) => {
       const s = row.exam.snapshot;
+      const approved = row.exam.resultsApproved;
+      const visible = row.result !== null && (approved || viewer === 'MANAGER');
       return {
         exam: { ...toScheduleDto(row.exam), questionCount: s.questionCount, maxScore: s.maxScore },
         outcome: row.status,
-        result: row.result ? { scores: [...row.result.scores], total: row.result.total, maxTotal: maxTotalOf(row.exam), recordedAt: row.result.recordedAt } : null,
+        resultApproved: approved,
+        result: visible && row.result
+          ? { scores: [...row.result.scores], total: row.result.total, maxTotal: maxTotalOf(row.exam), recordedAt: row.result.recordedAt, questions: questionsOf(row.result), errorTotals: errorTotalsOf(row.result.errors) }
+          : null,
       };
     });
     return asPage(dtos, total, page) as PageResult<StudentExamOutcomeDto>;
@@ -384,6 +409,9 @@ export class ExamService {
       scores: r.outcome === 'ABSENT' ? [] : [...r.scores],
       total: r.outcome === 'ABSENT' ? null : r.total,
       maxTotal: fromHundredths(toHundredths(r.maxScore) * r.questionCount),
+      resultsApproved: r.resultsApproved === true,
+      errors: r.outcome === 'ABSENT' || !r.errors ? null : r.errors.map((e) => ({ ...e })),
+      errorTotals: r.outcome === 'ABSENT' ? null : errorTotalsOf(r.errors),
     }));
   }
 
@@ -484,6 +512,16 @@ export class ExamService {
       // 0 <= score <= maximum, judged on the submitted value (like Module 29); then rounded to two decimals.
       if (value < 0 || value > maxScore) throw examError('EXAM_SCORE_OUT_OF_RANGE', { question: index + 1, maxScore }, { question: index + 1, max: maxScore });
       return roundScore(value);
+    });
+  }
+
+  /** 0.83.0: the three counters of every question are required, one entry per question, whole numbers from 0 to 1000. */
+  private parseErrors(raw: unknown, questionCount: number): QuestionErrorCounts[] {
+    if (!Array.isArray(raw) || raw.length !== questionCount) throw examError('EXAM_INVALID_ERROR_COUNTS', { questionCount }, { count: questionCount });
+    return raw.map((value: unknown, index) => {
+      const parsed = parseErrorCounts(value);
+      if (!parsed) throw examError('EXAM_INVALID_ERROR_COUNTS', { questionCount, question: index + 1 }, { count: questionCount });
+      return parsed;
     });
   }
 

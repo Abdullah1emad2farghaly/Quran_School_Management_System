@@ -18,6 +18,7 @@ import { getStudentService } from './students';
 import { getParentService } from './parents';
 import { getTeacherService } from './teachers';
 import { getGroupService } from './groups';
+import { getGeographyService } from './geography';
 
 let repository: SequelizeAuditRepository | undefined;
 const getRepository = () => (repository ??= new SequelizeAuditRepository(getSequelize()));
@@ -50,6 +51,8 @@ export function getAuditQueryService(): AuditQueryService {
       teachers: { findById: (id) => getTeacherService().findById(id) },
       groups: { listNamesByIds: (ids) => getGroupService().listNamesByIds(ids) },
       identity: { findManyByIds: (ids) => getIdentityService().findManyByIds(ids) },
+      // 0.84.0: the country an organization was given (OrganizationCountryAssigned).
+      countries: { getCountry: (id) => getGeographyService().getCountry(id) },
     }),
   }));
 }

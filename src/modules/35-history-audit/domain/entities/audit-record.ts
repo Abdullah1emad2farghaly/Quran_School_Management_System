@@ -3,6 +3,8 @@ export interface AuditRecord {
   readonly id: string;
   /** The domain event that produced it: unique, so an at-least-once redelivery never creates a second record. */
   readonly eventId: string;
+  /** 0.84.0: the audited event's type (for the readable description); null for a record written before 0.84.0. Optional in the type only for older fixtures. */
+  readonly eventType?: string | null;
   /** Null for a system-originated event (no authenticated caller). */
   readonly actorUserId: string | null;
   readonly action: string;

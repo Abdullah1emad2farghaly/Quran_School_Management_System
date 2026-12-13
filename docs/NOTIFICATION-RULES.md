@@ -22,7 +22,8 @@ Owned by Module 32 (`src/modules/32-notification-rules`). Master Specification Â
 | 10 | `ExamUpdated` (start, end, targets, question count, maximum score), `ExamEndTimeChanged` | parents of the affected students + currently assigned examiners | a change of targets tells the parents of students ADDED ("an exam was scheduled") and REMOVED; other changes tell the parents of the current targets the current schedule |
 | 11 | `ExamStudentTargeted` / `ExamStudentUntargeted` | parents of that student | |
 | 12 | `ExamCancelled` / `ExamDeleted` of a scheduled exam | parents of the target students + examiners | pending reminder suppressed |
-| 13 | `ExamResultRecorded` | parents of that student | question scores and total |
+| 13 | `ExamResultRecorded` | parents of that student | 0.83.0: only that the child was examined (no score) |
+| 13b | `ExamResultsApproved` (0.83.0) | parents of every examined student; parents of every ABSENT student | the final total out of the maximum (no question details); the absence |
 | 14 | 24 hours before the exam start | parents of every target student + every currently assigned examiner | scheduled < 24 h before the start: sent at once |
 | 15 | `EvaluationRecorded` / `EvaluationScoresUpdated` | every Parent account linked to the student | assignment, individual scores, total, Teacher note when present; updates carry current scores only |
 | 16 | Half of the session elapsed | the assigned Teacher only | memorization and/or revision explicitly SCHEDULED and still without a record |

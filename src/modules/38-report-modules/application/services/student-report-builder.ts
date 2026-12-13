@@ -124,19 +124,31 @@ export async function buildStudentReport(
   }
   history.sort((x, y) => (x.from < y.from ? -1 : x.from > y.from ? 1 : (x.groupName ?? '').localeCompare(y.groupName ?? '') || x.groupId.localeCompare(y.groupId)));
 
-  const exams: StudentExamResultRow[] = examRows.map((r) => ({
-    examId: r.examId,
-    examDate: businessDateOf(r.startAt),
-    startAt: r.startAt.toISOString(),
-    groupId: r.groupId,
-    groupName: groupNames.get(r.groupId) ?? null,
-    outcome: r.outcome,
-    questionCount: r.questionCount,
-    maxScorePerQuestion: r.maxScorePerQuestion,
-    scores: [...r.scores],
-    total: r.total,
-    maxTotal: r.maxTotal,
-  }));
+  // 0.83.0 (owner decision of 2026-12-09): a Parent sees an exam's result only after the School Manager approved it; before that only "examined" (and no absence).
+  const parentView = requester.activeRole === 'PARENT';
+  const exams: StudentExamResultRow[] = examRows
+    .filter((r) => !(parentView && r.resultsApproved === false && r.outcome === 'ABSENT'))
+    .map((r) => {
+      const approved = r.resultsApproved !== false;
+      const masked = parentView && !approved;
+      const errors = masked || !r.errors ? null : r.errors.map((e) => ({ hiddenErrors: e.hiddenErrors, clearErrors: e.clearErrors, prompts: e.prompts }));
+      return {
+        examId: r.examId,
+        examDate: businessDateOf(r.startAt),
+        startAt: r.startAt.toISOString(),
+        groupId: r.groupId,
+        groupName: groupNames.get(r.groupId) ?? null,
+        outcome: r.outcome,
+        questionCount: r.questionCount,
+        maxScorePerQuestion: r.maxScorePerQuestion,
+        scores: masked ? [] : [...r.scores],
+        total: masked ? null : r.total,
+        maxTotal: r.maxTotal,
+        resultsApproved: approved,
+        errors,
+        errorTotals: errors === null ? null : (r.errorTotals ?? null),
+      };
+    });
   const examined = exams.filter((e) => e.outcome === 'EXAMINED').length;
   const paging: PageRequest = page ?? { page: 1, pageSize: Math.max(exams.length, 1) };
   const pageResult = buildPageResult(exams.slice(pageOffset(paging), pageOffset(paging) + paging.pageSize), exams.length, paging);

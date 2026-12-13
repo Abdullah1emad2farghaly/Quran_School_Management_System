@@ -2178,6 +2178,13 @@ Required:
 12. **Reads.** School Manager: all exams and all recorded results of their school. Assigned examiner: the exams they are currently assigned to and the pending students list (with each student's group and examination status), never any recorded result (not even their own); they lose all exam-scoped access at ENDED. Parent: the exam schedule relevant to their children's school, and only their own linked children's recorded results and ABSENT status. A Teacher who is not an assigned examiner and a Student (no login): no direct access. Organization and geographic managers: through the future Reports module only.
 13. **Notifications** (delivery belongs to the Notifications modules 31-34; Module 30 only publishes events and reads): examiner assignment, exam creation/assignment to parents (on scheduling and when a student is added to a targeted group before the exam starts), the result immediately after it is recorded, and the 24-hour reminder (`ExamService.getExamReminderStatus`). Details: docs/EXAMS.md.
 
+**Approved amendment (0.83.0, owner decision of 2026-12-09; it SUPERSEDES items 7, 12 and 13 above where they conflict):**
+
+1.  **Error counters per question.** For every question the examiner records, next to the score, how many hidden tajweed errors (لحن خفي), clear tajweed errors (لحن جلي) and prompts (استفتاح) the student had. The score is still typed by the examiner (`0 <= score <= maximum`) and is never derived from the counters. The three counters are required for every question, whole numbers from 0 (technical upper limit 1000). Results recorded before 0.83.0 have no counters (shown as empty, never as zero). Results stay immutable.
+2.  **Approval of the results.** The School Manager approves the results of the WHOLE exam once, after it is COMPLETED (also possible after ENDED). The approval changes no result.
+3.  **What the Parent receives.** When a result is recorded the Parent is notified only that the child was examined, without the score. At the approval each Parent is notified of the child's FINAL total (no question details); the Parent of a student marked ABSENT is notified of the absence. Before the approval the Parent sees in the application and in the reports only that the child was examined (no score, no question details) and no absence; after it, the result like the School Manager.
+4.  **Reports.** The exam parts of the reports show the final total of each exam and the details of each question (score, hidden errors, clear errors, prompts) and their sums, subject to item 3 for a Parent.
+
 * * *
 
 # 58\. SUBSCRIPTIONS
@@ -2511,6 +2518,8 @@ Never log:
 -   plaintext refresh token
 
 -   secrets
+
+**Approved amendment (0.84.0, owner decision of 2026-12-13): readable audit records.** The audit API shows, next to every id carried in `before` / `after`, the CURRENT name of what it points to (student, parent, teacher, group, school, organization, user account, country); an id whose name can no longer be read is still shown. Everything readable in a record (the action, the area of the system, the type of record, the label and fixed values of each field, and one sentence describing who did what to whom) is available in Arabic and English, and the response carries the language of the request (`Accept-Language`, Arabic by default). The recorded data is not changed: the stable ids and codes stay in the response, and records stay immutable. Records written before this amendment get a generic sentence.
 
 * * *
 

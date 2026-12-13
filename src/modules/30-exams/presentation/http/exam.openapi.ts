@@ -1,6 +1,6 @@
 import { listQueryParameters, ref, schema as s, type AuthorizationDoc, type ErrorDoc, type ModuleApiDoc, type OperationDoc } from '../../../04-validation-api/public';
 import { ExamPermissions } from '../../application/services/exam-authorization';
-import { EXAM_STATUSES, MAX_QUESTION_COUNT, MAX_SCORE_PER_QUESTION } from '../../domain/value-objects/exam-rules';
+import { EXAM_STATUSES, MAX_ERROR_COUNT, MAX_QUESTION_COUNT, MAX_SCORE_PER_QUESTION } from '../../domain/value-objects/exam-rules';
 import { EXAM_LIST_SPEC } from './exam-routes';
 
 const EXAM_ID = '7b1e4c92-3d58-4a06-9e1f-c2d5a8b03f64';
@@ -27,34 +27,67 @@ const examSchema = s.object(
     maxTotal: s.number({ description: 'questionCount x maxScore.', example: 50 }),
     examiners: s.array(s.object({ teacherId: s.uuid(), assignedAt: s.dateTime() }, ['teacherId', 'assignedAt']), { description: 'The examiners CURRENTLY assigned (the exam-scoped permission).' }),
     createdAt: s.dateTime(),
+    resultsApprovedAt: s.dateTime({ nullable: true, description: '0.83.0: when the School Manager approved the exam\'s results (`POST /exams/{id}/approve-results`); null: not approved yet. Before it a Parent sees no score.' }),
   },
-  ['id', 'schoolId', 'status', 'wholeSchool', 'groupIds', 'startAt', 'endAt', 'questionCount', 'maxScore', 'maxTotal', 'examiners', 'createdAt'],
+  ['id', 'schoolId', 'status', 'wholeSchool', 'groupIds', 'startAt', 'endAt', 'questionCount', 'maxScore', 'maxTotal', 'examiners', 'createdAt', 'resultsApprovedAt'],
 );
+/** 0.83.0: the counters of one question (or of a whole result). */
+const errorCountsSchema = s.object(
+  {
+    hiddenErrors: s.integer({ minimum: 0, maximum: MAX_ERROR_COUNT, description: 'Hidden tajweed errors (لحن خفي).', example: 2 }),
+    clearErrors: s.integer({ minimum: 0, maximum: MAX_ERROR_COUNT, description: 'Clear tajweed errors (لحن جلي).', example: 1 }),
+    prompts: s.integer({ minimum: 0, maximum: MAX_ERROR_COUNT, description: 'Prompts (استفتاح): how many times the examiner opened for the student.', example: 0 }),
+  },
+  ['hiddenErrors', 'clearErrors', 'prompts'],
+);
+const questionResultSchema = s.object(
+  {
+    question: s.integer({ minimum: 1, description: 'The question number (1-based).' }),
+    score: s.number(),
+    hiddenErrors: s.integer({ nullable: true, minimum: 0, description: 'Hidden tajweed errors (لحن خفي); null for a result recorded before 0.83.0.' }),
+    clearErrors: s.integer({ nullable: true, minimum: 0, description: 'Clear tajweed errors (لحن جلي); null for a result recorded before 0.83.0.' }),
+    prompts: s.integer({ nullable: true, minimum: 0, description: 'Prompts (استفتاح); null for a result recorded before 0.83.0.' }),
+  },
+  ['question', 'score', 'hiddenErrors', 'clearErrors', 'prompts'],
+);
+const errorTotalsDoc = { ...errorCountsSchema, nullable: true, description: 'The counters summed over the questions; null for a result recorded before 0.83.0.' };
 const scheduleSchema = s.object(
-  { id: s.uuid(), schoolId: s.uuid(), status: s.string({ enum: EXAM_STATUSES }), wholeSchool: s.boolean(), startAt: s.dateTime(), endAt: s.dateTime({ nullable: true }) },
-  ['id', 'schoolId', 'status', 'wholeSchool', 'startAt', 'endAt'],
+  { id: s.uuid(), schoolId: s.uuid(), status: s.string({ enum: EXAM_STATUSES }), wholeSchool: s.boolean(), startAt: s.dateTime(), endAt: s.dateTime({ nullable: true }), resultsApproved: s.boolean({ description: '0.83.0: whether the School Manager approved the results.' }) },
+  ['id', 'schoolId', 'status', 'wholeSchool', 'startAt', 'endAt', 'resultsApproved'],
 );
 const resultsSchema = s.object(
   {
     examId: s.uuid(),
     status: s.string({ enum: EXAM_STATUSES }),
+    resultsApprovedAt: s.dateTime({ nullable: true }),
     results: s.array(
       s.object(
-        { id: s.uuid(), examId: s.uuid(), studentId: s.uuid(), groupId: s.uuid(), scores: s.array(s.number(), { description: 'One score per question, in order.' }), total: s.number(), maxTotal: s.number(), recordedAt: s.dateTime() },
-        ['id', 'examId', 'studentId', 'groupId', 'scores', 'total', 'maxTotal', 'recordedAt'],
+        {
+          id: s.uuid(), examId: s.uuid(), studentId: s.uuid(), groupId: s.uuid(), scores: s.array(s.number(), { description: 'One score per question, in order.' }), total: s.number(), maxTotal: s.number(), recordedAt: s.dateTime(),
+          questions: s.array(questionResultSchema, { description: '0.83.0: every question with its score and counters.' }), errorTotals: errorTotalsDoc,
+        },
+        ['id', 'examId', 'studentId', 'groupId', 'scores', 'total', 'maxTotal', 'recordedAt', 'questions', 'errorTotals'],
       ),
     ),
     absent: s.array(s.object({ studentId: s.uuid(), groupId: s.uuid(), fullName: s.string() }, ['studentId', 'groupId', 'fullName']), { description: 'The students marked ABSENT when the exam COMPLETED. They have no result and no score.' }),
   },
-  ['examId', 'status', 'results', 'absent'],
+  ['examId', 'status', 'resultsApprovedAt', 'results', 'absent'],
 );
 const outcomeSchema = s.object(
   {
-    exam: s.object({ id: s.uuid(), schoolId: s.uuid(), status: s.string({ enum: EXAM_STATUSES }), wholeSchool: s.boolean(), startAt: s.dateTime(), endAt: s.dateTime({ nullable: true }), questionCount: s.integer(), maxScore: s.number() }, ['id', 'schoolId', 'status', 'wholeSchool', 'startAt', 'endAt', 'questionCount', 'maxScore']),
+    exam: s.object({ id: s.uuid(), schoolId: s.uuid(), status: s.string({ enum: EXAM_STATUSES }), wholeSchool: s.boolean(), startAt: s.dateTime(), endAt: s.dateTime({ nullable: true }), resultsApproved: s.boolean(), questionCount: s.integer(), maxScore: s.number() }, ['id', 'schoolId', 'status', 'wholeSchool', 'startAt', 'endAt', 'resultsApproved', 'questionCount', 'maxScore']),
     outcome: s.string({ enum: ['EXAMINED', 'ABSENT'] }),
-    result: { ...s.object({ scores: s.array(s.number()), total: s.number(), maxTotal: s.number(), recordedAt: s.dateTime() }, ['scores', 'total', 'maxTotal', 'recordedAt'], { description: 'null for ABSENT.' }), nullable: true },
+    resultApproved: s.boolean({ description: '0.83.0: whether the School Manager approved the exam\'s results.' }),
+    result: {
+      ...s.object(
+        { scores: s.array(s.number()), total: s.number(), maxTotal: s.number(), recordedAt: s.dateTime(), questions: s.array(questionResultSchema), errorTotals: errorTotalsDoc },
+        ['scores', 'total', 'maxTotal', 'recordedAt', 'questions', 'errorTotals'],
+        { description: 'null for ABSENT, and for a Parent while the results are not approved (the outcome EXAMINED then only says the child was examined).' },
+      ),
+      nullable: true,
+    },
   },
-  ['exam', 'outcome', 'result'],
+  ['exam', 'outcome', 'resultApproved', 'result'],
 );
 const pendingGroupSchema = s.object({ groupId: s.uuid(), groupName: s.string(), total: s.integer(), pending: s.integer() }, ['groupId', 'groupName', 'total', 'pending']);
 const pendingStudentSchema = s.object({ studentId: s.uuid(), fullName: s.string(), groupId: s.uuid(), groupName: s.string(), examinationStatus: s.string({ enum: ['PENDING'] }) }, ['studentId', 'fullName', 'groupId', 'groupName', 'examinationStatus']);
@@ -62,9 +95,13 @@ const receiptSchema = s.object({ examId: s.uuid(), studentId: s.uuid(), groupId:
 
 const examExample = (over: Record<string, unknown> = {}) => ({
   id: EXAM_ID, schoolId: SCHOOL_ID, status: 'SCHEDULED', wholeSchool: false, groupIds: [GROUP_ID], startAt: START, endAt: END, questionCount: 5, maxScore: 10, maxTotal: 50,
-  examiners: [{ teacherId: TEACHER_ID, assignedAt: '2026-11-20T08:00:00.000Z' }], createdAt: '2026-11-20T08:00:00.000Z', ...over,
+  examiners: [{ teacherId: TEACHER_ID, assignedAt: '2026-11-20T08:00:00.000Z' }], createdAt: '2026-11-20T08:00:00.000Z', resultsApprovedAt: null, ...over,
 });
-const scheduleExample = { id: EXAM_ID, schoolId: SCHOOL_ID, status: 'SCHEDULED', wholeSchool: false, startAt: START, endAt: END };
+const scheduleExample = { id: EXAM_ID, schoolId: SCHOOL_ID, status: 'SCHEDULED', wholeSchool: false, startAt: START, endAt: END, resultsApproved: false };
+const EXAMPLE_SCORES = [8, 9.5, 7, 10, 6.25];
+const EXAMPLE_ERRORS = [{ hiddenErrors: 2, clearErrors: 0, prompts: 1 }, { hiddenErrors: 1, clearErrors: 0, prompts: 0 }, { hiddenErrors: 3, clearErrors: 1, prompts: 2 }, { hiddenErrors: 0, clearErrors: 0, prompts: 0 }, { hiddenErrors: 4, clearErrors: 2, prompts: 1 }];
+const exampleQuestions = EXAMPLE_SCORES.map((score, i) => ({ question: i + 1, score, ...EXAMPLE_ERRORS[i]! }));
+const exampleErrorTotals = { hiddenErrors: 10, clearErrors: 3, prompts: 4 };
 
 const GPS_DOC = s.object(
   { latitude: s.number({ example: 30.0444 }), longitude: s.number({ example: 31.2357 }), accuracyMeters: s.number({ example: 8 }) },
@@ -143,11 +180,11 @@ export const examApiDoc: ModuleApiDoc = {
     }),
     op({
       method: 'get', path: '/students/:id', operationId: 'listStudentExamOutcomes', summary: 'A student\'s recorded exam results and absences',
-      description: 'The student\'s recorded results (all question scores and the total) and ABSENT statuses, newest first. Read access: the **School Manager** of the student\'s school and the student\'s own **Parent** (linked children only; never another student). Pending exams and unrecorded information are never shown.',
+      description: 'The student\'s recorded results (all question scores with their counters, and the total) and ABSENT statuses, newest first. Read access: the **School Manager** of the student\'s school and the student\'s own **Parent** (linked children only; never another student). Pending exams and unrecorded information are never shown. **0.83.0:** for a Parent, until the School Manager approves the exam\'s results, an EXAMINED outcome has `result: null` (the child was examined, no score) and an ABSENT outcome is not listed; once approved the Parent sees the result like the School Manager.',
       authorization: auth(['SCHOOL_MANAGER', 'PARENT'], 'SCHOOL_MANAGER: the student\'s school. PARENT: only their own linked children.', 'Authorization Engine permission with the role-aware MANAGEMENT/STUDENT scope resolver (Module 19), which answers true only on positive proof for the role being checked.', ExamPermissions.READ_STUDENT),
       pathParams: { id: { description: 'The student id.', example: STUDENT_ID, schema: s.uuid() } },
       query: examQuery,
-      success: { status: 200, description: 'A page of outcomes.', paginated: true, data: ref('StudentExamOutcome'), example: { exam: { ...scheduleExample, status: 'COMPLETED', questionCount: 5, maxScore: 10 }, outcome: 'EXAMINED', result: { scores: [8, 9.5, 7, 10, 6.25], total: 40.75, maxTotal: 50, recordedAt: '2026-12-01T09:40:00.000Z' } } },
+      success: { status: 200, description: 'A page of outcomes.', paginated: true, data: ref('StudentExamOutcome'), example: { exam: { ...scheduleExample, status: 'COMPLETED', questionCount: 5, maxScore: 10 }, outcome: 'EXAMINED', resultApproved: true, result: { scores: EXAMPLE_SCORES, total: 40.75, maxTotal: 50, recordedAt: '2026-12-01T09:40:00.000Z', questions: exampleQuestions, errorTotals: exampleErrorTotals } } },
       errors: [NOT_ALLOWED],
     }),
     op({
@@ -183,6 +220,11 @@ export const examApiDoc: ModuleApiDoc = {
       method: 'post', path: '/:id/end', operationId: 'endExam', permission: ExamPermissions.LIFECYCLE, what: 'The target is the exam.', pathParams: idParam,
       success: { status: 200, description: 'The exam, ENDED.', data: ref('Exam'), example: examExample({ status: 'ENDED', examiners: [] }) }, errors: [NOT_ALLOWED, notFound, transition],
     }),
+    managerOnly('Approve the results of an exam (0.83.0)', 'The School Manager approves the results of the WHOLE exam, once, after it COMPLETED (also possible after ENDED). No result changes (results stay immutable). In the same transaction an ExamResultsApproved event is published: each Parent of an examined student is notified of the child\'s FINAL total (no question details), each Parent of an ABSENT student of the absence. From then on the Parent sees the result in `GET /exams/students/{id}` and in the reports. Before it, a Parent only knows the child was examined.', {
+      method: 'post', path: '/:id/approve-results', operationId: 'approveExamResults', permission: ExamPermissions.LIFECYCLE, what: 'The target is the exam.', pathParams: idParam,
+      success: { status: 200, description: 'The exam, with `resultsApprovedAt` set.', data: ref('Exam'), example: examExample({ status: 'COMPLETED', resultsApprovedAt: '2026-12-01T12:30:00.000Z' }) },
+      errors: [NOT_ALLOWED, notFound, { status: 409, codes: ['EXAM_RESULTS_ALREADY_APPROVED'], description: 'The results were already approved.' }, { status: 422, codes: ['EXAM_RESULTS_NOT_COMPLETED'], description: 'The exam is not COMPLETED (or ENDED) yet.' }],
+    }),
     managerOnly('Change the end time of a started exam', 'While the exam is STARTED the School Manager may extend or reduce the end time. The new end time must be strictly in the future (and after the start); the start time is immutable and the end time cannot be cleared. The updated end time decides the automatic completion. Not possible once COMPLETED.', {
       method: 'put', path: '/:id/end-time', operationId: 'changeExamEndTime', permission: ExamPermissions.UPDATE, what: 'The target is the exam.', pathParams: idParam,
       request: { description: 'The new end time.', schema: s.object({ endAt: s.dateTime({ example: '2026-12-01T12:00:00.000Z' }) }, ['endAt']), examples: { extend: { summary: 'Extend by one hour', value: { endAt: '2026-12-01T12:00:00.000Z' } } } },
@@ -202,7 +244,7 @@ export const examApiDoc: ModuleApiDoc = {
     }),
     managerOnly('The recorded results of an exam (School Manager)', 'ALL the recorded results of the exam (every question score, the total) and the students marked ABSENT. School Manager only: an examiner never reads a result, not even one they recorded.', {
       method: 'get', path: '/:id/results', operationId: 'getExamResults', permission: ExamPermissions.READ_RESULTS, what: 'The target is the exam.', pathParams: idParam,
-      success: { status: 200, description: 'The results and the absent students.', data: ref('ExamResults'), example: { examId: EXAM_ID, status: 'COMPLETED', results: [{ id: RESULT_ID, examId: EXAM_ID, studentId: STUDENT_ID, groupId: GROUP_ID, scores: [8, 9.5, 7, 10, 6.25], total: 40.75, maxTotal: 50, recordedAt: '2026-12-01T09:40:00.000Z' }], absent: [] } },
+      success: { status: 200, description: 'The results and the absent students.', data: ref('ExamResults'), example: { examId: EXAM_ID, status: 'COMPLETED', resultsApprovedAt: null, results: [{ id: RESULT_ID, examId: EXAM_ID, studentId: STUDENT_ID, groupId: GROUP_ID, scores: EXAMPLE_SCORES, total: 40.75, maxTotal: 50, recordedAt: '2026-12-01T09:40:00.000Z', questions: exampleQuestions, errorTotals: exampleErrorTotals }], absent: [] } },
       errors: [NOT_ALLOWED, notFound],
     }),
     op({
@@ -225,13 +267,20 @@ export const examApiDoc: ModuleApiDoc = {
       authorization: auth(['TEACHER'], 'Only a Teacher who is a currently assigned examiner of this exam (the exam-scoped permission); plus Smart Guard.', 'Authorization Engine permission with the MANAGEMENT/EXAM scope resolver (Module 30), then Smart Guard (Module 25 `checkProtectedAction`), then the status/time/target rules inside one transaction under the exam lock (re-checking that the examiner is still assigned).', ExamPermissions.RECORD_RESULT),
       pathParams: idParam,
       request: {
-        description: 'The student, the question scores and the GPS reading.',
-        schema: s.object({ studentId: s.uuid({ example: STUDENT_ID }), scores: s.array(s.number({ minimum: 0, example: 8 }), { description: 'Exactly one score per question, in order.' }), gps: GPS_DOC }, ['studentId', 'scores']),
-        examples: { five: { summary: 'Five questions, maximum 10', value: { studentId: STUDENT_ID, scores: [8, 9.5, 7, 10, 6.25], gps: { latitude: 30.0444, longitude: 31.2357, accuracyMeters: 8 } } } },
+        description: 'The student, the question scores, the counters of every question (0.83.0) and the GPS reading.',
+        schema: s.object(
+          {
+            studentId: s.uuid({ example: STUDENT_ID }), scores: s.array(s.number({ minimum: 0, example: 8 }), { description: 'Exactly one score per question, in order. Typed by the examiner; never derived from the counters.' }),
+            errors: s.array(errorCountsSchema, { description: '0.83.0, REQUIRED: exactly one entry per question, in the same order as `scores`: hidden errors (لحن خفي), clear errors (لحن جلي) and prompts (استفتاح), each a whole number from 0 to 1000.' }),
+            gps: GPS_DOC,
+          },
+          ['studentId', 'scores', 'errors'],
+        ),
+        examples: { five: { summary: 'Five questions, maximum 10', value: { studentId: STUDENT_ID, scores: EXAMPLE_SCORES, errors: EXAMPLE_ERRORS, gps: { latitude: 30.0444, longitude: 31.2357, accuracyMeters: 8 } } } },
       },
-      success: { status: 201, description: 'The result was recorded; the student left the pending list. The Parent is notified immediately (event).', data: ref('ExamResultReceipt'), example: { examId: EXAM_ID, studentId: STUDENT_ID, groupId: GROUP_ID } },
+      success: { status: 201, description: 'The result was recorded; the student left the pending list. 0.83.0: the Parent is notified immediately that the child was examined, WITHOUT the score; the final total follows when the School Manager approves the results.', data: ref('ExamResultReceipt'), example: { examId: EXAM_ID, studentId: STUDENT_ID, groupId: GROUP_ID } },
       errors: [
-        { status: 400, codes: ['EXAM_INVALID_SCORES', 'EXAM_SCORE_OUT_OF_RANGE', 'SMART_GUARD_GPS_REQUIRED', 'SMART_GUARD_GPS_INVALID'], description: 'The scores are not one number per question, a score is outside 0..maximum, or the GPS reading is missing or invalid.' },
+        { status: 400, codes: ['EXAM_INVALID_SCORES', 'EXAM_SCORE_OUT_OF_RANGE', 'EXAM_INVALID_ERROR_COUNTS', 'SMART_GUARD_GPS_REQUIRED', 'SMART_GUARD_GPS_INVALID'], description: 'The scores are not one number per question, a score is outside 0..maximum, the counters are not three whole numbers 0..1000 for every question, or the GPS reading is missing or invalid.' },
         { status: 403, codes: ['ACCESS_DENIED', 'PASSWORD_CHANGE_REQUIRED', 'EXAM_NOT_EXAMINER'], description: 'The caller is not a currently assigned examiner of this exam (also when removed, or released at ENDED).' },
         notFound,
         { status: 409, codes: ['EXAM_RESULT_ALREADY_RECORDED', 'EXAM_CONCURRENT_CHANGE'], description: 'The student already has a result (a concurrent submission won), or the request could not be completed after retries.' },

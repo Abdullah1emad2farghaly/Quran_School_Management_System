@@ -82,3 +82,9 @@ IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-09): `PATCH /parents/{id}` al
 
 ## 0.82.0 addendum: substitute Teacher of one session
 IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-09): `POST /attendance/sessions/{id}/substitute` and `/substitute/remove` (School Manager), the group's Teacher recorded ABSENT / PRESENT in the same transaction, the substitute acting for the session through Smart Guard (Modules 25, 27, 28, 29, 20), notifications to the substitute (Module 32), audit (Module 35), and the Teacher report summary (own sessions "X of Y" + substitute count). Touches Modules 20, 24, 25, 26, 27, 28, 29, 32, 35, 38; migration `20261210100000-class-session-substitutes`. No module status above changes. The owner must run `npm run db:migrate`, `npm run typecheck`, `npm test`, `npm run api:verify`, `npm run test:db` and `npm run build`. Details: `docs/PROJECT-CHANGELOG.md` 0.82.0.
+
+## 0.83.0 addendum: exam error counters and result approval
+IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-09): per-question counters (hidden errors, clear errors, prompts) required on `POST /exams/{id}/results`; `POST /exams/{id}/approve-results`; Parent sees "examined" only until approval (API and reports); notifications: examined (no score) on record, final total or absence on approval. Touches Modules 30, 32, 35, 38; migration `20261211100000-exam-error-counters-and-approval`. Frontend must send `errors[]` with every result. Details: `docs/PROJECT-CHANGELOG.md` 0.83.0.
+
+## 0.84.0 addendum: readable audit logs (names, Arabic / English)
+IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-13): `GET /audit-logs` and `/audit-logs/{id}` add names next to the ids of `before` / `after`, labels and a sentence in the request language. Touches Module 35 and `src/config/audit*.ts`; migration `20261213100000-audit-log-event-type`. Details: `docs/PROJECT-CHANGELOG.md` 0.84.0.

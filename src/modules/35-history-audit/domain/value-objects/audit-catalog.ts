@@ -87,6 +87,8 @@ export const AUDITED_EVENTS: Readonly<Record<string, AuditedEvent>> = Object.fre
   ExamExaminerRemoved: { module: 'exams', action: 'RELATIONSHIP_CHANGE' },
   ExamStudentTargeted: { module: 'exams', action: 'RELATIONSHIP_CHANGE' },
   ExamStudentUntargeted: { module: 'exams', action: 'RELATIONSHIP_CHANGE' },
+  /** 0.83.0: the School Manager approved the exam's results (released to the parents). */
+  ExamResultsApproved: { module: 'exams', action: 'APPROVE' },
   ExamResultRecorded: { module: 'exams', action: 'CREATE' },
   // subscriptions and collectors (33)
   SubscriptionsCreated: { module: 'subscriptions', action: 'CREATE' },

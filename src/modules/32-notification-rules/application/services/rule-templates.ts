@@ -30,6 +30,10 @@ export const TEMPLATE_KEYS = {
   examCancelledParent: 'exam.cancelled.parent',
   examCancelledExaminer: 'exam.cancelled.examiner',
   examResultParent: 'exam.result.parent',
+  /** 0.83.0: the result was recorded, the score is not told yet (it follows the School Manager's approval). */
+  examExaminedParent: 'exam.examined.parent',
+  /** 0.83.0: at the approval, the child was absent from the exam. */
+  examAbsentParent: 'exam.absent.parent',
   examReminderParent: 'exam.reminder.parent',
   examReminderExaminer: 'exam.reminder.examiner',
   sessionHalfTimeMemorization: 'session.half-time.memorization',
@@ -184,9 +188,18 @@ export const RULE_TEMPLATES: readonly NotificationTemplate[] = [
     ar: 'تم إلغاء الاختبار المقرر في {start} (بتوقيت القاهرة).',
     en: 'The exam scheduled for {start} (Cairo time) was cancelled.',
   }),
-  t(TEMPLATE_KEYS.examResultParent, 'EXAM_RESULT_RECORDED', { ar: 'نتيجة اختبار', en: 'Exam result' }, {
-    ar: 'حصل الطالب {student} على {total} من {max}. درجات الأسئلة: {scores}.',
-    en: '{student} scored {total} out of {max}. Question scores: {scores}.',
+  // 0.83.0 (owner decision of 2026-12-09): the final total only, sent when the School Manager approves the exam's results (no question details).
+  t(TEMPLATE_KEYS.examResultParent, 'EXAM_RESULT_APPROVED', { ar: 'نتيجة اختبار', en: 'Exam result' }, {
+    ar: 'النتيجة النهائية للطالب {student} في الاختبار: {total} من {max}.',
+    en: 'The final exam result of {student}: {total} out of {max}.',
+  }),
+  t(TEMPLATE_KEYS.examExaminedParent, 'EXAM_RESULT_RECORDED', { ar: 'تم اختبار الطالب', en: 'Exam taken' }, {
+    ar: 'تم اختبار الطالب {student}. ستصلك النتيجة بعد اعتمادها من مدير المدرسة.',
+    en: '{student} has taken the exam. You will receive the result once the School Manager approves it.',
+  }),
+  t(TEMPLATE_KEYS.examAbsentParent, 'EXAM_ABSENT', { ar: 'غياب عن اختبار', en: 'Absent from an exam' }, {
+    ar: 'تم تسجيل الطالب {student} غائبًا عن الاختبار.',
+    en: '{student} was recorded absent from the exam.',
   }),
   t(TEMPLATE_KEYS.examReminderParent, 'EXAM_REMINDER', { ar: 'تذكير باختبار', en: 'Exam reminder' }, {
     ar: 'تذكير: يبدأ اختبار الطالب {student} خلال 24 ساعة، في {start} (بتوقيت القاهرة).',

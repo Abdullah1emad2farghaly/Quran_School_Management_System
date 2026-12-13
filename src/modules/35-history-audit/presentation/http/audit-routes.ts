@@ -77,7 +77,8 @@ const handle =
 /** The verified caller and the role its session acts as (both from the access token's session, never from the request). */
 function viewerOf(req: Request): AuditViewer {
   if (!req.auth) throw new AppError('AUTHENTICATION_REQUIRED', 'UNAUTHENTICATED');
-  return { userId: req.auth.userId, activeRole: req.auth.activeRole, activeEntityId: req.auth.activeEntityId ?? null };
+  // 0.84.0: the readable fields follow the request's language (`req.locale`, resolved from Accept-Language like the error messages).
+  return { userId: req.auth.userId, activeRole: req.auth.activeRole, activeEntityId: req.auth.activeEntityId ?? null, language: req.locale === 'en' ? 'en' : 'ar' };
 }
 
 /**

@@ -5,7 +5,7 @@ import { serializeExam, serializeOutcome, serializePendingGroup, serializePendin
 
 export type ExamHandlerService = Pick<
   ExamService,
-  | 'createExam' | 'updateExam' | 'scheduleExam' | 'cancelExam' | 'deleteExam' | 'changeEndTime' | 'completeExam' | 'endExam' | 'assignExaminer' | 'removeExaminer' | 'submitResult' | 'getExam' | 'listSchoolExams'
+  | 'createExam' | 'updateExam' | 'scheduleExam' | 'cancelExam' | 'deleteExam' | 'changeEndTime' | 'completeExam' | 'endExam' | 'approveResults' | 'assignExaminer' | 'removeExaminer' | 'submitResult' | 'getExam' | 'listSchoolExams'
   | 'listAssignedExams' | 'listParentSchedule' | 'getResults' | 'listStudentOutcomes' | 'listPendingGroups' | 'listPendingStudents'
 >;
 
@@ -52,15 +52,17 @@ export function createExamHandlers(getService: () => ExamHandlerService) {
     changeEndTime: async (examId: string, userId: string, body: unknown) => serializeExam(await getService().changeEndTime(examId, userId, date(obj(body).endAt))),
     complete: async (examId: string, userId: string) => serializeExam(await getService().completeExam(examId, userId)),
     end: async (examId: string, userId: string) => serializeExam(await getService().endExam(examId, userId)),
+    approveResults: async (examId: string, userId: string) => serializeExam(await getService().approveResults(examId, userId)),
     assignExaminer: async (examId: string, userId: string, body: unknown) => serializeExam(await getService().assignExaminer(examId, userId, obj(body).teacherId as string)),
     removeExaminer: async (examId: string, userId: string, teacherId: string) => serializeExam(await getService().removeExaminer(examId, userId, teacherId)),
-    submitResult: async (examId: string, userId: string, body: unknown) => serializeReceipt(await getService().submitResult(examId, userId, { studentId: obj(body).studentId as string, scores: obj(body).scores, gps: obj(body).gps })),
+    submitResult: async (examId: string, userId: string, body: unknown) => serializeReceipt(await getService().submitResult(examId, userId, { studentId: obj(body).studentId as string, scores: obj(body).scores, errors: obj(body).errors, gps: obj(body).gps })),
     get: async (examId: string) => serializeExam(await getService().getExam(examId)),
     listSchool: (schoolId: string, statuses: ExamStatus[] | undefined, p: PageRequest) => page(getService().listSchoolExams(schoolId, { ...(statuses ? { statuses } : {}), page: p }), serializeExam),
     listAssigned: (userId: string, p: PageRequest) => page(getService().listAssignedExams(userId, p), serializeExam),
     listSchedule: (userId: string, p: PageRequest) => page(getService().listParentSchedule(userId, p), serializeSchedule),
     results: async (examId: string) => serializeResults(await getService().getResults(examId)),
-    listStudent: (studentId: string, p: PageRequest) => page(getService().listStudentOutcomes(studentId, p), serializeOutcome),
+    /** 0.83.0: only a caller authorized AS a School Manager (the role the Authorization Engine used) sees unapproved results; any other caller allowed here (a Parent) is masked. */
+    listStudent: (studentId: string, p: PageRequest, activeRole?: string) => page(getService().listStudentOutcomes(studentId, p, activeRole === 'SCHOOL_MANAGER' ? 'MANAGER' : 'PARENT'), serializeOutcome),
     pendingGroups: async (examId: string) => (await getService().listPendingGroups(examId)).map(serializePendingGroup),
     pendingStudents: (examId: string, groupId: string, p: PageRequest) => page(getService().listPendingStudents(examId, groupId, p), serializePendingStudent),
     parseStatuses: (raw: unknown): ExamStatus[] | undefined => {

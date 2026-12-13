@@ -17,18 +17,27 @@ export const serializeExam = (e: ExamDto) => ({
   maxTotal: e.maxTotal,
   examiners: e.examiners.map((x) => ({ teacherId: x.teacherId, assignedAt: iso(x.assignedAt) })),
   createdAt: iso(e.createdAt),
+  resultsApprovedAt: isoOrNull(e.resultsApprovedAt),
 });
 
-export const serializeSchedule = (e: ExamScheduleDto) => ({ id: e.id, schoolId: e.schoolId, status: e.status, wholeSchool: e.wholeSchool, startAt: iso(e.startAt), endAt: isoOrNull(e.endAt) });
+export const serializeSchedule = (e: ExamScheduleDto) => ({ id: e.id, schoolId: e.schoolId, status: e.status, wholeSchool: e.wholeSchool, startAt: iso(e.startAt), endAt: isoOrNull(e.endAt), resultsApproved: e.resultsApproved });
 
-const serializeResult = (r: ExamResultDto) => ({ id: r.id, examId: r.examId, studentId: r.studentId, groupId: r.groupId, scores: r.scores, total: r.total, maxTotal: r.maxTotal, recordedAt: iso(r.recordedAt) });
+const serializeQuestions = (questions: ExamResultDto['questions']) => questions.map((q) => ({ question: q.question, score: q.score, hiddenErrors: q.hiddenErrors, clearErrors: q.clearErrors, prompts: q.prompts }));
 
-export const serializeResults = (r: ExamResultsDto) => ({ examId: r.examId, status: r.status, results: r.results.map(serializeResult), absent: r.absent.map((a) => ({ studentId: a.studentId, groupId: a.groupId, fullName: a.fullName })) });
+const serializeResult = (r: ExamResultDto) => ({
+  id: r.id, examId: r.examId, studentId: r.studentId, groupId: r.groupId, scores: r.scores, total: r.total, maxTotal: r.maxTotal, recordedAt: iso(r.recordedAt),
+  questions: serializeQuestions(r.questions), errorTotals: r.errorTotals,
+});
+
+export const serializeResults = (r: ExamResultsDto) => ({ examId: r.examId, status: r.status, resultsApprovedAt: isoOrNull(r.resultsApprovedAt), results: r.results.map(serializeResult), absent: r.absent.map((a) => ({ studentId: a.studentId, groupId: a.groupId, fullName: a.fullName })) });
 
 export const serializeOutcome = (o: StudentExamOutcomeDto) => ({
   exam: { ...serializeSchedule(o.exam), questionCount: o.exam.questionCount, maxScore: o.exam.maxScore },
   outcome: o.outcome,
-  result: o.result ? { scores: o.result.scores, total: o.result.total, maxTotal: o.result.maxTotal, recordedAt: iso(o.result.recordedAt) } : null,
+  resultApproved: o.resultApproved,
+  result: o.result
+    ? { scores: o.result.scores, total: o.result.total, maxTotal: o.result.maxTotal, recordedAt: iso(o.result.recordedAt), questions: serializeQuestions(o.result.questions), errorTotals: o.result.errorTotals }
+    : null,
 });
 
 export const serializePendingGroup = (g: PendingGroupDto) => ({ groupId: g.groupId, groupName: g.groupName, total: g.total, pending: g.pending });

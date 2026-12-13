@@ -9,6 +9,7 @@ const asDate = (v: D): Date => (v instanceof Date ? v : new Date(v));
 interface AuditRow {
   id: string;
   eventId: string;
+  eventType: string | null;
   actorUserId: string | null;
   action: string;
   module: string;
@@ -25,7 +26,7 @@ interface AuditRow {
   recordedAt: D;
 }
 
-const SELECT = `SELECT id, event_id AS eventId, actor_user_id AS actorUserId, action, module, entity_type AS entityType, entity_id AS entityId,
+const SELECT = `SELECT id, event_id AS eventId, event_type AS eventType, actor_user_id AS actorUserId, action, module, entity_type AS entityType, entity_id AS entityId,
   before_json AS beforeJson, after_json AS afterJson, ip_address AS ipAddress, user_agent AS userAgent, request_id AS requestId,
   organization_id AS organizationId, school_id AS schoolId, occurred_at AS occurredAt, recorded_at AS recordedAt FROM audit_logs`;
 
@@ -42,6 +43,7 @@ function parseJson(text: string | null): Record<string, unknown> | null {
 const toRecord = (r: AuditRow): AuditRecord => ({
   id: r.id,
   eventId: r.eventId,
+  eventType: r.eventType ?? null,
   actorUserId: r.actorUserId,
   action: r.action,
   module: r.module,
@@ -113,13 +115,14 @@ export class SequelizeAuditRepository implements AuditRepository {
   async insert(record: AuditRecord): Promise<boolean> {
     try {
       await this.db.query(
-        `INSERT INTO audit_logs (id, event_id, actor_user_id, action, module, entity_type, entity_id, before_json, after_json, ip_address, user_agent, request_id,
+        `INSERT INTO audit_logs (id, event_id, event_type, actor_user_id, action, module, entity_type, entity_id, before_json, after_json, ip_address, user_agent, request_id,
            organization_id, school_id, occurred_at, recorded_at)
-         VALUES (:id, :eventId, :actorUserId, :action, :module, :entityType, :entityId, :beforeJson, :afterJson, :ipAddress, :userAgent, :requestId,
+         VALUES (:id, :eventId, :eventType, :actorUserId, :action, :module, :entityType, :entityId, :beforeJson, :afterJson, :ipAddress, :userAgent, :requestId,
            :organizationId, :schoolId, :occurredAt, :recordedAt)`,
         {
           replacements: {
             ...record,
+            eventType: record.eventType ?? null,
             beforeJson: record.before ? JSON.stringify(record.before) : null,
             afterJson: record.after ? JSON.stringify(record.after) : null,
           },

@@ -32,9 +32,9 @@ const empty: ParentReport = { ...manager, parent: { ...manager.parent, children:
 
 describe('PARENT report: Excel worksheets (the STUDENT sheets with the rows of every child)', () => {
   it('a manager gets up to seven worksheets, a Parent gets no subscription sheet', () => {
-    expect(parentReportTables(manager, 'en').map((t) => t.sheetName)).toEqual(['Attendance', 'Memorization', 'Revision', 'Evaluations', 'Exam results', 'Subscriptions', 'Group history']);
-    expect(parentReportTables(parentView, 'en').map((t) => t.sheetName)).toEqual(['Attendance', 'Memorization', 'Revision', 'Evaluations', 'Exam results', 'Group history']);
-    expect(parentReportTables(manager, 'ar').map((t) => t.sheetName)).toEqual(['الحضور', 'الحفظ', 'المراجعة', 'التقييمات', 'الاختبارات', 'الاشتراكات', 'تاريخ الحلقات']);
+    expect(parentReportTables(manager, 'en').map((t) => t.sheetName)).toEqual(['Attendance', 'Memorization', 'Revision', 'Evaluations', 'Exam results', 'Subscriptions', 'Group history', 'Exam question details']);
+    expect(parentReportTables(parentView, 'en').map((t) => t.sheetName)).toEqual(['Attendance', 'Memorization', 'Revision', 'Evaluations', 'Exam results', 'Group history', 'Exam question details']);
+    expect(parentReportTables(manager, 'ar').map((t) => t.sheetName)).toEqual(['الحضور', 'الحفظ', 'المراجعة', 'التقييمات', 'الاختبارات', 'الاشتراكات', 'تاريخ الحلقات', 'تفاصيل أسئلة الاختبارات']);
   });
 
   it('every sheet holds the rows of EVERY child, the first column says whose, and each totals row names its child', () => {
@@ -54,14 +54,14 @@ describe('PARENT report: Excel worksheets (the STUDENT sheets with the rows of e
     const sheet = parentReportTables(manager, 'en').find((t) => t.sheetName === 'Exam results')!;
     expect(sheet.headers.filter((h) => h.startsWith('Question '))).toEqual(['Question 1', 'Question 2', 'Question 3', 'Question 4']);
     for (const row of sheet.rows) expect(row).toHaveLength(sheet.headers.length);
-    expect(sheet.rows[0]).toEqual(['أحمد محمد علي', '2026-11-02', 'حلقة الفجر', 'Examined', 2, 10, 9, 8, '', '', 17, 20]);
-    expect(sheet.rows[2]).toEqual(['بلال محمد علي', '2026-11-03', 'حلقة الفجر', 'Examined', 4, 10, 5, 6, 7, 8, 26, 40]);
+    expect(sheet.rows[0]).toEqual(['أحمد محمد علي', '2026-11-02', 'حلقة الفجر', 'Examined', 2, 10, 9, 8, '', '', 17, 20, '', '', '']);
+    expect(sheet.rows[2]).toEqual(['بلال محمد علي', '2026-11-03', 'حلقة الفجر', 'Examined', 4, 10, 5, 6, 7, 8, 26, 40, '', '', '']);
     expect(String(sheet.rows[1]![0])).toBe('Exams (أحمد محمد علي)');
   });
 
   it('a Parent with no child gets the sheets with their headers and no rows (no subscription sheet)', () => {
     const tables = parentReportTables(empty, 'en');
-    expect(tables.map((t) => t.sheetName)).toEqual(['Attendance', 'Memorization', 'Revision', 'Evaluations', 'Exam results', 'Group history']);
+    expect(tables.map((t) => t.sheetName)).toEqual(['Attendance', 'Memorization', 'Revision', 'Evaluations', 'Exam results', 'Group history', 'Exam question details']);
     for (const table of tables) {
       expect(table.headers.length).toBeGreaterThan(0);
       expect(table.rows).toEqual([]);
@@ -71,7 +71,7 @@ describe('PARENT report: Excel worksheets (the STUDENT sheets with the rows of e
   it('writes a real workbook with one sheet per table', async () => {
     const wb = new Workbook();
     await wb.xlsx.load((await buildXlsxWorkbook(parentReportTables(manager, 'ar'), 'ar')) as never);
-    expect(wb.worksheets).toHaveLength(7);
+    expect(wb.worksheets).toHaveLength(8); // 0.83.0: + "Exam question details"
     expect(wb.worksheets[0]!.rowCount).toBe(5); // header + 2 children x (row + totals)
   });
 });

@@ -152,20 +152,30 @@ describe('exam cancellation and deletion', () => {
   });
 });
 
-describe('exam result', () => {
-  it('tells only the parent of that student, with the question scores and the total', async () => {
+describe('exam result (0.83.0: the score waits for the School Manager\'s approval)', () => {
+  it('a recorded result tells only the parent of that student that the child was examined, WITHOUT any score', async () => {
     await w.deliver(ExamEventTypes.RESULT_RECORDED, { examId: ids.exam, studentId: ids.studentB, schoolId: ids.school, scores: [8, 9.5, 7], total: 24.5, maxTotal: 30 });
     expect(w.allNotifications()).toHaveLength(1);
     const [n] = w.notificationsOf(ids.parentB);
     expect(n?.body).toContain('Bilal Badr');
-    expect(n?.body).toContain('24.5 out of 30');
-    expect(n?.body).toContain('8, 9.5, 7');
+    expect(n?.body).toContain('approves');
+    expect(n?.body).not.toMatch(/24\.5|30|9\.5/);
   });
-  it('is idempotent and ignores a malformed payload', async () => {
+  it('is idempotent; a payload without the student is ignored', async () => {
     const event = await w.deliver(ExamEventTypes.RESULT_RECORDED, { examId: ids.exam, studentId: ids.studentB, scores: [1], total: 1, maxTotal: 2 });
     await w.redeliver(event);
-    await w.deliver(ExamEventTypes.RESULT_RECORDED, { examId: ids.exam, studentId: ids.studentB });
+    await w.deliver(ExamEventTypes.RESULT_RECORDED, { examId: ids.exam });
     expect(w.allNotifications()).toHaveLength(1);
+  });
+  it('the approval tells each examined student\'s parent the FINAL total only, and each absent student\'s parent the absence; once', async () => {
+    const event = await w.deliver(ExamEventTypes.RESULTS_APPROVED, exam({ approvedResults: [{ studentId: ids.studentB, total: 24.5 }], absentStudentIds: [ids.studentA], maxTotal: 30 }));
+    await w.redeliver(event);
+    expect(w.allNotifications()).toHaveLength(2);
+    const [result] = w.notificationsOf(ids.parentB);
+    expect(result?.body).toContain('Bilal Badr');
+    expect(result?.body).toContain('24.5 out of 30');
+    const [absent] = w.notificationsOf(ids.parentA);
+    expect(absent?.body).toContain('absent');
   });
 });
 

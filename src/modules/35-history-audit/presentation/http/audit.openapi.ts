@@ -8,6 +8,7 @@ const USER_ID = '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10';
 const SCHOOL_ID = '9a4e7c21-6d03-4b58-8e1f-0c2d5b7a3f64';
 const ORG_ID = '7c1d5e93-2b8a-4f60-a1d4-9e3b6c0f8a21';
 const SUBSCRIPTION_ID = '5d1c8e07-3a92-4b64-9f10-7e2a6c4b8d13';
+const STUDENT_ID = '2b7e4f19-6c03-4a85-9d21-8f4a0c6e1b37';
 
 const authorization = (permissionId: string): AuthorizationDoc => ({
   authentication: 'required',
@@ -24,9 +25,29 @@ const NOT_ALLOWED: ErrorDoc = { status: 403, codes: ['ACCESS_DENIED', 'PASSWORD_
 
 const free = (description: string): SchemaObject => ({ type: 'object', nullable: true, additionalProperties: true, description });
 
+/** 0.84.0: one readable key of `before` / `after`. */
+const fieldDetailSchema = s.object(
+  {
+    field: s.string({ description: 'The stable key, exactly as in `before` / `after`.', example: 'studentId' }),
+    label: s.string({ description: 'The key\'s label in the response language (the key itself for a key this version does not know).', example: 'الطالب' }),
+    value: {
+      description: 'The recorded value, unchanged (any JSON value: text, number, yes/no, list or object; null when nothing was recorded).',
+      anyOf: [{ type: 'string', nullable: true }, { type: 'number' }, { type: 'boolean' }, { type: 'array', items: {} }, { type: 'object', additionalProperties: true }],
+    } as SchemaObject,
+    displayValue: s.string({
+      nullable: true,
+      description: 'The value to show, in the response language. For an id: the CURRENT name of the student, parent, teacher, group, school, organization, user account or country it points to (the id itself when the name can no longer be read). For a fixed value (status, role, day, changed field, reason code, yes/no): its label. A list is joined. null only when the value is null.',
+      example: 'أحمد محمد علي',
+    }),
+  },
+  ['field', 'label', 'value', 'displayValue'],
+);
+const details = (which: string): SchemaObject => ({ ...s.array(fieldDetailSchema, { description: `0.84.0: every key of \`${which}\`, readable (same order); null when \`${which}\` is null.` }), nullable: true });
+
 const auditRecordSchema = s.object(
   {
     id: s.uuid(),
+    eventType: s.string({ nullable: true, description: '0.84.0: the audited event (a stable machine value, for example `StudentStatusChanged`); null for a record written before 0.84.0.' }),
     actorUserId: s.uuid({ nullable: true, description: 'The authenticated caller who caused the action; null for a system-originated event.' }),
     actorName: s.string({ nullable: true, description: 'The actor\'s CURRENT name (0.72.0); null for a system event, an account without a name, or an account that no longer exists. Never invented.' }),
     action: s.string({ enum: AUDIT_ACTIONS, description: 'The kind of change.' }),
@@ -52,12 +73,23 @@ const auditRecordSchema = s.object(
     schoolId: s.uuid({ nullable: true }),
     schoolName: s.string({ nullable: true, description: '0.74.0: the current name of `schoolId`; null when there is none or it cannot be read.' }),
     timestamp: s.dateTime({ description: 'When the audited action happened.' }),
+    language: s.string({ enum: ['ar', 'en'], description: '0.84.0: the language of the readable fields below, chosen by the request\'s `Accept-Language` (Arabic by default).' }),
+    actionLabel: s.string({ description: '0.84.0: `action` in the response language.', example: 'تغيير حالة' }),
+    moduleLabel: s.string({ description: '0.84.0: `module` in the response language.', example: 'الطلاب' }),
+    entityTypeLabel: s.string({ nullable: true, description: '0.84.0: `entityType` in the response language; null only for a type this version does not know.' }),
+    description: s.string({ description: '0.84.0: one readable sentence in the response language: who did what to whom, with names instead of ids (a name that can no longer be read shows as "(unknown)"). A record written before 0.84.0 gets a generic sentence (actor, action, entity).' }),
+    beforeDetails: details('before'),
+    afterDetails: details('after'),
   },
-  ['id', 'actorUserId', 'actorName', 'action', 'module', 'entityType', 'entityTypeName', 'entityId', 'entityName', 'before', 'after', 'ipAddress', 'userAgent', 'organizationId', 'organizationName', 'schoolId', 'schoolName', 'timestamp'],
+  [
+    'id', 'eventType', 'actorUserId', 'actorName', 'action', 'module', 'entityType', 'entityTypeName', 'entityId', 'entityName', 'before', 'after', 'ipAddress', 'userAgent', 'organizationId',
+    'organizationName', 'schoolId', 'schoolName', 'timestamp', 'language', 'actionLabel', 'moduleLabel', 'entityTypeLabel', 'description', 'beforeDetails', 'afterDetails',
+  ],
 );
 
 const example = {
   id: AUDIT_ID,
+  eventType: 'SubscriptionPaid',
   actorUserId: USER_ID,
   actorName: 'محمد أحمد علي',
   action: 'PAYMENT',
@@ -67,7 +99,7 @@ const example = {
   entityId: SUBSCRIPTION_ID,
   entityName: null,
   before: null,
-  after: { subscriptionId: SUBSCRIPTION_ID, schoolId: SCHOOL_ID, status: 'PAID' },
+  after: { subscriptionId: SUBSCRIPTION_ID, studentId: STUDENT_ID, schoolId: SCHOOL_ID, month: '2026-11', status: 'PAID' },
   ipAddress: '203.0.113.7',
   userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
   organizationId: ORG_ID,
@@ -75,6 +107,19 @@ const example = {
   schoolId: SCHOOL_ID,
   schoolName: 'مدرسة النور',
   timestamp: '2026-11-16T09:30:00.000Z',
+  language: 'ar',
+  actionLabel: 'دفع',
+  moduleLabel: 'الاشتراكات',
+  entityTypeLabel: 'اشتراك',
+  description: 'سُجّل اشتراك الطالب أحمد محمود حسن لشهر 2026-11 مدفوعًا',
+  beforeDetails: null,
+  afterDetails: [
+    { field: 'subscriptionId', label: 'الاشتراك', value: SUBSCRIPTION_ID, displayValue: SUBSCRIPTION_ID },
+    { field: 'studentId', label: 'الطالب', value: STUDENT_ID, displayValue: 'أحمد محمود حسن' },
+    { field: 'schoolId', label: 'المدرسة', value: SCHOOL_ID, displayValue: 'مدرسة النور' },
+    { field: 'month', label: 'الشهر', value: '2026-11', displayValue: '2026-11' },
+    { field: 'status', label: 'الحالة', value: 'PAID', displayValue: 'مدفوع' },
+  ],
 };
 
 export const auditApiDoc: ModuleApiDoc = {
@@ -92,7 +137,7 @@ export const auditApiDoc: ModuleApiDoc = {
       operationId: 'listAuditLogs',
       summary: 'List audit records',
       description:
-        'A paginated list, newest first by default (`sort=timestamp` or `-timestamp`). Filters only narrow what the caller may already see: `filter[module]`, `filter[action]=PAYMENT,WAIVER`, `filter[entityType]`, `filter[entityId]`, `filter[actorUserId]`, `filter[organizationId]`, `filter[schoolId]`, `filter[from]` / `filter[to]` (inclusive calendar days, UTC). **Scope (0.72.0):** an ORGANIZATION_MANAGER sees only the records of the session\'s ACTIVE organization and a SCHOOL_MANAGER only those of the ACTIVE school (re-checked against the server\'s links on every request); with no active entity, or a filter naming another organization or school, the page is empty. MAIN_ADMIN sees everything. Records that carry no organization or school (identity, roles...) are MAIN_ADMIN only. A caller with no visible records gets an empty page. **Names (0.74.0):** every record also carries `actorName`, `entityName`, `organizationName`, `schoolName` (current names, null when missing; never an id) and `entityTypeName` `{ ar, en }`, resolved once per page and only for records the caller may see.',
+        'A paginated list, newest first by default (`sort=timestamp` or `-timestamp`). Filters only narrow what the caller may already see: `filter[module]`, `filter[action]=PAYMENT,WAIVER`, `filter[entityType]`, `filter[entityId]`, `filter[actorUserId]`, `filter[organizationId]`, `filter[schoolId]`, `filter[from]` / `filter[to]` (inclusive calendar days, UTC). **Scope (0.72.0):** an ORGANIZATION_MANAGER sees only the records of the session\'s ACTIVE organization and a SCHOOL_MANAGER only those of the ACTIVE school (re-checked against the server\'s links on every request); with no active entity, or a filter naming another organization or school, the page is empty. MAIN_ADMIN sees everything. Records that carry no organization or school (identity, roles...) are MAIN_ADMIN only. A caller with no visible records gets an empty page. **Names (0.74.0):** every record also carries `actorName`, `entityName`, `organizationName`, `schoolName` (current names, null when missing; never an id) and `entityTypeName` `{ ar, en }`, resolved once per page and only for records the caller may see. **Readable, Arabic / English (0.84.0):** `actionLabel`, `moduleLabel`, `entityTypeLabel`, `description` (one sentence with names), `beforeDetails` / `afterDetails` (each key with its label and readable value: names next to ids, translated fixed values) in the language of the request\'s `Accept-Language` (`ar` default, `en`); the stable machine values (`action`, `module`, `entityType`, `before`, `after`) are unchanged.',
       authorization: authorization(AuditPermissions.LIST),
       query: listQueryParameters(AUDIT_LIST_SPEC),
       success: { status: 200, description: 'A page of audit records.', paginated: true, data: ref('AuditRecord'), example },

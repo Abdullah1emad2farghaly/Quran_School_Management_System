@@ -36,6 +36,10 @@ export interface ExamSnapshot {
   readonly endedAt: Date | null;
   readonly cancelledAt: Date | null;
   readonly deletedAt: Date | null;
+  /** 0.83.0: when the School Manager approved the exam's results (null: not approved). Optional in the type only so older fixtures stay valid. */
+  readonly resultsApprovedAt?: Date | null;
+  /** The School Manager who approved (null when not approved, or approved by the 0.83.0 migration for an exam completed before it). */
+  readonly resultsApprovedBy?: string | null;
 }
 
 export interface ExamConfigInput {
@@ -81,6 +85,7 @@ export class Exam extends AggregateRoot<string> {
     const exam = new Exam({
       id: newUuid(), schoolId: input.schoolId, wholeSchool: input.wholeSchool, groupIds: [...input.groupIds], startAt: input.startAt, endAt: input.endAt, questionCount: input.questionCount,
       maxScore: input.maxScore, status: 'DRAFT', examiners: [], createdBy: input.actorId, createdAt: now, updatedAt: now, scheduledAt: null, startedAt: null, completedAt: null, endedAt: null, cancelledAt: null, deletedAt: null,
+      resultsApprovedAt: null, resultsApprovedBy: null,
     });
     for (const teacherId of new Set(input.examinerTeacherIds)) exam.assignExaminer(teacherId, input.actorId, input.clock);
     return exam;
@@ -186,6 +191,25 @@ export class Exam extends AggregateRoot<string> {
     const examiners = this.state.examiners.map((e) => (e.releasedAt === null ? { ...e, releasedAt: now, releaseReason: 'EXAM_ENDED' as const } : e));
     this.state = { ...this.state, status: 'ENDED', endedAt: now, updatedAt: now, examiners };
     this.publish(ExamEventTypes.ENDED, actorId, clock);
+  }
+
+  get resultsApproved(): boolean {
+    return (this.state.resultsApprovedAt ?? null) !== null;
+  }
+
+  /**
+   * 0.83.0 (owner decision of 2026-12-09): the School Manager approves the exam's results ONCE, for the whole exam, after it COMPLETED (also after ENDED, so an exam ended
+   * before its approval can still release its results). Nothing about the results changes (they stay immutable); the approval only releases the final totals to the parents.
+   */
+  approveResults(actorId: string, clock: Clock, released: { approvedResults: ReadonlyArray<{ studentId: string; total: number }>; absentStudentIds: readonly string[]; maxTotal: number }): void {
+    const status = this.state.status;
+    if (status !== 'COMPLETED' && status !== 'ENDED') throw examError('EXAM_RESULTS_NOT_COMPLETED', { status });
+    if (this.resultsApproved) throw examError('EXAM_RESULTS_ALREADY_APPROVED');
+    const now = clock.now();
+    this.state = { ...this.state, resultsApprovedAt: now, resultsApprovedBy: actorId, updatedAt: now };
+    this.publish(ExamEventTypes.RESULTS_APPROVED, actorId, clock, {
+      approvedResults: released.approvedResults.map((r) => ({ studentId: r.studentId, total: r.total })), absentStudentIds: [...released.absentStudentIds], maxTotal: released.maxTotal,
+    });
   }
 
   // ------------------------------------------------------------------------------------------ examiners (until the exam ENDED)

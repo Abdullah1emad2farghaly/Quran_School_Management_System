@@ -103,14 +103,15 @@ export class InMemoryExamRepository implements ExamRepository {
   async insertResult(result: ExamResult, _tx: TransactionContext): Promise<boolean> {
     const s = result.snapshot;
     for (const r of this.results.values()) if (r.examId === s.examId && r.studentId === s.studentId) return false;
-    this.results.set(s.id, { ...s, scores: [...s.scores] });
+    this.results.set(s.id, { ...s, scores: [...s.scores], errors: s.errors ? s.errors.map((e) => ({ ...e })) : null });
     return true;
   }
   async listResultsOfExam(examId: string): Promise<ExamResultSnapshot[]> {
     return [...this.results.values()].filter((r) => r.examId === examId).sort((a, b) => a.recordedAt.getTime() - b.recordedAt.getTime() || a.id.localeCompare(b.id)).map((r) => ({ ...r, scores: [...r.scores] }));
   }
-  async listOutcomesOfStudent(studentId: string, page: PageRequest): Promise<{ items: StudentExamOutcomeRow[]; total: number }> {
-    const rows = this.students.filter((s) => s.studentId === studentId && (s.status === 'EXAMINED' || s.status === 'ABSENT') && this.exams.get(s.examId)?.deletedAt === null);
+  async listOutcomesOfStudent(studentId: string, page: PageRequest, _tx?: TransactionContext, options?: { readonly hideUnapprovedAbsent?: boolean }): Promise<{ items: StudentExamOutcomeRow[]; total: number }> {
+    const approved = (examId: string): boolean => (this.exams.get(examId)?.resultsApprovedAt ?? null) !== null;
+    const rows = this.students.filter((s) => s.studentId === studentId && (s.status === 'EXAMINED' || s.status === 'ABSENT') && this.exams.get(s.examId)?.deletedAt === null && !(options?.hideUnapprovedAbsent === true && s.status === 'ABSENT' && !approved(s.examId)));
     rows.sort((a, b) => this.exams.get(b.examId)!.startAt.getTime() - this.exams.get(a.examId)!.startAt.getTime() || a.examId.localeCompare(b.examId));
     const p = paged(rows, page);
     return {
@@ -135,6 +136,7 @@ export class InMemoryExamRepository implements ExamRepository {
       rows.push({
         examId: s.examId, schoolId: exam.schoolId, groupId: s.groupId, startAt: exam.startAt, outcome: s.status, questionCount: exam.questionCount, maxScore: exam.maxScore,
         scores: result ? [...result.scores] : [], total: result ? result.total : null,
+        resultsApproved: (exam.resultsApprovedAt ?? null) !== null, errors: result?.errors ? result.errors.map((e) => ({ ...e })) : null,
       });
     }
     return rows.sort((a, b) => a.startAt.getTime() - b.startAt.getTime() || a.examId.localeCompare(b.examId));

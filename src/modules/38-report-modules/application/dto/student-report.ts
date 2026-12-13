@@ -71,6 +71,16 @@ export interface StudentExamResultRow {
   readonly scores: readonly number[];
   readonly total: number | null;
   readonly maxTotal: number;
+  /**
+   * 0.83.0: whether the School Manager approved the exam's results. A PARENT requester never sees an unapproved result: the row then says only EXAMINED (no scores, no total,
+   * no counters), and an unapproved ABSENT outcome is not listed at all. Every other requester sees the recorded result.
+   * The builder ALWAYS sets the three 0.83.0 fields (and the API always returns them); they are optional in the type only so tables can be built from pre-0.83.0 fixtures.
+   */
+  readonly resultsApproved?: boolean;
+  /** 0.83.0: per question, same order as `scores`: hidden errors (لحن خفي), clear errors (لحن جلي), prompts (استفتاح). null for ABSENT, a masked row, or a result recorded before 0.83.0. */
+  readonly errors?: ReadonlyArray<{ readonly hiddenErrors: number; readonly clearErrors: number; readonly prompts: number }> | null;
+  /** 0.83.0: the counters summed over the questions; null when `errors` is null. */
+  readonly errorTotals?: { readonly hiddenErrors: number; readonly clearErrors: number; readonly prompts: number } | null;
 }
 
 export interface StudentExamCounts {

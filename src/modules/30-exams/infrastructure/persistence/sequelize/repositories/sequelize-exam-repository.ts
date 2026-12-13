@@ -10,12 +10,13 @@ type Queryable = Pick<Sequelize, 'query'>;
 type D = Date | string;
 interface ExamRow {
   id: string; schoolId: string; wholeSchool: number | boolean; status: ExamStatus; startAt: D; endAt: D | null; questionCount: number; maxScore: number | string; createdBy: string; createdAt: D; updatedAt: D;
-  scheduledAt: D | null; startedAt: D | null; completedAt: D | null; endedAt: D | null; cancelledAt: D | null; deletedAt: D | null;
+  scheduledAt: D | null; startedAt: D | null; completedAt: D | null; endedAt: D | null; cancelledAt: D | null; deletedAt: D | null; resultsApprovedAt: D | null; resultsApprovedBy: string | null;
 }
 const asDate = (v: D): Date => (v instanceof Date ? v : new Date(v));
 const asDateOrNull = (v: D | null): Date | null => (v === null ? null : asDate(v));
 const EXAM_SELECT = `SELECT id, school_id AS schoolId, whole_school AS wholeSchool, status, start_at AS startAt, end_at AS endAt, question_count AS questionCount, max_score AS maxScore, created_by AS createdBy,
-  created_at AS createdAt, updated_at AS updatedAt, scheduled_at AS scheduledAt, started_at AS startedAt, completed_at AS completedAt, ended_at AS endedAt, cancelled_at AS cancelledAt, deleted_at AS deletedAt FROM exams`;
+  created_at AS createdAt, updated_at AS updatedAt, scheduled_at AS scheduledAt, started_at AS startedAt, completed_at AS completedAt, ended_at AS endedAt, cancelled_at AS cancelledAt, deleted_at AS deletedAt,
+  results_approved_at AS resultsApprovedAt, results_approved_by AS resultsApprovedBy FROM exams`;
 const LOCK: Record<LockMode, string> = { UPDATE: ' FOR UPDATE', SHARE: ' LOCK IN SHARE MODE' };
 
 /**
@@ -45,6 +46,7 @@ export class SequelizeExamRepository implements ExamRepository {
         examiners: examiners.filter((e) => e.examId === r.id).map((e) => ({ teacherId: e.teacherId, assignedAt: asDate(e.assignedAt), assignedBy: e.assignedBy, releasedAt: asDateOrNull(e.releasedAt), releaseReason: e.releaseReason })),
         createdBy: r.createdBy, createdAt: asDate(r.createdAt), updatedAt: asDate(r.updatedAt), scheduledAt: asDateOrNull(r.scheduledAt), startedAt: asDateOrNull(r.startedAt), completedAt: asDateOrNull(r.completedAt),
         endedAt: asDateOrNull(r.endedAt), cancelledAt: asDateOrNull(r.cancelledAt), deletedAt: asDateOrNull(r.deletedAt),
+        resultsApprovedAt: asDateOrNull(r.resultsApprovedAt ?? null), resultsApprovedBy: r.resultsApprovedBy ?? null,
       }),
     );
   }
@@ -52,9 +54,11 @@ export class SequelizeExamRepository implements ExamRepository {
   async insert(exam: Exam, tx: TransactionContext): Promise<void> {
     const s = exam.snapshot;
     await this.db.query(
-      `INSERT INTO exams (id, school_id, whole_school, status, start_at, end_at, question_count, max_score, created_by, created_at, updated_at, scheduled_at, started_at, completed_at, ended_at, cancelled_at, deleted_at)
-       VALUES (:id, :schoolId, :wholeSchool, :status, :startAt, :endAt, :questionCount, :maxScore, :createdBy, :createdAt, :updatedAt, :scheduledAt, :startedAt, :completedAt, :endedAt, :cancelledAt, :deletedAt)`,
-      { replacements: { ...s, wholeSchool: s.wholeSchool ? 1 : 0 }, transaction: this.t(tx) },
+      `INSERT INTO exams (id, school_id, whole_school, status, start_at, end_at, question_count, max_score, created_by, created_at, updated_at, scheduled_at, started_at, completed_at, ended_at, cancelled_at, deleted_at,
+         results_approved_at, results_approved_by)
+       VALUES (:id, :schoolId, :wholeSchool, :status, :startAt, :endAt, :questionCount, :maxScore, :createdBy, :createdAt, :updatedAt, :scheduledAt, :startedAt, :completedAt, :endedAt, :cancelledAt, :deletedAt,
+         :resultsApprovedAt, :resultsApprovedBy)`,
+      { replacements: { ...s, wholeSchool: s.wholeSchool ? 1 : 0, resultsApprovedAt: s.resultsApprovedAt ?? null, resultsApprovedBy: s.resultsApprovedBy ?? null }, transaction: this.t(tx) },
     );
     await this.writeChildren(exam, tx);
   }
@@ -73,8 +77,9 @@ export class SequelizeExamRepository implements ExamRepository {
     const s = exam.snapshot;
     await this.db.query(
       `UPDATE exams SET whole_school = :wholeSchool, status = :status, start_at = :startAt, end_at = :endAt, question_count = :questionCount, max_score = :maxScore, updated_at = :updatedAt, scheduled_at = :scheduledAt,
-         started_at = :startedAt, completed_at = :completedAt, ended_at = :endedAt, cancelled_at = :cancelledAt, deleted_at = :deletedAt WHERE id = :id`,
-      { replacements: { ...s, wholeSchool: s.wholeSchool ? 1 : 0 }, type: QueryTypes.UPDATE, transaction: this.t(tx) },
+         started_at = :startedAt, completed_at = :completedAt, ended_at = :endedAt, cancelled_at = :cancelledAt, deleted_at = :deletedAt,
+         results_approved_at = :resultsApprovedAt, results_approved_by = :resultsApprovedBy WHERE id = :id`,
+      { replacements: { ...s, wholeSchool: s.wholeSchool ? 1 : 0, resultsApprovedAt: s.resultsApprovedAt ?? null, resultsApprovedBy: s.resultsApprovedBy ?? null }, type: QueryTypes.UPDATE, transaction: this.t(tx) },
     );
     await this.db.query('DELETE FROM exam_groups WHERE exam_id = :id', { replacements: { id: s.id }, type: QueryTypes.DELETE, transaction: this.t(tx) });
     await this.writeChildren(exam, tx);
@@ -197,17 +202,30 @@ export class SequelizeExamRepository implements ExamRepository {
       throw error;
     }
     for (let i = 0; i < s.scores.length; i += 1) {
-      await this.db.query('INSERT INTO exam_result_scores (result_id, question_number, score) VALUES (:id, :question, :score)', { replacements: { id: s.id, question: i + 1, score: s.scores[i] }, transaction: this.t(tx) });
+      const e = s.errors?.[i];
+      await this.db.query('INSERT INTO exam_result_scores (result_id, question_number, score, hidden_errors, clear_errors, prompts) VALUES (:id, :question, :score, :hiddenErrors, :clearErrors, :prompts)', {
+        replacements: { id: s.id, question: i + 1, score: s.scores[i], hiddenErrors: e?.hiddenErrors ?? null, clearErrors: e?.clearErrors ?? null, prompts: e?.prompts ?? null }, transaction: this.t(tx),
+      });
     }
     return true;
   }
 
   private async hydrateResults(rows: Array<Omit<ExamResultSnapshot, 'scores' | 'total' | 'recordedAt'> & { total: number | string; recordedAt: D }>, tx?: TransactionContext): Promise<ExamResultSnapshot[]> {
     if (rows.length === 0) return [];
-    const scores = await this.db.query<{ resultId: string; question: number; score: number | string }>('SELECT result_id AS resultId, question_number AS question, score FROM exam_result_scores WHERE result_id IN (:ids) ORDER BY result_id, question_number', {
-      replacements: { ids: rows.map((r) => r.id) }, type: QueryTypes.SELECT, transaction: this.t(tx),
+    type ScoreRow = { resultId: string; question: number; score: number | string; hiddenErrors: number | string | null; clearErrors: number | string | null; prompts: number | string | null };
+    const scores = await this.db.query<ScoreRow>(
+      'SELECT result_id AS resultId, question_number AS question, score, hidden_errors AS hiddenErrors, clear_errors AS clearErrors, prompts FROM exam_result_scores WHERE result_id IN (:ids) ORDER BY result_id, question_number',
+      { replacements: { ids: rows.map((r) => r.id) }, type: QueryTypes.SELECT, transaction: this.t(tx) },
+    );
+    return rows.map((r) => {
+      const own: ScoreRow[] = scores.filter((s: ScoreRow) => s.resultId === r.id);
+      // 0.83.0: a result recorded before the counters existed has none (NULL), never invented zeros.
+      const counted = own.length > 0 && own.every((s) => s.hiddenErrors !== null && s.clearErrors !== null && s.prompts !== null);
+      return {
+        ...r, total: Number(r.total), recordedAt: asDate(r.recordedAt), scores: own.map((s) => Number(s.score)),
+        errors: counted ? own.map((s) => ({ hiddenErrors: Number(s.hiddenErrors), clearErrors: Number(s.clearErrors), prompts: Number(s.prompts) })) : null,
+      };
     });
-    return rows.map((r) => ({ ...r, total: Number(r.total), recordedAt: asDate(r.recordedAt), scores: scores.filter((s) => s.resultId === r.id).map((s) => Number(s.score)) }));
   }
 
   async listResultsOfExam(examId: string, tx?: TransactionContext): Promise<ExamResultSnapshot[]> {
@@ -217,8 +235,9 @@ export class SequelizeExamRepository implements ExamRepository {
     return this.hydrateResults(rows, tx);
   }
 
-  async listOutcomesOfStudent(studentId: string, page: PageRequest, tx?: TransactionContext): Promise<{ items: StudentExamOutcomeRow[]; total: number }> {
-    const base = "FROM exam_students s JOIN exams e ON e.id = s.exam_id WHERE s.student_id = :studentId AND s.status IN ('EXAMINED', 'ABSENT') AND e.deleted_at IS NULL";
+  async listOutcomesOfStudent(studentId: string, page: PageRequest, tx?: TransactionContext, options?: { readonly hideUnapprovedAbsent?: boolean }): Promise<{ items: StudentExamOutcomeRow[]; total: number }> {
+    const hide = options?.hideUnapprovedAbsent === true ? " AND NOT (s.status = 'ABSENT' AND e.results_approved_at IS NULL)" : '';
+    const base = `FROM exam_students s JOIN exams e ON e.id = s.exam_id WHERE s.student_id = :studentId AND s.status IN ('EXAMINED', 'ABSENT') AND e.deleted_at IS NULL${hide}`;
     const replacements = { studentId, limit: page.pageSize, offset: pageOffset(page) };
     const rows = await this.db.query<{ examId: string; status: 'EXAMINED' | 'ABSENT' }>(`SELECT s.exam_id AS examId, s.status AS status ${base} ORDER BY e.start_at DESC, e.id LIMIT :limit OFFSET :offset`, { replacements, type: QueryTypes.SELECT, transaction: this.t(tx) });
     const counted = await this.db.query<{ n: number | string }>(`SELECT COUNT(*) AS n ${base}`, { replacements, type: QueryTypes.SELECT, transaction: this.t(tx) });
@@ -254,8 +273,8 @@ export class SequelizeExamRepository implements ExamRepository {
       bounds += ' AND s.group_id IN (:groupIds)';
       replacements.groupIds = [...new Set(query.groupIds)];
     }
-    const rows = await this.db.query<{ examId: string; groupId: string; status: 'EXAMINED' | 'ABSENT'; schoolId: string; startAt: D; questionCount: number | string; maxScore: number | string }>(
-      `SELECT s.exam_id AS examId, s.group_id AS groupId, s.status AS status, e.school_id AS schoolId, e.start_at AS startAt, e.question_count AS questionCount, e.max_score AS maxScore FROM exam_students s JOIN exams e ON e.id = s.exam_id WHERE s.student_id = :studentId AND s.status IN ('EXAMINED', 'ABSENT') AND e.deleted_at IS NULL${bounds} ORDER BY e.start_at, e.id`,
+    const rows = await this.db.query<{ examId: string; groupId: string; status: 'EXAMINED' | 'ABSENT'; schoolId: string; startAt: D; questionCount: number | string; maxScore: number | string; resultsApprovedAt: D | null }>(
+      `SELECT s.exam_id AS examId, s.group_id AS groupId, s.status AS status, e.school_id AS schoolId, e.start_at AS startAt, e.question_count AS questionCount, e.max_score AS maxScore, e.results_approved_at AS resultsApprovedAt FROM exam_students s JOIN exams e ON e.id = s.exam_id WHERE s.student_id = :studentId AND s.status IN ('EXAMINED', 'ABSENT') AND e.deleted_at IS NULL${bounds} ORDER BY e.start_at, e.id`,
       { replacements, type: QueryTypes.SELECT, transaction: this.t(tx) },
     );
     const examined = rows.filter((r) => r.status === 'EXAMINED').map((r) => r.examId);
@@ -272,6 +291,7 @@ export class SequelizeExamRepository implements ExamRepository {
       return {
         examId: r.examId, schoolId: r.schoolId, groupId: r.groupId, startAt: asDate(r.startAt), outcome: r.status, questionCount: Number(r.questionCount), maxScore: Number(r.maxScore),
         scores: result ? [...result.scores] : [], total: result ? result.total : null,
+        resultsApproved: (r.resultsApprovedAt ?? null) !== null, errors: result?.errors ?? null,
       };
     });
   }

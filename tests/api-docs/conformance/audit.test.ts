@@ -56,6 +56,12 @@ describe('Module 35 endpoints conform to their OpenAPI documentation (real respo
     const read = api.conforms(await request(app).get(`${AUDIT_LOGS}/${mine}`).set(authA));
     expect(read.status).toBe(200);
     expect(read.headers['cache-control']).toBe('no-store');
+    // 0.84.0: readable fields in the request's language (Arabic by default, English on request)
+    const arabic = api.conforms(await request(app).get(`${AUDIT_LOGS}/${mine}`).set(authA).set('Accept-Language', 'ar'));
+    expect(arabic.body.data).toMatchObject({ language: 'ar', actionLabel: 'دفع', moduleLabel: 'الاشتراكات' });
+    expect(typeof arabic.body.data.description).toBe('string');
+    const english = api.conforms(await request(app).get(`${AUDIT_LOGS}/${mine}`).set(authA).set('Accept-Language', 'en'));
+    expect(english.body.data).toMatchObject({ language: 'en', actionLabel: 'Payment', moduleLabel: 'Subscriptions' });
     const other = (all.body.data as Array<{ id: string; schoolId: string }>).find((r) => r.schoolId === schoolB.id)!.id;
     expect(api.conforms(await request(app).get(`${AUDIT_LOGS}/${other}`).set(authA)).status).toBe(404); // outside the caller's scope: existence not revealed
     expect(api.conforms(await request(app).get(`${AUDIT_LOGS}/${other}`).set(mainAdmin)).status).toBe(200);

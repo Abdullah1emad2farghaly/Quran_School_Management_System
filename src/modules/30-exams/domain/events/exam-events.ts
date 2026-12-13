@@ -6,7 +6,8 @@
  *  - ExamStudentTargeted / ExamStudentUntargeted          before STARTED, a student joined or left a group the exam targets (so the parents of a student added after scheduling are told)
  *  - ExamUpdated / ExamEndTimeChanged / ExamCancelled / ExamDeleted   schedule changes
  *  - ExamStarted (the target list is frozen) / ExamCompleted (carries the students marked ABSENT) / ExamEnded
- *  - ExamResultRecorded                                   one student's result was recorded: the result notification is sent immediately
+ *  - ExamResultRecorded                                   one student's result was recorded: 0.83.0: the Parent is told only that the child was examined (no score)
+ *  - ExamResultsApproved                                  0.83.0: the School Manager approved the exam's results: each Parent is told the child's final total, or the absence
  * The 24-hour reminder is a READ (`ExamService.getExamReminderStatus`), delivered by the Notifications modules.
  */
 export const ExamEventTypes = {
@@ -23,6 +24,7 @@ export const ExamEventTypes = {
   STUDENT_TARGETED: 'ExamStudentTargeted',
   STUDENT_UNTARGETED: 'ExamStudentUntargeted',
   RESULT_RECORDED: 'ExamResultRecorded',
+  RESULTS_APPROVED: 'ExamResultsApproved',
 } as const;
 export type ExamEventType = (typeof ExamEventTypes)[keyof typeof ExamEventTypes];
 
@@ -45,6 +47,9 @@ export interface ExamEventPayload {
   readonly absentStudentIds?: readonly string[];
   readonly wasScheduled?: boolean;
   readonly frozenStudentCount?: number;
+  /** ExamResultsApproved (0.83.0): every recorded result's final total (no question details), the students marked ABSENT, and the exam's maximum total. */
+  readonly approvedResults?: ReadonlyArray<{ readonly studentId: string; readonly total: number }>;
+  readonly maxTotal?: number;
 }
 
 export interface ExamResultEventPayload {

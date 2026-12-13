@@ -444,6 +444,10 @@ const studentRecordsSectionSchema = s.object(
   ['rows', 'totals'],
 );
 
+const examErrorCountsSchema = s.object(
+  { hiddenErrors: s.integer({ minimum: 0, example: 2 }), clearErrors: s.integer({ minimum: 0, example: 1 }), prompts: s.integer({ minimum: 0, example: 0 }) },
+  ['hiddenErrors', 'clearErrors', 'prompts'],
+);
 const studentExamRowSchema = s.object(
   {
     examId: s.uuid({ example: '5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f' }),
@@ -456,8 +460,14 @@ const studentExamRowSchema = s.object(
     scores: s.array(s.number({ minimum: 0 }), { description: 'The recorded score of each question, in order. EMPTY when the outcome is ABSENT.' }),
     total: s.number({ nullable: true, minimum: 0, description: 'The recorded total as Module 30 stored it; null when the outcome is ABSENT. Never summed across exams.', example: 42.5 }),
     maxTotal: s.number({ minimum: 0, description: "The exam's own maximum total (question count x maximum per question).", example: 50 }),
+    resultsApproved: s.boolean({ description: "0.83.0: whether the School Manager approved the exam's results. A PARENT requester never sees an unapproved result: the row then only says EXAMINED (`scores` empty, `total`, `errors`, `errorTotals` null), and an unapproved ABSENT outcome is not listed." }),
+    errors: {
+      ...s.array(examErrorCountsSchema, { description: '0.83.0: per question, same order as `scores`: hidden errors (لحن خفي), clear errors (لحن جلي), prompts (استفتاح). null for ABSENT, for a masked row, and for a result recorded before 0.83.0.' }),
+      nullable: true,
+    },
+    errorTotals: { ...examErrorCountsSchema, nullable: true, description: '0.83.0: the counters summed over the questions; null when `errors` is null.' },
   },
-  ['examId', 'examDate', 'startAt', 'groupId', 'groupName', 'outcome', 'questionCount', 'maxScorePerQuestion', 'scores', 'total', 'maxTotal'],
+  ['examId', 'examDate', 'startAt', 'groupId', 'groupName', 'outcome', 'questionCount', 'maxScorePerQuestion', 'scores', 'total', 'maxTotal', 'resultsApproved', 'errors', 'errorTotals'],
 );
 
 const studentSubscriptionsSchema = s.object(
@@ -560,8 +570,8 @@ const studentExample = {
     examResults: {
       counts: { examined: 1, absent: 1, total: 2 },
       rows: [
-        { examId: '5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f', examDate: '2026-11-10', startAt: '2026-11-10T07:00:00.000Z', groupId: GROUP_ID, groupName: 'حلقة الفجر', outcome: 'EXAMINED', questionCount: 5, maxScorePerQuestion: 10, scores: [9, 8.5, 10, 7, 8], total: 42.5, maxTotal: 50 },
-        { examId: '6e7f8091-ab2c-4d3e-9f40-5b6c7d8e9fa0', examDate: '2026-11-15', startAt: '2026-11-15T07:00:00.000Z', groupId: GROUP_ID, groupName: 'حلقة الفجر', outcome: 'ABSENT', questionCount: 5, maxScorePerQuestion: 10, scores: [], total: null, maxTotal: 50 },
+        { examId: '5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f', examDate: '2026-11-10', startAt: '2026-11-10T07:00:00.000Z', groupId: GROUP_ID, groupName: 'حلقة الفجر', outcome: 'EXAMINED', questionCount: 5, maxScorePerQuestion: 10, scores: [9, 8.5, 10, 7, 8], total: 42.5, maxTotal: 50, resultsApproved: true, errors: [{ hiddenErrors: 1, clearErrors: 0, prompts: 0 }, { hiddenErrors: 2, clearErrors: 0, prompts: 1 }, { hiddenErrors: 0, clearErrors: 0, prompts: 0 }, { hiddenErrors: 3, clearErrors: 1, prompts: 1 }, { hiddenErrors: 1, clearErrors: 0, prompts: 0 }], errorTotals: { hiddenErrors: 7, clearErrors: 1, prompts: 2 } },
+        { examId: '6e7f8091-ab2c-4d3e-9f40-5b6c7d8e9fa0', examDate: '2026-11-15', startAt: '2026-11-15T07:00:00.000Z', groupId: GROUP_ID, groupName: 'حلقة الفجر', outcome: 'ABSENT', questionCount: 5, maxScorePerQuestion: 10, scores: [], total: null, maxTotal: 50, resultsApproved: true, errors: null, errorTotals: null },
       ],
     },
     subscriptions: { statusAsOf: '2026-11-18T10:00:00.000Z', rows: [{ month: '2026-11', status: 'UNPAID' }], totals: { paid: 0, unpaid: 1, waived: 0, total: 1 } },

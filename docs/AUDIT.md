@@ -51,3 +51,12 @@ The catalog gained two events, `PaymentRecorded` and `PaymentReversed` (module `
 
 ## 0.82.0
 `ClassSessionSubstituteAssigned` and `ClassSessionSubstituteRemoved` are audited as `RELATIONSHIP_CHANGE` of module `sessions` (actor = the School Manager).
+
+## 0.83.0
+`ExamResultsApproved` is audited as `APPROVE` of module `exams` (actor = the School Manager).
+
+## Readable records in Arabic or English (0.84.0, owner decision of 2026-12-13)
+- **Names next to ids.** `beforeDetails` / `afterDetails`: every key of `before` / `after` as `{ field, label, value, displayValue }`. For an id (`studentId`, `absentStudentIds`, `parentId`, `teacherId`, `substituteTeacherId`, `groupId`, `groupIds`, `fromGroupId`, `toGroupId`, `schoolId`, `organizationId`, `userId`, `countryId`, and `subjectId` by its `subjectType`; also the students of `approvedResults`) `displayValue` is the CURRENT name; when the name can no longer be read it is the id. Ids of things without a name (sessions, slots, assignments, payments...) stay as recorded. Resolved in the same single lookup per page as 0.74.0, only for ids carried by records the caller may already see; `Country` through Module 14 (`GeographyService.getCountry`, wired in `src/config/audit.ts`).
+- **Language.** The response carries ONE language, the request's `Accept-Language` (`ar` default, `en`), like the error messages: `language`, `actionLabel`, `moduleLabel`, `entityTypeLabel`, `description`, the field labels and the translated fixed values (statuses, roles, days, changed fields, reason codes, yes/no). Free text (a typed reason) and people's names are shown as written. The stable machine values (`action`, `module`, `entityType`, `before`, `after`, `entityTypeName {ar,en}`) are unchanged.
+- **Sentence.** `description`: one sentence per audited event (catalog `domain/value-objects/audit-descriptions.ts`, every catalog event has Arabic and English; a unit test fails otherwise). It needs the event type, now stored in `audit_logs.event_type` (migration `20261213100000-audit-log-event-type`, additive, nullable); response field `eventType`. Records written before 0.84.0 have no event type (the trail is immutable, nothing is back-filled) and get a generic sentence "actor: action — type name".
+- **Catalogs:** `domain/value-objects/audit-labels.ts` (actions, modules, every payload key — a unit test reads the event payload types and fails on a key without labels — and the fixed values). An unknown key or value (a future event) is shown as recorded, never a failing response.

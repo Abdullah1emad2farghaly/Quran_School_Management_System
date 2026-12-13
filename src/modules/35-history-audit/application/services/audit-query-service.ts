@@ -5,6 +5,7 @@ import { toAuditRecordDto, type AuditRecordDto, type AuditViewer } from '../dto/
 import type { AuditFilter, AuditRepository, AuditVisibility } from '../ports/audit-repository';
 import type { AuditScopeDirectory } from '../ports/audit-scope-directory';
 import type { AuditNameDirectory } from '../ports/audit-name-directory';
+import { presentAuditRecord, referencedEntities } from './audit-presenter';
 
 export interface AuditQueryServiceDeps {
   readonly repository: AuditRepository;
@@ -34,26 +35,32 @@ export class AuditQueryService {
       newestFirst: (query.sort[0]?.direction ?? 'desc') === 'desc',
       page: query.page,
     });
-    return buildPageResult(await this.withActorNames(items.map(toAuditRecordDto)), total, query.page);
+    return buildPageResult(await this.withActorNames(items.map(toAuditRecordDto), viewer), total, query.page);
   }
 
   /** A record that does not exist and one outside the caller's scope answer the same 404. */
   async get(viewer: AuditViewer, id: string): Promise<AuditRecordDto> {
     const record = await this.deps.repository.findVisibleById(await this.visibilityOf(viewer), id);
     if (!record) throw auditError('AUDIT_RECORD_NOT_FOUND');
-    return (await this.withActorNames([toAuditRecordDto(record)]))[0]!;
+    return (await this.withActorNames([toAuditRecordDto(record)], viewer))[0]!;
   }
 
   /**
    * One batch lookup per page for the actors and one for the other names; a deleted or unnamed actor or entity keeps null (its id is still shown). Only the ids of records the
    * caller may ALREADY see are asked, so no name from outside the caller's scope can appear (0.74.0).
+   * 0.84.0: the same single lookup also names every person, group, school, organization or country an id of `before` / `after` points to (only ids carried by records the
+   * caller may already see), then each record gets its readable fields in the viewer's language.
    */
-  private async withActorNames(records: AuditRecordDto[]): Promise<AuditRecordDto[]> {
+  private async withActorNames(records: AuditRecordDto[], viewer: AuditViewer): Promise<AuditRecordDto[]> {
     if (records.length === 0) return records;
+    const language = viewer.language ?? 'ar';
     let out = records;
+    let refNames: ReadonlyMap<string, string> = new Map();
+    let actorNames: ReadonlyMap<string, string | null> = new Map();
     const ids = [...new Set(records.map((r) => r.actorUserId).filter((id): id is string => typeof id === 'string'))];
     if (this.deps.actors && ids.length > 0) {
       const names = new Map((await this.deps.actors.findManyByIds(ids)).map((u) => [u.id, u.fullName]));
+      actorNames = names;
       out = out.map((r) => (r.actorUserId !== null && names.get(r.actorUserId) ? { ...r, actorName: names.get(r.actorUserId) ?? null } : r));
     }
     if (this.deps.names) {
@@ -61,8 +68,9 @@ export class AuditQueryService {
       const names = await this.deps.names.namesOf({
         organizationIds: [...new Set(out.map((r) => r.organizationId).filter((id): id is string => id !== null))],
         schoolIds: [...new Set(out.map((r) => r.schoolId).filter((id): id is string => id !== null))],
-        entities: distinct(out.map((r) => ({ type: r.entityType, id: r.entityId })), (e) => `${e.type}:${e.id}`),
+        entities: distinct([...out.map((r) => ({ type: r.entityType, id: r.entityId })), ...out.flatMap((r) => referencedEntities(r))], (e) => `${e.type}:${e.id}`),
       });
+      refNames = names.entities;
       out = out.map((r) => ({
         ...r,
         entityName: names.entities.get(`${r.entityType}:${r.entityId}`) ?? null,
@@ -70,7 +78,8 @@ export class AuditQueryService {
         schoolName: r.schoolId !== null ? (names.schools.get(r.schoolId) ?? null) : null,
       }));
     }
-    return out;
+    const nameOf = (type: string, id: string): string | undefined => refNames.get(`${type}:${id}`) ?? (type === 'User' ? actorNames.get(id) ?? undefined : undefined);
+    return out.map((r) => presentAuditRecord(r, nameOf, language));
   }
 
   private async visibilityOf(viewer: AuditViewer): Promise<AuditVisibility> {

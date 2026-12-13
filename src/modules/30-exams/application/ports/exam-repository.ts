@@ -1,7 +1,7 @@
 import type { PageRequest, TransactionContext } from '../../../00-shared-kernel/public';
 import type { Exam } from '../../domain/entities/exam';
 import type { ExamResult, ExamResultSnapshot } from '../../domain/entities/exam-result';
-import type { ExamStatus } from '../../domain/value-objects/exam-rules';
+import type { ExamStatus, QuestionErrorCounts } from '../../domain/value-objects/exam-rules';
 
 export type ExamStudentStatus = 'PENDING' | 'EXAMINED' | 'ABSENT';
 
@@ -48,6 +48,10 @@ export interface StudentExamReportRow {
   readonly scores: readonly number[];
   /** The recorded total; null for ABSENT. */
   readonly total: number | null;
+  /** 0.83.0: whether the exam's results are approved. Optional only for older in-memory fixtures (absent = not approved). */
+  readonly resultsApproved?: boolean;
+  /** 0.83.0: per question; null for ABSENT and for a result recorded before 0.83.0. */
+  readonly errors?: readonly QuestionErrorCounts[] | null;
 }
 
 export type LockMode = 'UPDATE' | 'SHARE';
@@ -86,8 +90,8 @@ export interface ExamRepository {
   /** false when the (exam, student) already has a result (the unique key). */
   insertResult(result: ExamResult, tx: TransactionContext): Promise<boolean>;
   listResultsOfExam(examId: string, tx?: TransactionContext): Promise<ExamResultSnapshot[]>;
-  /** A student's EXAMINED and ABSENT outcomes, by the exam's start, newest first. */
-  listOutcomesOfStudent(studentId: string, page: PageRequest, tx?: TransactionContext): Promise<{ items: StudentExamOutcomeRow[]; total: number }>;
+  /** A student's EXAMINED and ABSENT outcomes, by the exam's start, newest first. `hideUnapprovedAbsent` (0.83.0, a Parent): leaves out ABSENT outcomes of exams whose results are not approved. */
+  listOutcomesOfStudent(studentId: string, page: PageRequest, tx?: TransactionContext, options?: { readonly hideUnapprovedAbsent?: boolean }): Promise<{ items: StudentExamOutcomeRow[]; total: number }>;
   /** Read-only, for the Student report (Module 38): a student's recorded outcomes of the exams that started in the period, oldest first (exam start, then exam id). */
   listOutcomesOfStudentForReport(query: StudentExamReportQuery, tx?: TransactionContext): Promise<StudentExamReportRow[]>;
 }

@@ -174,13 +174,15 @@ export async function createReportsApi() {
     });
   };
   /** Stores one exam outcome straight in the in-memory store (the report only reads it; running exams is Module 30's own, separately tested, workflow). `scores` only for EXAMINED. */
-  const recordExam = (r: { schoolId: string; groupId: string; studentId: string; startAt: string; outcome: 'EXAMINED' | 'ABSENT'; scores?: number[]; questionCount?: number; maxScore?: number }) => {
+  /** 0.83.0: the exam is ENDED and its results APPROVED unless `approved: false` (an unapproved result is hidden from a Parent). */
+  const recordExam = (r: { schoolId: string; groupId: string; studentId: string; startAt: string; outcome: 'EXAMINED' | 'ABSENT'; scores?: number[]; questionCount?: number; maxScore?: number; approved?: boolean }) => {
     const id = randomUUID();
     const at = new Date(r.startAt);
     const scores = r.scores ?? [];
     examRepo.exams.set(id, {
       id, schoolId: r.schoolId, wholeSchool: false, groupIds: [r.groupId], startAt: at, endAt: null, questionCount: r.questionCount ?? Math.max(scores.length, 1), maxScore: r.maxScore ?? 10, status: 'ENDED', examiners: [],
       createdBy: '00000000-0000-0000-0000-000000000001', createdAt: at, updatedAt: at, scheduledAt: null, startedAt: at, completedAt: at, endedAt: at, cancelledAt: null, deletedAt: null,
+      resultsApprovedAt: r.approved === false ? null : at, resultsApprovedBy: null,
     });
     examRepo.students.push({ examId: id, studentId: r.studentId, groupId: r.groupId, groupName: 'g', fullName: 'n', status: r.outcome });
     if (r.outcome === 'EXAMINED') {

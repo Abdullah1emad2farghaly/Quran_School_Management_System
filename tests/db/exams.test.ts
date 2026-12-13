@@ -311,7 +311,7 @@ function createWorld() {
     return exam.id;
   };
   const start = async (id: string) => { world.set(new Date(START.getTime() + 1000)); await service.advanceExam(id); };
-  const submit = (id: string, student: string, who = 0, scores: number[] = [8, 9, 10], svc: ExamService = service) => svc.submitResult(id, users[who]!, { studentId: student, scores, gps: {} });
+  const submit = (id: string, student: string, who = 0, scores: number[] = [8, 9, 10], svc: ExamService = service) => svc.submitResult(id, users[who]!, { studentId: student, scores, errors: scores.map((_, i) => ({ hiddenErrors: i, clearErrors: 0, prompts: 1 })), gps: {} });
   const rows = async (table: string, id: string) => Number((await sequelize.query<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE exam_id = :id`, { replacements: { id }, type: QueryTypes.SELECT }))[0]!.n);
   const status = async (id: string) => (await sequelize.query<{ status: string }>('SELECT status FROM exams WHERE id = :id', { replacements: { id }, type: QueryTypes.SELECT }))[0]!.status;
   const studentStatus = async (id: string, student: string) => (await sequelize.query<{ status: string }>('SELECT status FROM exam_students WHERE exam_id = :id AND student_id = :s', { replacements: { id, s: student }, type: QueryTypes.SELECT }))[0]?.status;
@@ -326,6 +326,33 @@ function createWorld() {
 }
 
 describe('result submission under concurrency (committed rows, cleaned up afterwards)', () => {
+
+  it('0.83.0: the counters of each question are stored and read back (NULL, never zeros, for a result without them); the approval is saved with the exam', async () => {
+    await withFixture(async ({ tx, fails }) => {
+      const exam = newExam();
+      exam.schedule('u', clock);
+      await repo.insert(exam, tx);
+      const id = exam.snapshot.id;
+      const [a, b] = [randomUUID(), randomUUID()];
+      const group = randomUUID();
+      await repo.insertStudents([a, b].map((s) => ({ examId: id, studentId: s, groupId: group, groupName: 'g', fullName: 'n', status: 'PENDING' as const })), tx);
+      const errors = [{ hiddenErrors: 2, clearErrors: 0, prompts: 1 }, { hiddenErrors: 0, clearErrors: 3, prompts: 0 }, { hiddenErrors: 1000, clearErrors: 1, prompts: 2 }];
+      await repo.insertResult(ExamResult.create({ examId: id, schoolId: exam.snapshot.schoolId, groupId: group, studentId: a, scores: [8, 9.5, 7.25], errors, maxScore: 10, examinerTeacherId: randomUUID(), examinerUserId: randomUUID(), clock }), tx);
+      await repo.insertResult(ExamResult.create({ examId: id, schoolId: exam.snapshot.schoolId, groupId: group, studentId: b, scores: [1, 1, 1], maxScore: 10, examinerTeacherId: randomUUID(), examinerUserId: randomUUID(), clock }), tx);
+      const read = await repo.listResultsOfExam(id, tx);
+      expect(read.find((r) => r.studentId === a)!.errors).toEqual(errors);
+      expect(read.find((r) => r.studentId === b)!.errors).toBeNull();
+      const bad = 'INSERT INTO exam_result_scores (result_id, question_number, score, hidden_errors, clear_errors, prompts) VALUES (:id, 9, 1, :h, :c, :p)';
+      for (const [h, c, pr] of [[1, null, 1], [-1, 0, 0], [0, 0, 1001]]) await fails(bad, { id: read[0]!.id, h, c, p: pr }); // CHECK ck_exam_result_scores_errors
+      exam.start(clock, 2);
+      exam.complete(clock, [], null);
+      exam.approveResults('manager-user', clock, { approvedResults: [], absentStudentIds: [], maxTotal: 30 });
+      await repo.save(exam, tx);
+      const saved = (await repo.findById(id, tx))!.snapshot;
+      expect([saved.resultsApprovedAt?.getTime(), saved.resultsApprovedBy]).toEqual([clock.now().getTime(), 'manager-user']);
+      await fails("UPDATE exams SET status = 'STARTED' WHERE id = :id", { id }); // CHECK ck_exams_results_approved: approved only when COMPLETED or ENDED
+    });
+  });
   it('two examiners (and then eight parallel requests) submitting the SAME student: exactly one wins, no duplicate, the student is EXAMINED once', async () => {
     const w = createWorld();
     try {
