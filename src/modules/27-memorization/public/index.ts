@@ -26,3 +26,5 @@ export { InMemoryMemorizationRepository } from '../infrastructure/services/in-me
 export { SequelizeMemorizationRepository } from '../infrastructure/persistence/sequelize/repositories/sequelize-memorization-repository';
 export { createMemorizationRouter, MEMORIZATION_LIST_SPEC, type MemorizationRouterDeps } from '../presentation/http/memorization-routes';
 export { memorizationApiDoc } from '../presentation/http/memorization.openapi';
+// 0.85.0: the response shapes of the session view, the assignment and the record batch, reused UNCHANGED by Module 42 (one endpoint for memorization and revision).
+export { serializeAssignment as serializeMemorizationAssignment, serializeBatch as serializeMemorizationBatch, serializeSession as serializeMemorizationSession } from '../presentation/http/memorization-serializer';

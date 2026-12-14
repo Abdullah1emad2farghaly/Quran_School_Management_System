@@ -1847,6 +1847,8 @@ Historical context must remain unchanged.
 
 -   **Corrections.** The assigned Teacher may correct a memorization record only during the same session in which it was created; after that session ends the record is immutable. Records are never permanently deleted; the original record and the correction history are preserved and nothing is silently overwritten. A School Manager cannot correct on behalf of the Teacher.
 
+**Approved amendment (0.85.0, owner decision of 2026-12-14): one endpoint for memorization and revision.** To make the Teacher's work easier, reading a session's memorization and revision, defining the next session's assignments and recording the students' memorization and revision are each ONE request covering both (Module 42, Session Recitation). The logic of memorization (§48) and revision (§49) does not change. A request is saved entirely or not at all. The former separate endpoints for these three tasks are removed; modifying or cancelling an assignment, correcting a record and the student reads stay separate.
+
 * * *
 
 # 49\. REVISION

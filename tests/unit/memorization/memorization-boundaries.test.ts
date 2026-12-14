@@ -108,10 +108,10 @@ describe('Memorization boundaries', () => {
     expect(assignments).not.toMatch(/smartGuard|this\.guard\(/);
   });
 
-  it('has exactly the eight approved endpoints (the seven of the module plus the approved GET /ayahs of 0.45.0): no delete, nothing for a School Manager to record or correct, no history read', () => {
+  it('has exactly the five approved endpoints (0.85.0: the session read, assignment definition and recording moved to Module 42 /recitation): no delete, nothing for a School Manager to record or correct, no history read', () => {
     const routes = read('presentation/http/memorization-routes.ts');
     expect([...routes.matchAll(/router\.(get|post|put|patch|delete)\(\s*'([^']*)'/g)].map((m) => `${m[1]} ${m[2]}`)).toEqual([
-      'get /ayahs', 'get /students/:id/records', 'get /sessions/:id', 'post /sessions/:id/assignments', 'put /assignments/:id', 'post /assignments/:id/cancel', 'post /sessions/:id/records', 'put /records/:id',
+      'get /ayahs', 'get /students/:id/records', 'put /assignments/:id', 'post /assignments/:id/cancel', 'put /records/:id',
     ]);
   });
 });

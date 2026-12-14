@@ -27,3 +27,5 @@ export { InMemoryRevisionRepository } from '../infrastructure/services/in-memory
 export { SequelizeRevisionRepository } from '../infrastructure/persistence/sequelize/repositories/sequelize-revision-repository';
 export { createRevisionRouter, REVISION_LIST_SPEC, type RevisionRouterDeps } from '../presentation/http/revision-routes';
 export { revisionApiDoc } from '../presentation/http/revision.openapi';
+// 0.85.0: the response shapes of the session view, the assignment and the record batch, reused UNCHANGED by Module 42 (one endpoint for memorization and revision).
+export { serializeAssignment as serializeRevisionAssignment, serializeBatch as serializeRevisionBatch, serializeSession as serializeRevisionSession } from '../presentation/http/revision-serializer';

@@ -32,7 +32,6 @@ describe('Module 27 endpoints conform to their OpenAPI documentation (real respo
     const group = await t.newGroup(school.id, manager.id, { teacherId: teacher.id });
     const s1 = await t.registerStudent(school.id, parent.id, manager.id);
     const s2 = await t.registerStudent(school.id, parent.id, manager.id);
-    const outsider = await t.registerStudent(school.id, parent.id, manager.id);
     await t.groups.assignStudent(group.id, s1.id, manager.id);
     await t.groups.assignStudent(group.id, s2.id, manager.id);
     await t.schedules.addSlot(group.id, { dayOfWeek: 'MONDAY', startTime: '18:00', endTime: '19:00' }, manager.id);
@@ -46,34 +45,11 @@ describe('Module 27 endpoints conform to their OpenAPI documentation (real respo
     const sessionId = [...t.sessionRepo.rows.keys()][0]!;
     t.sessionClock.set(IN_WINDOW);
     await t.classSessions.advanceDueSessions(); // the session is now IN_PROGRESS
-    const assignments = `${MEMORIZATION}/sessions/${sessionId}/assignments`;
-    const records = `${MEMORIZATION}/sessions/${sessionId}/records`;
-
-    // an empty session
-    const empty = api.conforms(await request(app).get(`${MEMORIZATION}/sessions/${sessionId}`).set(tAuth));
-    expect(empty.body.data).toMatchObject({ scheduled: [], defined: [], records: [] });
-
-    // define the next session's assignment (the session's Teacher, during the session)
-    api.conforms(await request(app).post(assignments).set(tAuth).send({})); // 400 range missing
-    api.conforms(await request(app).post(assignments).set(tAuth).send({ range: { start: { surah: 2 }, unit: 'WORDS', amount: 3, direction: 'FORWARD' } })); // 400 QURAN_RANGE_UNIT_INVALID
-    api.conforms(await request(app).post(assignments).send({ range: RANGE })); // 401
-    api.conforms(await request(app).post(assignments).set(mAuth).send({ range: RANGE })); // 403 a School Manager cannot
-    api.conforms(await request(app).post(assignments).set(pAuth).send({ range: RANGE })); // 403
-    api.conforms(await request(app).post(assignments).set(t2Auth).send({ range: RANGE })); // 403 Teacher of another group
-    api.conforms(await request(app).post(`${MEMORIZATION}/sessions/${UNKNOWN}/assignments`).set(tAuth).send({ range: RANGE })); // 404
-    api.conforms(await request(app).post(`${MEMORIZATION}/sessions/not-a-uuid/assignments`).set(tAuth).send({ range: RANGE })); // 400
-    const perStudent = await request(app).post(assignments).set(tAuth).send({ studentId: s1.id, range: RANGE });
-    expect(perStudent.body.error.code).toBe('MEMORIZATION_GROUP_ASSIGNMENT_NO_STUDENT'); // a collective group has ONE shared assignment
-    api.conforms(perStudent);
-    const tooFar = await request(app).post(assignments).set(tAuth).send({ range: { start: { surah: 3, ayah: 1 }, unit: 'AYAHS', amount: 99, direction: 'FORWARD' } });
-    expect(tooFar.body.error.code).toBe('QURAN_RANGE_EXCEEDS_QURAN');
-    api.conforms(tooFar);
-    const defined = api.conforms(await request(app).post(assignments).set(tAuth).send({ range: RANGE }));
-    expect(defined.status).toBe(201);
+    // 0.85.0: reading the session, defining the next assignment and recording moved to Module 42 (`/recitation`, its own conformance test); here they are set up
+    // through Module 27's service (the logic Module 42 calls unchanged), and only Module 27's remaining endpoints are exercised.
+    const teacherUser = teacher.userId;
+    const defined = { body: { data: await t.memorization.defineAssignment(sessionId, teacherUser, { range: RANGE }) } };
     expect(defined.body.data).toMatchObject({ studentId: null, definedInSessionId: sessionId, status: 'ACTIVE' });
-    const again = await request(app).post(assignments).set(tAuth).send({ range: OTHER_RANGE });
-    expect(again.body.error.code).toBe('MEMORIZATION_ASSIGNMENT_ALREADY_DEFINED');
-    api.conforms(again); // 409
 
     // modify and cancel it (only while the session is in progress)
     const assignmentUrl = `${MEMORIZATION}/assignments/${defined.body.data.id}`;
@@ -94,31 +70,11 @@ describe('Module 27 endpoints conform to their OpenAPI documentation (real respo
     const twice = await request(app).post(`${assignmentUrl}/cancel`).set(tAuth);
     expect(twice.body.error.code).toBe('MEMORIZATION_ASSIGNMENT_CANCELLED');
     api.conforms(twice);
-    const redefined = api.conforms(await request(app).post(assignments).set(tAuth).send({ range: RANGE })); // the slot is free after a cancellation
-    expect(redefined.status).toBe(201);
+    const redefined = { body: { data: await t.memorization.defineAssignment(sessionId, teacherUser, { range: RANGE }) } }; // the slot is free after a cancellation
 
-    // record students' memorization (the Teacher, Smart Guard)
-    api.conforms(await request(app).post(records).set(tAuth).send({ gps: GPS })); // 400 records missing
-    api.conforms(await request(app).post(records).set(tAuth).send({ gps: GPS, records: [{ studentId: s1.id, range: { start: { surah: 2, ayah: 99 }, unit: 'AYAHS', amount: 1, direction: 'FORWARD' } }] })); // 400 QURAN_RANGE_START_INVALID
-    const noGps = await request(app).post(records).set(tAuth).send({ records: [{ studentId: s1.id, range: RANGE }] });
-    expect(noGps.body.error.code).toBe('SMART_GUARD_GPS_REQUIRED');
-    api.conforms(noGps);
-    const far = await request(app).post(records).set(tAuth).send({ gps: { ...GPS, latitude: 30.0444 + 0.00046 }, records: [{ studentId: s1.id, range: RANGE }] });
-    expect(far.status).toBe(422);
-    api.conforms(far);
-    const notInGroup = await request(app).post(records).set(tAuth).send({ gps: GPS, records: [{ studentId: s1.id, range: RANGE }, { studentId: outsider.id, range: RANGE }] });
-    expect(notInGroup.body.error.code).toBe('MEMORIZATION_STUDENT_NOT_IN_GROUP');
-    api.conforms(notInGroup);
-    api.conforms(await request(app).post(records).send({ gps: GPS, records: [{ studentId: s1.id, range: RANGE }] })); // 401
-    api.conforms(await request(app).post(records).set(mAuth).send({ gps: GPS, records: [{ studentId: s1.id, range: RANGE }] })); // 403 a School Manager cannot record
-    api.conforms(await request(app).post(records).set(pAuth).send({ gps: GPS, records: [{ studentId: s1.id, range: RANGE }] })); // 403
-    api.conforms(await request(app).post(records).set(t2Auth).send({ gps: GPS, records: [{ studentId: s1.id, range: RANGE }] })); // 403
-    api.conforms(await request(app).post(`${MEMORIZATION}/sessions/${UNKNOWN}/records`).set(tAuth).send({ gps: GPS, records: [{ studentId: s1.id, range: RANGE }] })); // 404
-    api.conforms(await request(app).post(`${MEMORIZATION}/sessions/not-a-uuid/records`).set(tAuth).send({ gps: GPS, records: [] })); // 400
-    const recorded = api.conforms(await request(app).post(records).set(tAuth).send({ gps: GPS, records: [{ studentId: s1.id, range: RANGE }, { studentId: s2.id, range: OTHER_RANGE }, { studentId: s2.id, range: RANGE }] }));
-    expect(recorded.status).toBe(200);
-    expect(recorded.body.data.results.map((r: { outcome: string }) => r.outcome)).toEqual(['RECORDED', 'RECORDED', 'RECORDED']); // several records for one student, each independent
-    expect(recorded.body.data.results[0].record).toMatchObject({ assignmentId: null, matchesAssignment: null }); // nothing was scheduled for this session
+    // record students' memorization (set up through the service; the HTTP endpoint is Module 42's)
+    const recorded = { body: { data: await t.memorization.recordMemorization(sessionId, teacherUser, { gps: GPS, records: [{ studentId: s1.id, range: RANGE }, { studentId: s2.id, range: OTHER_RANGE }, { studentId: s2.id, range: RANGE }] }) } };
+    expect(recorded.body.data.results.map((r: { outcome: string }) => r.outcome)).toEqual(['RECORDED', 'RECORDED', 'RECORDED']);
 
     // correct a record (only during the same session; the original stays in the history)
     const recordUrl = `${MEMORIZATION}/records/${recorded.body.data.results[0].record.id}`;
@@ -141,18 +97,6 @@ describe('Module 27 endpoints conform to their OpenAPI documentation (real respo
     expect((await t.memorization.listCorrectionsOfSession(sessionId))[0]!.previousRange.first).toEqual({ surah: 2, ayah: 1 }); // the original is kept
 
     // reads
-    const session = api.conforms(await request(app).get(`${MEMORIZATION}/sessions/${sessionId}`).set(mAuth));
-    expect(session.status).toBe(200);
-    expect(session.body.data.records).toHaveLength(3);
-    expect(session.body.data.defined.map((a: { status: string }) => a.status).sort()).toEqual(['ACTIVE', 'CANCELLED']); // the cancelled one is kept
-    expect(api.conforms(await request(app).get(`${MEMORIZATION}/sessions/${sessionId}`).set(tAuth)).status).toBe(200);
-    api.conforms(await request(app).get(`${MEMORIZATION}/sessions/${sessionId}`).set(pAuth)); // 403 a Parent does not read a session
-    api.conforms(await request(app).get(`${MEMORIZATION}/sessions/${sessionId}`).set(m2Auth)); // 403
-    api.conforms(await request(app).get(`${MEMORIZATION}/sessions/${sessionId}`).set(t2Auth)); // 403
-    api.conforms(await request(app).get(`${MEMORIZATION}/sessions/${UNKNOWN}`).set(mAuth)); // 404
-    api.conforms(await request(app).get(`${MEMORIZATION}/sessions/${sessionId}`)); // 401
-    api.conforms(await request(app).get(`${MEMORIZATION}/sessions/not-a-uuid`).set(mAuth)); // 400
-
     const own = api.conforms(await request(app).get(`${MEMORIZATION}/students/${s1.id}/records`).set(pAuth));
     expect(own.status).toBe(200);
     expect(own.body.data).toHaveLength(1);
@@ -196,7 +140,7 @@ describe('Module 27 endpoints conform to their OpenAPI documentation (real respo
   });
 
   it('exercised every documented operation of Module 27', () => {
-    expect(api.operationCount('27')).toBe(8);
+    expect(api.operationCount('27')).toBe(5); // 0.85.0: 8 - the three session operations moved to Module 42 (/recitation)
     api.assertAllExercised('27');
   });
 });

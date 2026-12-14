@@ -26,19 +26,17 @@ These are the points the approved decisions did not spell out. I implemented the
 2. **Collective groups:** "fulfilled" means at least one student has a record that is exactly the shared range; the mandatory per-student repeat applies to INDIVIDUAL groups, because the approved text lets the Teacher choose between repeating and a new shared assignment in collective groups and forbids per-student assignments there.
 3. **No GPS for assignments:** Smart Guard is required for recording and correcting records (the "recording operations"), not for defining/modifying/cancelling an assignment, which the decisions bind only to the Teacher and the in-progress session.
 4. **Records without a scheduled assignment** are valid (`assignmentId` and `matchesAssignment` are `null`): §48 allows several valid records per session and the decisions do not require an assignment before recording.
-5. **School Manager reads assignments too** (they are part of `GET /memorization/sessions/{id}`), because the approved read rule covers records and the school scope; Parents do not read assignments.
+5. **School Manager reads assignments too** (they are part of the session read, since 0.85.0 `GET /recitation/sessions/{id}`), because the approved read rule covers records and the school scope; Parents do not read assignments.
 6. A record's evaluation is fixed when it is recorded (the assignment in effect at that time) and only changes through a Teacher correction in the same session.
 7. The Teacher of a **cancelled** defining session: the assignments stay as defined, final, and carry forward like any other.
 
-## API (7 endpoints, `/api/v1/memorization`, documented in Swagger)
+## API (`/api/v1/memorization`, documented in Swagger)
+**0.85.0 (owner decision of 2026-12-14):** reading a session, defining the next assignment and recording are done through ONE endpoint for memorization AND revision, Module 42 `/api/v1/recitation/sessions/{id}[/assignments|/records]` (see `docs/SESSION-RECITATION.md`), which calls this module's service UNCHANGED; the former `/memorization/sessions/{id}...` endpoints were removed.
 | Method | Path | Permission | Who |
 |---|---|---|---|
 | GET | `/students/{id}/records` | `memorization.student.read` | SCHOOL_MANAGER (school), PARENT (own children) |
-| GET | `/sessions/{id}` | `memorization.session.read` | SCHOOL_MANAGER (school), the session's TEACHER |
-| POST | `/sessions/{id}/assignments` | `memorization.assignment.manage` | the session's TEACHER, session IN_PROGRESS |
 | PUT | `/assignments/{id}` | `memorization.assignment.manage` | the session's TEACHER, defining session IN_PROGRESS |
 | POST | `/assignments/{id}/cancel` | `memorization.assignment.manage` | the session's TEACHER, defining session IN_PROGRESS |
-| POST | `/sessions/{id}/records` | `memorization.record.record` | the session's TEACHER + Smart Guard |
 | PUT | `/records/{id}` | `memorization.record.correct` | the session's TEACHER + Smart Guard, same session only |
 There is no endpoint that deletes anything, no School Manager record/correct, and no read of the histories yet (Module 35).
 

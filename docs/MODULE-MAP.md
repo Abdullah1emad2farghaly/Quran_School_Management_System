@@ -21,4 +21,6 @@ Each module lives in `src/modules/NN-name/` with `domain/`, `application/`, `inf
 
 **Addition (0.61.0, awaiting owner approval):** Module 41 *Administrative Geography* (`src/modules/41-administrative-geography/`) was added outside the original 40-module numbering, at the owner's request, as a data-driven global administrative hierarchy that sits beside Module 14. From 0.63.0 Modules 13 and 16 (organizations and schools) use it instead of Module 14; parents, students and teachers still use Module 14 through Module 15. See `docs/ADMINISTRATIVE-GEOGRAPHY.md`.
 
+**0.85.0 (owner decision of 2026-12-14):** Module 42 *Session Recitation* (`src/modules/42-session-recitation/`): ONE endpoint (`/api/v1/recitation`) to read, record and assign the memorization AND the revision of a session. It owns no rule, data or table; it delegates unchanged to Modules 27 and 28 inside one transaction. See `docs/SESSION-RECITATION.md`.
+
 **0.65.0:** Module 16 also owns the Region Manager assignment lifecycle (`REGION_MANAGER`); Module 10 owns the session's active role AND active entity; Module 12 enforces the entity in every decision; Module 41 stays the single source of the hierarchy. See `docs/REGION-MANAGER.md`.

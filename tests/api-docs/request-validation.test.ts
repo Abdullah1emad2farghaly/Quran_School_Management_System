@@ -25,6 +25,7 @@ import { createSessionRouter } from '../../src/modules/24-sessions/public';
 import { createAttendanceRouter } from '../../src/modules/26-attendance/public';
 import { createMemorizationRouter } from '../../src/modules/27-memorization/public';
 import { createRevisionRouter } from '../../src/modules/28-revision/public';
+import { createRecitationRouter } from '../../src/modules/42-session-recitation/public';
 import { createEvaluationRouter } from '../../src/modules/29-evaluations/public';
 import { createExamRouter } from '../../src/modules/30-exams/public';
 import { createNotificationRouter } from '../../src/modules/31-notifications-core/public';
@@ -90,6 +91,7 @@ function buildApp() {
   app.use('/attendance', createAttendanceRouter({ getService, requireAuthentication: stubAuth, requirePermission: () => pass } as never));
   app.use('/memorization', createMemorizationRouter({ getService, getQuran: getService, requireAuthentication: stubAuth, requirePermission: () => pass } as never));
   app.use('/revision', createRevisionRouter({ getService, getQuran: getService, requireAuthentication: stubAuth, requirePermission: () => pass } as never));
+  app.use('/recitation', createRecitationRouter({ getService, requireAuthentication: stubAuth, requirePermission: () => pass } as never));
   app.use('/evaluations', createEvaluationRouter({ getService, requireAuthentication: stubAuth, requirePermission: () => pass } as never));
   app.use('/exams', createExamRouter({ getService, requireAuthentication: stubAuth, requirePermission: () => pass } as never));
   app.use('/notifications', createNotificationRouter({ getNotifications: getService, getPush: (() => pushStub) as never, requireAuthentication: stubAuth } as never));

@@ -1,6 +1,6 @@
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { body, param, type ValidationChain } from 'express-validator';
-import { parseListQuery, sendCreated, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
+import { parseListQuery, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
 import type { RequirePermission } from '../../../12-authorization-engine/public';
 import { STUDENT_TARGET_TYPE } from '../../../19-students/public';
 import { GROUP_TARGET_TYPE } from '../../../20-groups/public';
@@ -52,14 +52,13 @@ function listRequest(req: Request): StudentRecordsRequest {
 
 /**
  * Memorization, mounted under /memorization (all under /api/v1). Authorization is enforced by the Authorization Engine (`requirePermission`), then by the application:
- *   GET  /memorization/sessions/:id               memorization.session.read      SCHOOL_MANAGER | the session's TEACHER: scheduled assignments, assignments defined in it, records
- *   POST /memorization/sessions/:id/assignments   memorization.assignment.manage the session's TEACHER, while the session is IN_PROGRESS: define the NEXT session's assignment
  *   PUT  /memorization/assignments/:id            memorization.assignment.manage the session's TEACHER, only while the defining session is IN_PROGRESS
  *   POST /memorization/assignments/:id/cancel     memorization.assignment.manage the session's TEACHER, only while the defining session is IN_PROGRESS (kept, never deleted)
- *   POST /memorization/sessions/:id/records       memorization.record.record     the session's TEACHER, through Smart Guard (one GPS reading, atomic batch)
  *   PUT  /memorization/records/:id                memorization.record.correct    the session's TEACHER, through Smart Guard, only during that session
  *   GET  /memorization/ayahs                             quran.structure.read           ANY authenticated role: the approved Quran ayahs (Module 21, paginated) for the memorization selection UI; the same dataset in Memorization and Revision
  *   GET  /memorization/students/:id/records       memorization.student.read      SCHOOL_MANAGER of the school | the student's own PARENT
+ * 0.85.0 (owner decision of 2026-12-14): reading a session, defining the next assignment and recording are done through ONE endpoint for memorization AND revision,
+ * Module 42 `/recitation/sessions/:id[/assignments|/records]`, which calls this module's service unchanged (the former `/memorization/sessions/...` routes were removed).
  * There is deliberately NO endpoint that deletes anything, lets a School Manager record or correct, or reads the histories yet (Module 35). The caller always comes from the
  * verified token; the group of a session, assignment or record is loaded on the server.
  */
@@ -69,7 +68,6 @@ export function createMemorizationRouter(deps: MemorizationRouterDeps): Router {
   const auth = deps.requireAuthentication;
   const guard = deps.requirePermission;
   const onStudent = { target: (req: Request) => ({ type: STUDENT_TARGET_TYPE, id: req.params.id as string }) };
-  const onSessionGroup = { target: async (req: Request) => ({ type: GROUP_TARGET_TYPE, id: await h.groupIdOfSession(req.params.id as string) }) };
   const onAssignmentGroup = { target: async (req: Request) => ({ type: GROUP_TARGET_TYPE, id: await h.groupIdOfAssignment(req.params.id as string) }) };
   const onRecordGroup = { target: async (req: Request) => ({ type: GROUP_TARGET_TYPE, id: await h.groupIdOfRecord(req.params.id as string) }) };
   const id = param('id').isUUID().withMessage('INVALID_VALUE');
@@ -83,18 +81,13 @@ export function createMemorizationRouter(deps: MemorizationRouterDeps): Router {
     required('range.amount'),
     required('range.direction'),
   ];
-  const studentId: ValidationChain = body('studentId').optional({ values: 'null' }).isUUID().withMessage('INVALID_VALUE');
-  const records: ValidationChain = body('records').isArray({ min: 1 }).withMessage('INVALID_VALUE');
   const reason: ValidationChain = body('reason').optional({ values: 'null' }).isString().withMessage('INVALID_VALUE').bail().isLength({ max: 500 }).withMessage('INVALID_VALUE');
 
   // The Quran ayahs for the memorization selection UI: any authenticated role with the EXISTING `quran.structure.read` permission (no new permission, no scope); data from Module 21.
   router.get('/ayahs', auth, guard(QuranPermissions.READ), handle(async (req, res) => sendPaginated(res, await h.listAyahs(ayahsRequest(req)))));
   router.get('/students/:id/records', auth, validate(id), guard(MemorizationPermissions.READ_STUDENT, onStudent), handle(async (req, res) => sendPaginated(res, await h.listStudent(req.params.id as string, listRequest(req)))));
-  router.get('/sessions/:id', auth, validate(id), guard(MemorizationPermissions.READ_SESSION, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.getSession(req.params.id as string, callerUserId(req)))));
-  router.post('/sessions/:id/assignments', auth, validate(id, ...range, studentId), guard(MemorizationPermissions.MANAGE_ASSIGNMENT, onSessionGroup), handle(async (req, res) => sendCreated(res, await h.defineAssignment(req.params.id as string, callerUserId(req), req.body))));
   router.put('/assignments/:id', auth, validate(id, ...range), guard(MemorizationPermissions.MANAGE_ASSIGNMENT, onAssignmentGroup), handle(async (req, res) => sendSuccess(res, await h.modifyAssignment(req.params.id as string, callerUserId(req), req.body))));
   router.post('/assignments/:id/cancel', auth, validate(id), guard(MemorizationPermissions.MANAGE_ASSIGNMENT, onAssignmentGroup), handle(async (req, res) => sendSuccess(res, await h.cancelAssignment(req.params.id as string, callerUserId(req)))));
-  router.post('/sessions/:id/records', auth, validate(id, records), guard(MemorizationPermissions.RECORD, onSessionGroup), handle(async (req, res) => sendSuccess(res, await h.recordMemorization(req.params.id as string, callerUserId(req), req.body))));
   router.put('/records/:id', auth, validate(id, ...range, reason), guard(MemorizationPermissions.CORRECT, onRecordGroup), handle(async (req, res) => sendSuccess(res, await h.correctRecord(req.params.id as string, callerUserId(req), req.body))));
   return router;
 }

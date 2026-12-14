@@ -22,15 +22,13 @@ The same as Module 27, for revision: the next-session **revision assignment** (d
 5. **Module 27 was reviewed against the approved rules before being reused:** no deviation from the approved decisions was found in its code (assignment window, finalization, history, group types, carry-forward, repeat, Smart Guard, correction window, reads, never-delete were all checked by its tests); the interpretations listed in its document are the only open points and were carried over unchanged rather than silently re-decided.
 6. Module 28 does **not** import Module 27 (no coupling between the two modules); the shared shape was copied, not shared.
 
-## API (7 endpoints, `/api/v1/revision`, documented in Swagger)
+## API (`/api/v1/revision`, documented in Swagger)
+**0.85.0 (owner decision of 2026-12-14):** reading a session, defining the next assignment and recording are done through ONE endpoint for memorization AND revision, Module 42 `/api/v1/recitation/sessions/{id}[/assignments|/records]` (see `docs/SESSION-RECITATION.md`), which calls this module's service UNCHANGED; the former `/revision/sessions/{id}...` endpoints were removed.
 | Method | Path | Permission | Who |
 |---|---|---|---|
 | GET | `/students/{id}/records` | `revision.student.read` | SCHOOL_MANAGER (school), PARENT (own children) |
-| GET | `/sessions/{id}` | `revision.session.read` | SCHOOL_MANAGER (school), the session's TEACHER |
-| POST | `/sessions/{id}/assignments` | `revision.assignment.manage` | the session's TEACHER, session IN_PROGRESS |
 | PUT | `/assignments/{id}` | `revision.assignment.manage` | the session's TEACHER, defining session IN_PROGRESS |
 | POST | `/assignments/{id}/cancel` | `revision.assignment.manage` | the session's TEACHER, defining session IN_PROGRESS |
-| POST | `/sessions/{id}/records` | `revision.record.record` | the session's TEACHER + Smart Guard |
 | PUT | `/records/{id}` | `revision.record.correct` | the session's TEACHER + Smart Guard, until 30 minutes after the scheduled end |
 
 ## Database (migration `20261102100000-create-revision`, additive, no foreign keys to other modules)

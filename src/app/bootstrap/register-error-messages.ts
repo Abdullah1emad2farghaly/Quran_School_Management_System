@@ -29,6 +29,7 @@ import { SUBSCRIPTION_ERROR_MESSAGES } from '../../modules/33-subscriptions/publ
 import { PAYMENT_ERROR_MESSAGES } from '../../modules/34-payments-collection/public';
 import { REPORT_ERROR_MESSAGES } from '../../modules/37-reports-core/public';
 import { REVISION_ERROR_MESSAGES } from '../../modules/28-revision/public';
+import { RECITATION_ERROR_MESSAGES } from '../../modules/42-session-recitation/public';
 import { UNIFIED_ADDRESS_ERROR_MESSAGES } from '../../modules/15-unified-address/public';
 import { AUTHORIZATION_ERROR_MESSAGES } from '../../modules/12-authorization-engine/public';
 
@@ -66,6 +67,7 @@ export function registerAllErrorMessages(): void {
   registerErrorMessages(EXAM_ERROR_MESSAGES);
   registerErrorMessages(NOTIFICATION_ERROR_MESSAGES);
   registerErrorMessages(REVISION_ERROR_MESSAGES);
+  registerErrorMessages(RECITATION_ERROR_MESSAGES);
   registerErrorMessages(SUBSCRIPTION_ERROR_MESSAGES);
   registerErrorMessages(PAYMENT_ERROR_MESSAGES);
   registerErrorMessages(REPORT_ERROR_MESSAGES);

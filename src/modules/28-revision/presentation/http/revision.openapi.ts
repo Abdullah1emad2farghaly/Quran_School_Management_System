@@ -11,7 +11,6 @@ const STUDENT_ID = '2b8d4f16-9c57-4a30-8e62-d1f7a3c05b98';
 const USER_ID = '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10';
 const RECORD_ID = 'c8e2a7d4-1f95-4b36-a0c3-7d5e9b2f4a61';
 const ASSIGNMENT_ID = 'e1a4b7c2-5d38-4f90-8a16-3c9d0b2e7f55';
-const NEXT_SESSION_ID = 'a7c3e915-2b64-4d08-9f31-5e8a1c6d0b24';
 const WHEN = '2026-11-02T16:05:00.000Z';
 
 const REFERENCE = 'docs/AUTHORIZATION-MATRIX.md (Revision 28); docs/REVISION.md; Master Specification sections 49 and 63';
@@ -21,7 +20,6 @@ const rangeExample = { input: inputExample, request: { start: { surah: 2, ayah: 
 /** Form A: the meaning of `start` depends on the unit. */
 const requestExample = { unit: 'AYAHS', surah: 2, start: 1, amount: 5, direction: 'FORWARD' };
 /** Form B: complete surahs, both ends included. */
-const fromToExample = { fromSurah: 2, toSurah: 4 };
 
 const ayahRef = s.object({ surah: s.integer({ example: 2 }), ayah: s.integer({ example: 1 }) }, ['surah', 'ayah']);
 const inputSchema = s.object(
@@ -134,7 +132,6 @@ const rangeField = s.object(
   { description: 'EXACTLY ONE of two forms. A: `{ unit, start, amount, direction }` (+ `surah` for AYAHS). B: `{ fromSurah, toSurah }`. The parts and values are validated by this module and by Module 22 (Quran Range Engine): REVISION_RANGE_FORM_INVALID, REVISION_UNIT_NOT_SUPPORTED, REVISION_SURAH_REQUIRED, REVISION_SURAH_NOT_ALLOWED and QURAN_RANGE_* errors are returned for an invalid range.' },
 );
 
-const sessionParam = { id: { description: 'The session id.', example: SESSION_ID, schema: s.uuid() } };
 const assignmentParam = { id: { description: 'The assignment id.', example: ASSIGNMENT_ID, schema: s.uuid() } };
 const recordParam = { id: { description: 'The record id.', example: RECORD_ID, schema: s.uuid() } };
 const studentParam = { id: { description: 'The student id.', example: STUDENT_ID, schema: s.uuid() } };
@@ -151,7 +148,6 @@ const validation400 = (extra: string[] = []): ErrorDoc => ({
   description: 'The request is invalid (including an invalid range, which Module 22 rejects).',
 });
 const business422 = (codes: string[], description: string): ErrorDoc => ({ status: 422, codes, description });
-const conflict409 = (codes: string[], description: string): ErrorDoc => ({ status: 409, codes, description });
 
 const teacherAuth = (permissionId: string, scope: string, extra = ''): AuthorizationDoc => ({
   authentication: 'required',
@@ -212,33 +208,6 @@ export const revisionApiDoc: ModuleApiDoc = {
       errors: [NOT_ALLOWED],
     }),
     op({
-      method: 'get', path: '/sessions/:id', operationId: 'getSessionRevision', summary: 'The revision of a session',
-      description: 'What is scheduled for the session, what its Teacher defined during it for the next session, and its records. Read access: the **School Manager** of the school and the **Teacher assigned to the session**.',
-      authorization: { authentication: 'required', roles: ['SCHOOL_MANAGER', 'TEACHER'], scope: 'SCHOOL_MANAGER: the school. TEACHER: the ACTIVE group they teach; the application further requires that the session is assigned to them.', enforcement: 'Authorization Engine permission with the MANAGEMENT/GROUP scope resolver (Module 20), then the application check.', permissionId: RevisionPermissions.READ_SESSION, decision: 'APPROVED', reference: REFERENCE },
-      pathParams: sessionParam,
-      success: { status: 200, description: 'The session\'s revision.', data: ref('SessionRevision'), example: { sessionId: SESSION_ID, scheduled: [assignmentExample({ definedInSessionId: NEXT_SESSION_ID })], defined: [assignmentExample()], records: [recordExample()] } },
-      errors: [NOT_ALLOWED, notFound(['CLASS_SESSION_NOT_FOUND'], 'The session does not exist.')],
-    }),
-    op({
-      method: 'post', path: '/sessions/:id/assignments', operationId: 'defineRevisionAssignment', summary: 'Define the next session\'s assignment (assigned Teacher)',
-      description: 'The session\'s Teacher defines the revision assignment of the NEXT session, DURING this session (it must be IN_PROGRESS). **GROUP-mode (collective) group:** one shared assignment; `studentId` must be omitted. **INDIVIDUAL group:** `studentId` is required (a student currently in the group) and each student has an independent assignment. At most one active assignment per student (or shared) per session: change or cancel it instead. In an INDIVIDUAL group, a student who did not fulfil their assignment in this session must get the ENTIRE original assignment again (422 REVISION_REPEAT_REQUIRED for any other range). No GPS is required for defining an assignment.',
-      authorization: teacherAuth(RevisionPermissions.MANAGE_ASSIGNMENT, 'The ACTIVE group of the session the caller teaches.'),
-      pathParams: sessionParam,
-      request: {
-        description: 'The range and, for an INDIVIDUAL group, the student.',
-        schema: s.object({ studentId: s.uuid({ example: STUDENT_ID, nullable: true, description: 'Required for an INDIVIDUAL group; must be absent for a GROUP-mode group.' }), range: rangeField }, ['range']),
-        examples: { shared: { summary: 'Collective group: shared assignment', value: { range: requestExample } }, individual: { summary: 'Individual group: one student', value: { studentId: STUDENT_ID, range: requestExample } }, fromTo: { summary: 'From Surah to Surah (complete surahs)', value: { range: fromToExample } } },
-      },
-      success: { status: 201, description: 'The new assignment.', data: ref('RevisionAssignment'), example: assignmentExample() },
-      errors: [
-        validation400(),
-        NOT_ALLOWED,
-        notFound(['CLASS_SESSION_NOT_FOUND'], 'The session does not exist.'),
-        conflict409(['REVISION_ASSIGNMENT_ALREADY_DEFINED'], 'An active assignment already exists from this session for the same student or group.'),
-        business422(['REVISION_ASSIGNMENT_WINDOW_CLOSED', 'REVISION_GROUP_ASSIGNMENT_NO_STUDENT', 'REVISION_STUDENT_NOT_IN_GROUP', 'REVISION_REPEAT_REQUIRED', 'QURAN_RANGE_EXCEEDS_QURAN'], 'The session is not in progress, a collective group cannot have a per-student assignment, the student is not in the group, the entire original assignment must be repeated, or the range goes past the Quran.'),
-      ],
-    }),
-    op({
       method: 'put', path: '/assignments/:id', operationId: 'modifyRevisionAssignment', summary: 'Modify an assignment (assigned Teacher, during its defining session)',
       description: 'Changes the range of an assignment, only while the session in which it was defined is still IN_PROGRESS. After that session ends the assignment is final and immutable. The change is kept in an append-only history.',
       authorization: teacherAuth(RevisionPermissions.MANAGE_ASSIGNMENT, 'The ACTIVE group of the assignment (loaded server-side) the caller teaches.'),
@@ -259,24 +228,6 @@ export const revisionApiDoc: ModuleApiDoc = {
       pathParams: assignmentParam,
       success: { status: 200, description: 'The cancelled assignment.', data: ref('RevisionAssignment'), example: assignmentExample({ status: 'CANCELLED' }) },
       errors: [NOT_ALLOWED, notFound(['REVISION_ASSIGNMENT_NOT_FOUND'], 'The assignment does not exist.'), business422(['REVISION_ASSIGNMENT_WINDOW_CLOSED', 'REVISION_ASSIGNMENT_CANCELLED'], 'The defining session is no longer in progress, or the assignment is already cancelled.')],
-    }),
-    op({
-      method: 'post', path: '/sessions/:id/records', operationId: 'recordRevision', summary: 'Record students\' revision (assigned Teacher)',
-      description: `The Teacher assigned to the session records the revision of several students in ONE ATOMIC batch with ONE GPS reading: either every record is accepted or the whole request is rejected. Protected by Smart Guard (ownership, from 15 minutes before the start through the scheduled end, within 50 m of the school, accuracy 20 m or better, session not cancelled). Each record is evaluated against the assignment in effect for the student (\`matchesAssignment\` is computed from the ranges: only exactly the assigned range fulfils it). Overlapping ranges are valid and a student may have several records; nothing is overwritten. 1 to ${MAX_BATCH_RECORDS} records; only students currently in the group.`,
-      authorization: teacherAuth(RevisionPermissions.RECORD, 'The ACTIVE group of the session the caller teaches; plus Smart Guard.', ' Smart Guard (Module 25) checks ownership, the time window, GPS distance and accuracy.'),
-      pathParams: sessionParam,
-      request: {
-        description: 'The GPS reading and the records.',
-        schema: s.object({ gps: GPS_DOC, records: s.array(s.object({ studentId: s.uuid({ example: STUDENT_ID }), range: rangeField }, ['studentId', 'range'])) }, ['records']),
-        examples: { first: { summary: 'One student', value: { gps: { latitude: 30.0444, longitude: 31.2357, accuracyMeters: 8 }, records: [{ studentId: STUDENT_ID, range: requestExample }] } } },
-      },
-      success: { status: 200, description: 'One result per submitted record, in the order submitted.', data: ref('RevisionBatchResult'), example: { sessionId: SESSION_ID, results: [{ studentId: STUDENT_ID, outcome: 'RECORDED', record: recordExample() }] } },
-      errors: [
-        validation400(['SMART_GUARD_GPS_REQUIRED', 'SMART_GUARD_GPS_INVALID']),
-        NOT_ALLOWED,
-        notFound(['CLASS_SESSION_NOT_FOUND'], 'The session does not exist.'),
-        business422(['SMART_GUARD_OUTSIDE_SESSION_WINDOW', 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE', 'SMART_GUARD_GPS_ACCURACY_TOO_LOW', 'SMART_GUARD_SESSION_CANCELLED', 'SMART_GUARD_SCHOOL_NOT_ACTIVE', 'REVISION_SESSION_CANCELLED', 'REVISION_STUDENT_NOT_IN_GROUP', 'REVISION_RECORD_CONFLICTS_WITH_NEXT_ASSIGNMENT', 'QURAN_RANGE_EXCEEDS_QURAN'], 'Smart Guard refused the action, the session is cancelled, a student is not in the group, or the record would leave a different next assignment for a student who did not fulfil theirs.'),
-      ],
     }),
     op({
       method: 'put', path: '/records/:id', operationId: 'correctRevisionRecord', summary: 'Correct a record (assigned Teacher, during the same session)',

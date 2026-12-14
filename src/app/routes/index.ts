@@ -26,6 +26,7 @@ import { getReportSelectorService, getReportService } from '../../config/report-
 import { getCollectorService, getSubscriptionGroupService, getSubscriptionService } from '../../config/subscriptions';
 import { getMemorizationService } from '../../config/memorization';
 import { getRevisionService } from '../../config/revision';
+import { getSessionRecitationService } from '../../config/session-recitation';
 import { getClassSessionService } from '../../config/class-sessions';
 import { getGroupScheduleService } from '../../config/schedules';
 import { getQuranStructureService } from '../../config/quran';
@@ -52,6 +53,7 @@ import { createPaymentRouter } from '../../modules/34-payments-collection/public
 import { createReportRouter, createReportSelectorRouter } from '../../modules/38-report-modules/public';
 import { createMemorizationRouter } from '../../modules/27-memorization/public';
 import { createRevisionRouter } from '../../modules/28-revision/public';
+import { createRecitationRouter } from '../../modules/42-session-recitation/public';
 import { createQuranRouter } from '../../modules/21-quran-structure/public';
 import { healthRouter } from './health.routes';
 
@@ -98,6 +100,8 @@ export function buildApiRouter(): Router {
   router.use('/attendance', createAttendanceRouter({ getService: getAttendanceService, requireAuthentication, requirePermission }));
   router.use('/memorization', createMemorizationRouter({ getService: getMemorizationService, getQuran: getQuranStructureService, requireAuthentication, requirePermission }));
   router.use('/revision', createRevisionRouter({ getService: getRevisionService, getQuran: getQuranStructureService, requireAuthentication, requirePermission }));
+  // 0.85.0: one endpoint for the memorization AND the revision of a session (Module 42 over Modules 27 and 28).
+  router.use('/recitation', createRecitationRouter({ getService: getSessionRecitationService, requireAuthentication, requirePermission }));
   router.use('/evaluations', createEvaluationRouter({ getService: getEvaluationService, requireAuthentication, requirePermission }));
   router.use('/exams', createExamRouter({ getService: getExamService, requireAuthentication, requirePermission }));
   router.use('/subscriptions', createSubscriptionRouter({ getSubscriptions: getSubscriptionService, getCollectors: getCollectorService, getGroups: getSubscriptionGroupService, requireAuthentication, requirePermission }));

@@ -88,3 +88,6 @@ IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-09): per-question counters (h
 
 ## 0.84.0 addendum: readable audit logs (names, Arabic / English)
 IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-13): `GET /audit-logs` and `/audit-logs/{id}` add names next to the ids of `before` / `after`, labels and a sentence in the request language. Touches Module 35 and `src/config/audit*.ts`; migration `20261213100000-audit-log-event-type`. Details: `docs/PROJECT-CHANGELOG.md` 0.84.0.
+
+## 0.85.0 addendum: Module 42 Session Recitation
+IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-14): one endpoint each to read, define assignments and record memorization AND revision (`/api/v1/recitation`), all-or-nothing, logic of Modules 27/28 unchanged; the six former session endpoints of Modules 27/28 removed. No migration. Frontend must switch to `/recitation`. Details: `docs/PROJECT-CHANGELOG.md` 0.85.0, `docs/SESSION-RECITATION.md`.
