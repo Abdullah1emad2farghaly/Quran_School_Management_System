@@ -18,8 +18,13 @@ interface Span {
  * Quran order whatever the direction.
  *
  * Approved rules (docs/QURAN-RANGE-ENGINE.md):
- *  - Start. `{ surah, ayah }` anchors at that ayah. `{ surah }` (no ayah) anchors at the surah's FIRST ayah going FORWARD and its LAST ayah going BACKWARD.
- *  - FORWARD begins at the anchor ayah and moves toward the end of the Quran; BACKWARD ENDS at the anchor ayah (it is included) and moves toward the beginning.
+ *  - Start. `{ surah, ayah }` anchors at that ayah. `{ surah }` (no ayah) anchors at the surah's FIRST ayah (0.89.0: in BOTH directions).
+ *  - FORWARD begins at the anchor ayah and moves toward the end of the Quran (the rules below).
+ *  - BACKWARD (0.89.0, owner decision of 2026-12-15): the direction is the ORDER OF THE SURAHS, never of the ayahs. The range begins at the anchor ayah and
+ *    reads its surah FORWARD to the surah's end; what is left of the amount continues from the FIRST ayah of the PREVIOUS surah (and so on). Every unit is
+ *    counted inside each surah: the part of a page / quarter that belongs to the surah counts as one page / quarter, lines are the surah's text lines.
+ *    The segments are listed in READING order (e.g. البقرة 280-286 then الفاتحة 1-3); `first` / `last` are the first and last ayah READ. Past الفاتحة:
+ *    QURAN_RANGE_EXCEEDS_QURAN. Totals add up per segment (a page shared by two surahs counts in each).
  *  - AYAHS: the amount of ayahs, the anchor included.
  *  - SURAHS: complete surahs. The surah containing the anchor is the first one counted, in full (never a partial range from the start ayah).
  *  - QUARTERS / PAGES: the unit that contains the anchor is the first one counted (FORWARD: the quarter/page of the anchor's first line/ayah start;
@@ -53,6 +58,7 @@ class Calculation {
     const { request } = this;
     this.surahs = [...(await this.source.listSurahs())].sort((a, b) => a.number - b.number);
     const anchor = await this.resolveAnchor();
+    if (request.direction === 'BACKWARD') return this.executeBySurahs(anchor);
     const span = await this.spanOf(anchor);
     const first = this.refOf(span.first);
     const last = this.refOf(span.last);
@@ -70,20 +76,132 @@ class Calculation {
   // ---- start position -------------------------------------------------------------------------------------------------------------------------------
 
   private async resolveAnchor(): Promise<AyahDto> {
-    const { surah: surahNumber, ayah, direction } = this.request;
+    const { surah: surahNumber, ayah } = this.request;
     const surah = this.surahs.find((s) => s.number === surahNumber);
     if (!surah) throw rangeError('QURAN_RANGE_START_INVALID');
     const anchor =
       ayah !== null
         ? await this.source.getAyah(surahNumber, ayah)
-        : await this.source.getAyahByGlobalPosition(direction === 'FORWARD' ? surah.firstGlobalPosition : surah.firstGlobalPosition + surah.ayahCount - 1);
+        : await this.source.getAyahByGlobalPosition(surah.firstGlobalPosition);
     if (!anchor) throw rangeError('QURAN_RANGE_START_INVALID');
     this.ayahs.set(anchor.globalPosition, anchor);
     return anchor;
   }
 
+  // ---- BACKWARD (0.89.0): surahs in descending order, each surah read forward ---------------------------------------------------------------------------
+
+  private async executeBySurahs(anchor: AyahDto): Promise<QuranRangeResult> {
+    const { request } = this;
+    const spans: Span[] = [];
+    let remaining = request.amount;
+    let surahNumber = anchor.surah;
+    // SURAHS always counts the anchor's surah in full (as FORWARD does); the other units start at the anchor ayah.
+    let from = request.unit === 'SURAHS' ? await this.ayah(this.surahOf(surahNumber).firstGlobalPosition) : anchor;
+    for (;;) {
+      const surah = this.surahOf(surahNumber);
+      const surahLast = surah.firstGlobalPosition + surah.ayahCount - 1;
+      const step = await this.advanceInSurah(from, surahLast, remaining);
+      if (step.end !== undefined) {
+        spans.push({ first: from.globalPosition, last: step.end });
+        break;
+      }
+      spans.push({ first: from.globalPosition, last: surahLast });
+      remaining -= step.used;
+      const previous = this.surahs.find((s) => s.number === surahNumber - 1);
+      if (!previous) throw this.exceeds('BEGINNING_OF_QURAN');
+      surahNumber = previous.number;
+      from = await this.ayah(previous.firstGlobalPosition);
+    }
+    const segments = spans.flatMap((span) => this.segmentsOf(span));
+    const totals = await Promise.all(spans.map((span) => this.totalsOf(span)));
+    const first = this.refOf(spans[0]!.first);
+    const last = this.refOf(spans[spans.length - 1]!.last);
+    return {
+      request: { unit: request.unit, direction: request.direction, amount: request.amount, start: { surah: request.surah, ayah: request.ayah } },
+      start: this.refOf(anchor.globalPosition),
+      end: last,
+      first,
+      last,
+      segments,
+      totals: {
+        ayahs: totals.reduce((n, t) => n + t.ayahs, 0),
+        surahs: segments.length,
+        pages: totals.reduce((n, t) => n + t.pages, 0),
+        textLines: totals.reduce((n, t) => n + t.textLines, 0),
+      },
+    };
+  }
+
+  /**
+   * Counts `remaining` units inside ONE surah, from the ayah `from` to the surah's last ayah. Returns the last ayah of the range when the amount ends in this
+   * surah, otherwise how many units the rest of the surah used (the count then continues in the previous surah).
+   */
+  private async advanceInSurah(from: AyahDto, surahLast: number, remaining: number): Promise<{ end?: number; used: number }> {
+    switch (this.request.unit) {
+      case 'SURAHS':
+        return remaining <= 1 ? { end: surahLast, used: 1 } : { used: 1 };
+      case 'AYAHS': {
+        const available = surahLast - from.globalPosition + 1;
+        return remaining <= available ? { end: from.globalPosition + remaining - 1, used: remaining } : { used: available };
+      }
+      case 'PAGES': {
+        const lastAyah = await this.ayah(surahLast);
+        const available = lastAyah.lastPage - from.firstPage + 1;
+        if (remaining > available) return { used: available };
+        const page = await this.page(from.firstPage + remaining - 1);
+        if (!page) throw rangeError('QURAN_RANGE_LAYOUT_INCONSISTENT');
+        return { end: Math.max(from.globalPosition, Math.min(page.lastAyah.globalPosition, surahLast)), used: remaining };
+      }
+      case 'QUARTERS': {
+        const starts = await this.quarterStarts();
+        const lastAyah = await this.ayah(surahLast);
+        if (!starts.has(from.quarter) || !starts.has(lastAyah.quarter)) throw rangeError('QURAN_RANGE_LAYOUT_INCONSISTENT');
+        const available = lastAyah.quarter - from.quarter + 1;
+        if (remaining > available) return { used: available };
+        const next = starts.get(from.quarter + remaining);
+        return { end: Math.max(from.globalPosition, Math.min(next === undefined ? this.lastGlobal() : next - 1, surahLast)), used: remaining };
+      }
+      case 'LINES':
+        return this.linesInSurah(from, surahLast, remaining);
+    }
+  }
+
+  /** The surah's TEXT lines from the first line of `from`; the boundary is the whole ayah touched by the last counted line (inside the surah). */
+  private async linesInSurah(from: AyahDto, surahLast: number, remaining: number): Promise<{ end?: number; used: number }> {
+    const lastAyah = await this.ayah(surahLast);
+    let counted = 0;
+    for (let number = from.firstPage; number <= lastAyah.lastPage; number += 1) {
+      const page = await this.page(number);
+      if (!page) throw rangeError('QURAN_RANGE_LAYOUT_INCONSISTENT');
+      const lines = [...page.lines]
+        .sort((a, b) => a.line - b.line)
+        .filter((l) => l.kind === 'TEXT' && l.firstAyah !== null && l.lastAyah !== null)
+        .filter((l) => l.lastAyah!.globalPosition >= from.globalPosition && l.firstAyah!.globalPosition <= surahLast)
+        .filter((l) => number !== from.firstPage || l.line >= from.firstLine);
+      for (const line of lines) {
+        counted += 1;
+        if (counted === remaining) return { end: Math.max(from.globalPosition, Math.min(line.lastAyah!.globalPosition, surahLast)), used: counted };
+      }
+    }
+    if (counted === 0) throw rangeError('QURAN_RANGE_LAYOUT_INCONSISTENT');
+    return { used: counted };
+  }
+
+  private quarterStartsCache?: Map<number, number>;
+  private async quarterStarts(): Promise<Map<number, number>> {
+    if (!this.quarterStartsCache) this.quarterStartsCache = new Map((await this.source.listQuarters()).map((q) => [q.quarter, q.start.globalPosition] as const));
+    return this.quarterStartsCache;
+  }
+
+  private surahOf(number: number): SurahDto {
+    const surah = this.surahs.find((s) => s.number === number);
+    if (!surah) throw rangeError('QURAN_RANGE_LAYOUT_INCONSISTENT');
+    return surah;
+  }
+
   // ---- the five units -------------------------------------------------------------------------------------------------------------------------------
 
+  /** FORWARD only since 0.89.0 (BACKWARD goes through `executeBySurahs`); the BACKWARD branches of the unit methods below are no longer reached. */
   private spanOf(anchor: AyahDto): Promise<Span> | Span {
     switch (this.request.unit) {
       case 'AYAHS':

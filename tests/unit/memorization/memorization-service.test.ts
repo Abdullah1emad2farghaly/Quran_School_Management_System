@@ -242,9 +242,9 @@ describe('Evaluation against the assignment', () => {
     expect((await f.service.getScheduledMemorization(S3)).assignments[0]!.range.ayahCount).toBe(5);
   });
 
-  it('the same ayahs produced by another request (e.g. backward) still count as the assigned range', async () => {
+  it('0.89.0: a direction sent with the range is ignored (the group\'s is used): the same ayahs still count as the assigned range', async () => {
     const { f, assignment } = await withAssignmentForS2();
-    const ok = await f.service.recordMemorization(S2, TEACHER.userId, { gps: GPS, records: [{ studentId: 'student-1', range: range(2, 5, 5, 'BACKWARD') }] });
+    const ok = await f.service.recordMemorization(S2, TEACHER.userId, { gps: GPS, records: [{ studentId: 'student-1', range: range(2, 1, 5, 'BACKWARD') }] });
     expect(ok.results[0]!.record).toMatchObject({ assignmentId: assignment.id, matchesAssignment: true });
   });
 
@@ -316,7 +316,7 @@ describe('Correcting a record (assigned Teacher, same session only; the original
     const f = createMemorizationFakes();
     const r = await f.service.recordMemorization(S1, TEACHER.userId, { gps: GPS, records: [{ studentId: 'student-1', range: R_A }] });
     const before = f.events.length;
-    const out = await f.service.correctRecord(r.results[0]!.record.id, TEACHER.userId, { gps: GPS, range: range(2, 5, 5, 'BACKWARD') });
+    const out = await f.service.correctRecord(r.results[0]!.record.id, TEACHER.userId, { gps: GPS, range: range(2, 1, 5, 'BACKWARD') }); // 0.89.0: the sent direction is ignored
     expect(out.outcome).toBe('UNCHANGED');
     expect(f.events).toHaveLength(before);
     expect(await f.service.listCorrectionsOfSession(S1)).toEqual([]);

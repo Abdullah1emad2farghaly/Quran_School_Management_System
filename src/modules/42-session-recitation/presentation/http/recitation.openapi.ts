@@ -10,10 +10,10 @@ const USER_ID = '3f6b1d52-8a4e-4c1b-9d77-2b6f0c9a1e10';
 const WHEN = '2026-11-02T16:05:00.000Z';
 const REFERENCE = 'docs/SESSION-RECITATION.md; docs/AUTHORIZATION-MATRIX.md (Memorization 27, Revision 28, Session Recitation 42); Master Specification sections 48, 49 and 63';
 
-const memorizationRange = { start: { surah: 2, ayah: 1 }, unit: 'AYAHS', amount: 5, direction: 'FORWARD' };
-const revisionRange = { unit: 'AYAHS', surah: 2, start: 1, amount: 5, direction: 'FORWARD' };
+const memorizationRange = { start: { surah: 2, ayah: 1 }, unit: 'AYAHS', amount: 5 };
+const revisionRange = { unit: 'AYAHS', surah: 2, start: 1, amount: 5 };
 const GPS = { latitude: 30.0444, longitude: 31.2357, accuracyMeters: 8 };
-const rangeResult = { request: memorizationRange, first: { surah: 2, ayah: 1 }, last: { surah: 2, ayah: 5 }, segments: [{ surah: 2, firstAyah: 1, lastAyah: 5 }], ayahCount: 5 };
+const rangeResult = { request: { ...memorizationRange, direction: 'FORWARD' }, first: { surah: 2, ayah: 1 }, last: { surah: 2, ayah: 5 }, segments: [{ surah: 2, firstAyah: 1, lastAyah: 5 }], ayahCount: 5 };
 const assignment = (id: string) => ({
   id, schoolId: SCHOOL_ID, groupId: GROUP_ID, studentId: null, definedInSessionId: SESSION_ID, definedByUserId: USER_ID, range: rangeResult, status: 'ACTIVE', createdAt: WHEN, updatedAt: WHEN,
 });
@@ -27,7 +27,7 @@ const GPS_DOC = s.object(
   [],
   { description: 'ONE GPS reading for the whole request, REQUIRED by Smart Guard for each part exactly as before (400 SMART_GUARD_GPS_REQUIRED / SMART_GUARD_GPS_INVALID; within 50 m of the school, accuracy 20 m or better).' },
 );
-const freeRange = s.object({}, [], { description: 'The range, EXACTLY as the owning module accepts it: Module 27 `{ start: { surah, ayah? }, unit, amount, direction }` for memorization; Module 28 `{ unit, surah?, start, amount, direction }` or `{ fromSurah, toSurah }` for revision. Validated by Modules 22 / 27 / 28.' });
+const freeRange = s.object({}, [], { description: 'The range, EXACTLY as the owning module accepts it: Module 27 `{ start: { surah, ayah? }, unit, amount }` for memorization; Module 28 `{ unit, surah?, start, amount }` or `{ fromSurah, toSurah }` for revision. 0.89.0: NO direction is needed: the group\'s progression is used (a sent `direction` is ignored); BACKWARD = the order of the surahs, each surah read forward (e.g. البقرة 280 + 10 ayahs = البقرة 280-286 then الفاتحة 1-3). Validated by Modules 22 / 27 / 28.' });
 const recordItem = s.object({ studentId: s.uuid({ example: STUDENT_ID }), range: freeRange }, ['studentId', 'range']);
 const assignmentItem = s.object({ studentId: s.uuid({ nullable: true, example: STUDENT_ID, description: 'Required for an INDIVIDUAL group; absent for a GROUP-mode group (one shared assignment).' }), range: freeRange }, ['range']);
 

@@ -1627,7 +1627,7 @@ FORWARD
 BACKWARD
 ```
 
-Changing progression affects new assignments only.
+Changing progression affects new assignments only. (0.89.0: the progression is the ORDER OF THE SURAHS; see the 0.89.0 amendment before §89.)
 
 Historical assignments retain their original direction.
 
@@ -3585,6 +3585,8 @@ Use serializers / DTO mapping.
 **Approved amendment (0.88.0, owner decision of 2026-12-14): the Parent comes with the Student.** There is no separate Parent registration. The School Manager registers a Student with the Student's FOUR-part name (a compound name is one part, see 0.87.0), the National ID, the gender and the Parent's phone, plus optionally the join date and the village of a new Parent. The Parent's three-part name is the last three parts of the Student's name. If an account with that phone exists, it must have the same three-part name (otherwise the registration is refused), be active and belong to the school's organization; it is linked to the school if it is not yet. If the Parent already has a child with the same first name (any school, any status), the registration is refused. If no account has that phone, the Parent's account (initial password and mandatory first-login change, as before), the Parent and the school link are created. Everything happens in one step: if any check fails, nothing is created. Correcting a Student's name and the Excel import keep their existing rules.
 
 **Approved amendment (0.88.2, owner decision of 2026-12-14): the Excel import follows the Student registration rule.** §75 no longer has a Parent Full Name column: the Student Full Name is four parts and the Parent's three-part name is its last three parts. A Parent cannot receive two children with the same first name (in the file, or when the existing Parent already has such a child); those rows are conflicts and cannot be imported. A file made from the old template still imports, its Parent name column ignored with a warning.
+
+**Approved amendment (0.89.0, owner decision of 2026-12-15): the meaning of the progression (§42, §47).** FORWARD / BACKWARD is the ORDER OF THE SURAHS, never of the ayahs: inside a surah the reading always goes from the start ayah toward the surah's end. In a BACKWARD group, when the amount is not finished at the end of the surah, the rest is taken from the START of the previous surah (البقرة from ayah 280, 10 ayahs = البقرة 280-286 then الفاتحة 1-3); in a FORWARD group it continues at the start of the next surah, as before. Ayahs, lines, pages and quarters are all counted this way (the part of a page or quarter inside a surah counts as one). A surah given without an ayah starts at its first ayah. The direction of every memorization and revision range is the GROUP's progression, not a choice of the Teacher. Ranges saved before this change keep their original ayahs.
 
 * * *
 

@@ -103,3 +103,6 @@ IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-14): `POST /parents` removed;
 
 ## 0.88.2 addendum: Excel import follows the Student registration rule
 IMPLEMENTED, UNVERIFIED: no Parent name column; four-part Student name (Parent = last three parts); same-name children are conflicts. Module 36 (+ Module 19 public exports); no migration. Details: `docs/PROJECT-CHANGELOG.md` 0.88.2.
+
+## 0.89.0 addendum: BACKWARD = order of the surahs; direction from the group
+IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-15): Module 22 BACKWARD reads each surah forward and continues at the start of the previous surah; memorization / revision ranges take the group's progression. Modules 22, 27, 28, 32, 42 (docs); no migration. Details: `docs/PROJECT-CHANGELOG.md` 0.89.0.

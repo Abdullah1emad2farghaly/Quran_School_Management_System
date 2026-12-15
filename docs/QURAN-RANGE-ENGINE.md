@@ -68,3 +68,11 @@ The shape of the request is validated **before** any Quran data is read. If no d
 
 ## Not verified here
 The unit and database tests use the synthetic structure (real Hafs ayah counts, placeholder text, synthetic line/page layout). Results on the real KFGQPC layout (real line-to-ayah mapping) follow the same code but were not run in the build environment.
+
+## BACKWARD = the order of the surahs (0.89.0, owner decision of 2026-12-15)
+- **Meaning.** The direction is the ORDER OF THE SURAHS, never of the ayahs. FORWARD is unchanged. BACKWARD reads the start surah forward from the start ayah to the surah's end; what is left of the amount continues from the FIRST ayah of the PREVIOUS surah, and so on. Example: البقرة 280 + 10 ayahs BACKWARD = البقرة 280-286, then الفاتحة 1-3.
+- **Start.** A surah-only start is the surah's FIRST ayah in both directions.
+- **Units (BACKWARD).** Every unit is counted inside each surah: AYAHS; SURAHS (whole surahs, the start surah first); PAGES and QUARTERS (the part of a page / quarter that belongs to the surah counts as one, ending with the ayah on the last line of the final page / the last ayah of the final quarter, inside the surah); LINES (the surah's TEXT lines from the start ayah's first line, rounded out to the whole ayah, inside the surah).
+- **Result.** `segments` are in READING order (surahs descending going BACKWARD); `first` / `last` / `end` are the first and last ayah READ; totals add up per segment (a page shared by two surahs counts in each). Past الفاتحة: `QURAN_RANGE_EXCEEDS_QURAN`.
+- **Who decides the direction.** The GROUP's progression (Module 20) for every memorization and revision range (Modules 27, 28, 42); a `direction` sent with a range is ignored. Revision PAGES / QUARTERS start at the first ayah of the page / quarter in both directions; `{ fromSurah, toSurah }` keeps its own order.
+- **History.** Stored ranges are snapshots: assignments and records saved before 0.89.0 keep the ayahs they were calculated with (Master Specification §42). Comparing a record with its assignment compares the ayahs, whatever their order.

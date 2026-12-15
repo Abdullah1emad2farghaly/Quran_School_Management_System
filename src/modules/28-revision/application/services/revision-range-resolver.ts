@@ -17,8 +17,10 @@ const isDirection = (v: unknown): v is RangeDirection => v === 'FORWARD' || v ==
  *  A. START_UNIT_AMOUNT `{ unit, surah?, start, amount, direction }`: the meaning of `start` depends on the unit.
  *       AYAHS    `start` = the ayah number inside `surah` (surah is required)        -> anchor { surah, ayah: start }
  *       SURAHS   `start` = the surah number in Mushaf order (no surah field)          -> anchor { surah: start }   (the engine counts whole surahs)
- *       PAGES    `start` = the Mushaf page number (no surah field)                     -> anchor = the first ayah that BEGINS on that page (FORWARD) / the last ayah that ENDS on it (BACKWARD)
- *       QUARTERS `start` = the quarter number 1..240 (no surah field)                  -> anchor = the first ayah of that quarter (FORWARD) / its last ayah (BACKWARD)
+ *       PAGES    `start` = the Mushaf page number (no surah field)                     -> anchor = the first ayah that BEGINS on that page
+ *       QUARTERS `start` = the quarter number 1..240 (no surah field)                  -> anchor = the first ayah of that quarter
+ *     (0.89.0: the same anchor in both directions, because every surah is read forward; BACKWARD only changes the ORDER of the surahs, Module 22.)
+ *     0.89.0: the direction is the GROUP's progression, passed by the service; a `direction` in the input is then ignored.
  *  B. FROM_SURAH_TO_SURAH `{ fromSurah, toSurah }`: complete surahs, both ends included -> unit SURAHS, start = fromSurah, amount = |to - from| + 1, FORWARD when from <= to, else BACKWARD.
  * The anchor of a page or quarter is chosen so that Module 22's rule "the unit that contains the anchor is the first one counted" counts exactly the page/quarter that was asked
  * for (an ayah that starts on the previous page and runs into the requested one is therefore not the anchor; the official edition never lets an ayah cross a page).
@@ -26,8 +28,13 @@ const isDirection = (v: unknown): v is RangeDirection => v === 'FORWARD' || v ==
 export class RevisionRangeResolver {
   constructor(private readonly deps: RevisionRangeResolverDeps) {}
 
-  async resolve(input: unknown): Promise<RevisionRange> {
-    const parsed = this.parse(input);
+  /** `direction`: the group's progression (0.89.0); it replaces whatever direction the input carries (the FROM_SURAH_TO_SURAH form keeps its own). */
+  async resolve(input: unknown, direction?: RangeDirection): Promise<RevisionRange> {
+    const r = typeof input === 'object' && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>) : undefined;
+    // Only the START_UNIT_AMOUNT form takes the group's direction; an empty or FROM_SURAH_TO_SURAH input is left as it is (its own errors stay the same).
+    const startForm = r !== undefined && r.fromSurah === undefined && r.toSurah === undefined && (r.unit !== undefined || r.start !== undefined || r.amount !== undefined || r.surah !== undefined);
+    const raw = direction !== undefined && startForm ? { ...r, direction } : input;
+    const parsed = this.parse(raw);
     const request = await this.toEngineRequest(parsed);
     return toRevisionRange(parsed, await this.deps.engine.calculate(request));
   }
@@ -67,41 +74,28 @@ export class RevisionRangeResolver {
     const common = { unit: input.unit, amount: input.amount, direction: input.direction } as const;
     if (input.unit === 'AYAHS') return { ...common, start: { surah: input.surah as number, ayah: input.start } };
     if (input.unit === 'SURAHS') return { ...common, start: { surah: input.start } };
-    if (input.unit === 'PAGES') return { ...common, start: await this.pageAnchor(input.start, input.direction) };
-    return { ...common, start: await this.quarterAnchor(input.start, input.direction) };
+    if (input.unit === 'PAGES') return { ...common, start: await this.pageAnchor(input.start) };
+    return { ...common, start: await this.quarterAnchor(input.start) };
   }
 
-  /** FORWARD: the first ayah that BEGINS on the page. BACKWARD: the last ayah that ENDS on it. */
-  private async pageAnchor(page: number, direction: RangeDirection): Promise<{ surah: number; ayah: number }> {
+  /** The first ayah that BEGINS on the page (0.89.0: both directions). */
+  private async pageAnchor(page: number): Promise<{ surah: number; ayah: number }> {
     const { quran } = this.deps;
     const found = await quran.getPage(page);
     if (!found) throw rangeError('QURAN_RANGE_START_INVALID');
-    const edge = direction === 'FORWARD' ? found.firstAyah : found.lastAyah;
-    const ayah = await quran.getAyah(edge.surah, edge.ayah);
+    const ayah = await quran.getAyah(found.firstAyah.surah, found.firstAyah.ayah);
     if (!ayah) throw rangeError('QURAN_RANGE_START_INVALID');
-    if (direction === 'FORWARD' ? ayah.firstPage >= page : ayah.lastPage <= page) return { surah: ayah.surah, ayah: ayah.ayah };
-    // The edge ayah runs across the page boundary: the anchor is the neighbouring ayah that really begins (ends) on the requested page.
-    const neighbour = await quran.getAyahByGlobalPosition(ayah.globalPosition + (direction === 'FORWARD' ? 1 : -1));
-    if (!neighbour || (direction === 'FORWARD' ? neighbour.firstPage !== page : neighbour.lastPage !== page)) throw rangeError('QURAN_RANGE_START_INVALID');
+    if (ayah.firstPage >= page) return { surah: ayah.surah, ayah: ayah.ayah };
+    // The first ayah runs across the page boundary: the anchor is the next ayah, which really begins on the requested page.
+    const neighbour = await quran.getAyahByGlobalPosition(ayah.globalPosition + 1);
+    if (!neighbour || neighbour.firstPage !== page) throw rangeError('QURAN_RANGE_START_INVALID');
     return { surah: neighbour.surah, ayah: neighbour.ayah };
   }
 
-  /** FORWARD: the first ayah of the quarter. BACKWARD: its last ayah (the ayah before the next quarter starts, or the last ayah of the Quran for the last quarter). */
-  private async quarterAnchor(quarter: number, direction: RangeDirection): Promise<{ surah: number; ayah: number }> {
-    const { quran } = this.deps;
-    const quarters = await quran.listQuarters();
-    const found = quarters.find((q) => q.quarter === quarter);
+  /** The first ayah of the quarter (0.89.0: both directions). */
+  private async quarterAnchor(quarter: number): Promise<{ surah: number; ayah: number }> {
+    const found = (await this.deps.quran.listQuarters()).find((q) => q.quarter === quarter);
     if (!found) throw rangeError('QURAN_RANGE_START_INVALID');
-    if (direction === 'FORWARD') return { surah: found.start.surah, ayah: found.start.ayah };
-    const next = quarters.find((q) => q.quarter === quarter + 1);
-    if (next) {
-      const last = await quran.getAyahByGlobalPosition(next.start.globalPosition - 1);
-      if (!last) throw rangeError('QURAN_RANGE_START_INVALID');
-      return { surah: last.surah, ayah: last.ayah };
-    }
-    const surahs = await quran.listSurahs();
-    const lastSurah = surahs[surahs.length - 1];
-    if (!lastSurah) throw rangeError('QURAN_RANGE_START_INVALID');
-    return { surah: lastSurah.number, ayah: lastSurah.ayahCount };
+    return { surah: found.start.surah, ayah: found.start.ayah };
   }
 }

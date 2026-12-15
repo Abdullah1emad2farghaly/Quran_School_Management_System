@@ -26,7 +26,7 @@ const session = (id: string, day: number, status: string): FakeSession => ({
 export const range = (surah: number, ayah: number, amount: number, direction: 'FORWARD' | 'BACKWARD' = 'FORWARD') => ({ unit: 'AYAHS', surah, start: ayah, amount, direction });
 
 /** RevisionService over in-memory pieces. Smart Guard is a recording fake (its own rules are tested in Module 25). `clock.set(...)` moves time. Events are collected. */
-export function createRevisionFakes(opts: { learningMode?: 'GROUP' | 'INDIVIDUAL' } = {}) {
+export function createRevisionFakes(opts: { learningMode?: 'GROUP' | 'INDIVIDUAL'; progression?: 'FORWARD' | 'BACKWARD' } = {}) {
   const clock = new FixedClock(at(2, 16));
   clock.set(new Date(Date.UTC(2026, 10, 2, 16, 30, 0)));
   const repo = new InMemoryRevisionRepository();
@@ -54,7 +54,7 @@ export function createRevisionFakes(opts: { learningMode?: 'GROUP' | 'INDIVIDUAL
     },
     teachers: { findByUserId: async (userId: string) => [TEACHER, OTHER_TEACHER].filter((t) => t.userId === userId).map((t) => ({ id: t.teacherId }))[0] as never },
     groups: {
-      getGroup: async () => ({ id: 'group-1', learningMode: state.learningMode }) as never,
+      getGroup: async () => ({ id: 'group-1', learningMode: state.learningMode, progression: opts.progression ?? 'FORWARD' }) as never,
       listAssignmentHistoryOfStudent: async (studentId: string) => (assigned.get(studentId) ?? []).map((groupId) => ({ groupId, unassignedAt: null })) as never,
     },
     schools: { isSchoolManager: async (userId: string, schoolId: string) => managers.has(`${userId}:${schoolId}`) },

@@ -15,7 +15,7 @@ const reject = (input: unknown, code: string) => expect(resolver().resolve(input
 describe('Form A, AYAHS: start = the ayah number inside the required surah', () => {
   it('counts ayahs from that ayah, forward and backward (and may cross surahs)', async () => {
     expect(await segs({ unit: 'AYAHS', surah: 2, start: 2, amount: 3, direction: 'FORWARD' })).toEqual([[2, 2, 4]]);
-    expect(await segs({ unit: 'AYAHS', surah: 2, start: 4, amount: 3, direction: 'BACKWARD' })).toEqual([[2, 2, 4]]);
+    expect(await segs({ unit: 'AYAHS', surah: 2, start: 4, amount: 3, direction: 'BACKWARD' })).toEqual([[2, 4, 6]]); // 0.89.0: inside a surah BACKWARD reads forward
     expect(await segs({ unit: 'AYAHS', surah: 2, start: 5, amount: 3, direction: 'FORWARD' })).toEqual([[2, 5, 6], [3, 1, 1]]);
   });
   it('the surah is required, and an ayah that does not exist is refused by Module 22', async () => {
@@ -33,7 +33,7 @@ describe('Form A, AYAHS: start = the ayah number inside the required surah', () 
 describe('Form A, SURAHS: start = the surah number in Mushaf order (no separate surah)', () => {
   it('counts complete surahs forward and backward', async () => {
     expect(await segs({ unit: 'SURAHS', start: 2, amount: 2, direction: 'FORWARD' })).toEqual([[2, 1, 6], [3, 1, 4]]);
-    expect(await segs({ unit: 'SURAHS', start: 3, amount: 2, direction: 'BACKWARD' })).toEqual([[2, 1, 6], [3, 1, 4]]);
+    expect(await segs({ unit: 'SURAHS', start: 3, amount: 2, direction: 'BACKWARD' })).toEqual([[3, 1, 4], [2, 1, 6]]); // 0.89.0: reading order
   });
   it('a separate surah is not allowed, and a surah that does not exist is refused', async () => {
     await reject({ unit: 'SURAHS', surah: 2, start: 2, amount: 1, direction: 'FORWARD' }, 'REVISION_SURAH_NOT_ALLOWED');
@@ -52,11 +52,11 @@ describe('Form A, PAGES: start = the Mushaf page number (no separate surah)', ()
     expect(await segs({ unit: 'PAGES', start: 3, amount: 1, direction: 'FORWARD' })).toEqual([[2, 6, 6], [3, 1, 1]]);
     expect((await resolver().resolve({ unit: 'PAGES', start: 3, amount: 1, direction: 'FORWARD' })).request.start).toEqual({ surah: 2, ayah: 6 });
   });
-  it('backward from a page ends at the last ayah that ENDS on it', async () => {
+  it('0.89.0: backward from a page also starts at the first ayah that BEGINS on it (every surah is read forward)', async () => {
     expect(await segs({ unit: 'PAGES', start: 1, amount: 1, direction: 'BACKWARD' })).toEqual([[1, 1, 3]]);
-    // page 2's last text line is g8 which runs on to page 3, so the anchor is g7 (2:4) and one page backward starts where page 2 starts (2:1).
-    expect((await resolver().resolve({ unit: 'PAGES', start: 2, amount: 1, direction: 'BACKWARD' })).request.start).toEqual({ surah: 2, ayah: 4 });
-    expect(await segs({ unit: 'PAGES', start: 2, amount: 1, direction: 'BACKWARD' })).toEqual([[2, 1, 4]]);
+    expect((await resolver().resolve({ unit: 'PAGES', start: 2, amount: 1, direction: 'BACKWARD' })).request.start).toEqual({ surah: 2, ayah: 1 });
+    expect(await segs({ unit: 'PAGES', start: 2, amount: 1, direction: 'BACKWARD' })).toEqual([[2, 1, 5]]);
+    expect(await segs({ unit: 'PAGES', start: 2, amount: 3, direction: 'BACKWARD' })).toEqual([[2, 1, 6], [1, 1, 3]]); // surah 2 spans pages 2-3, then surah 1
   });
   it('several pages, and a page that does not exist or goes past the Quran', async () => {
     expect(await segs({ unit: 'PAGES', start: 1, amount: 2, direction: 'FORWARD' })).toEqual([[1, 1, 3], [2, 1, 5]]);
@@ -73,10 +73,11 @@ describe('Form A, QUARTERS: start = the quarter number (no separate surah)', () 
     expect(await segs({ unit: 'QUARTERS', start: 3, amount: 1, direction: 'FORWARD' })).toEqual([[3, 1, 3]]);
     expect(await segs({ unit: 'QUARTERS', start: 3, amount: 2, direction: 'FORWARD' })).toEqual([[3, 1, 4], [4, 1, 2]]);
   });
-  it('backward from a quarter ends at its last ayah (the ayah before the next quarter, or the last ayah of the Quran for the last quarter)', async () => {
+  it('0.89.0: backward from a quarter starts at its first ayah and stays inside the surah', async () => {
     expect(await segs({ unit: 'QUARTERS', start: 3, amount: 1, direction: 'BACKWARD' })).toEqual([[3, 1, 3]]);
-    expect(await segs({ unit: 'QUARTERS', start: 4, amount: 1, direction: 'BACKWARD' })).toEqual([[3, 4, 4], [4, 1, 2]]);
-    expect((await resolver().resolve({ unit: 'QUARTERS', start: 3, amount: 1, direction: 'BACKWARD' })).request.start).toEqual({ surah: 3, ayah: 3 });
+    expect(await segs({ unit: 'QUARTERS', start: 4, amount: 1, direction: 'BACKWARD' })).toEqual([[3, 4, 4]]); // Q4's part of surah 3
+    expect(await segs({ unit: 'QUARTERS', start: 4, amount: 2, direction: 'BACKWARD' })).toEqual([[3, 4, 4], [2, 1, 1]]); // then surah 2 from its first ayah (Q1)
+    expect((await resolver().resolve({ unit: 'QUARTERS', start: 3, amount: 1, direction: 'BACKWARD' })).request.start).toEqual({ surah: 3, ayah: 1 });
   });
   it('a quarter that does not exist, a separate surah, or too many quarters are refused', async () => {
     await reject({ unit: 'QUARTERS', start: 5, amount: 1, direction: 'FORWARD' }, 'QURAN_RANGE_START_INVALID');
@@ -95,7 +96,7 @@ describe('Form B: From Surah X to Surah Y (complete surahs, both ends included)'
   it('supports the backward direction (X after Y) and a single surah (X = Y)', async () => {
     const backward = await resolver().resolve({ fromSurah: 4, toSurah: 2 });
     expect(backward.request).toEqual({ start: { surah: 4, ayah: null }, unit: 'SURAHS', amount: 3, direction: 'BACKWARD' });
-    expect(backward.segments.map((x) => [x.surah, x.firstAyah, x.lastAyah])).toEqual([[2, 1, 6], [3, 1, 4], [4, 1, 2]]); // always in Quran order
+    expect(backward.segments.map((x) => [x.surah, x.firstAyah, x.lastAyah])).toEqual([[4, 1, 2], [3, 1, 4], [2, 1, 6]]); // 0.89.0: in reading order
     expect(await segs({ fromSurah: 3, toSurah: 3 })).toEqual([[3, 1, 4]]);
   });
   it('the same ayahs as the equivalent Start + Unit + Amount range (so evaluation against an assignment works across forms)', async () => {

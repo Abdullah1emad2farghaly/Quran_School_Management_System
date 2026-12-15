@@ -34,11 +34,11 @@ export function toMemorizationRange(result: QuranRangeResult): MemorizationRange
 
 /** Two ranges are the SAME when they cover exactly the same ayahs (whatever unit or direction produced them). */
 export function sameQuranRange(a: MemorizationRange, b: MemorizationRange): boolean {
-  if (a.segments.length !== b.segments.length) return false;
-  return a.segments.every((s, i) => {
-    const o = b.segments[i] as RangeSegment;
-    return s.surah === o.surah && s.firstAyah === o.firstAyah && s.lastAyah === o.lastAyah;
-  });
+  // 0.89.0: compared as SETS of per-surah parts (a BACKWARD range lists its surahs in reading order).
+  const key = (s: { readonly surah: number; readonly firstAyah: number; readonly lastAyah: number }) => `${s.surah}:${s.firstAyah}-${s.lastAyah}`;
+  const left = [...a.segments].map(key).sort();
+  const right = [...b.segments].map(key).sort();
+  return left.length === right.length && left.every((k, i) => k === right[i]);
 }
 
 export const ASSIGNMENT_STATUSES = ['ACTIVE', 'CANCELLED'] as const;

@@ -16,7 +16,7 @@ const WHEN = '2026-11-02T16:05:00.000Z';
 const REFERENCE = 'docs/AUTHORIZATION-MATRIX.md (Memorization 27); docs/MEMORIZATION.md; Master Specification sections 48 and 63';
 
 const rangeExample = { request: { start: { surah: 2, ayah: 1 }, unit: 'AYAHS', amount: 5, direction: 'FORWARD' }, first: { surah: 2, ayah: 1 }, last: { surah: 2, ayah: 5 }, segments: [{ surah: 2, firstAyah: 1, lastAyah: 5 }], ayahCount: 5 };
-const requestExample = { start: { surah: 2, ayah: 1 }, unit: 'AYAHS', amount: 5, direction: 'FORWARD' };
+const requestExample = { start: { surah: 2, ayah: 1 }, unit: 'AYAHS', amount: 5 };
 
 const ayahRef = s.object({ surah: s.integer({ example: 2 }), ayah: s.integer({ example: 1 }) }, ['surah', 'ayah']);
 const rangeSchema = s.object(
@@ -101,9 +101,9 @@ const GPS_DOC = s.object(
   { description: 'The Teacher\'s GPS reading. REQUIRED by Smart Guard: none gives 400 SMART_GUARD_GPS_REQUIRED, an invalid one 400 SMART_GUARD_GPS_INVALID (not enforced by the schema so that those codes are returned). Within 50 m of the school and accurate to 20 m or better. No fallback exists.' },
 );
 const rangeField = s.object(
-  { start: s.object({ surah: s.integer({ example: 2 }), ayah: s.integer({ nullable: true, example: 1 }) }, ['surah']), unit: s.string({ enum: ['SURAHS', 'AYAHS', 'QUARTERS', 'PAGES', 'LINES'], example: 'AYAHS' }), amount: s.integer({ minimum: 1, example: 5 }), direction: s.string({ enum: ['FORWARD', 'BACKWARD'], example: 'FORWARD' }) },
-  ['start', 'unit', 'amount', 'direction'],
-  { description: 'Validated and calculated by Module 22 (Quran Range Engine): QURAN_RANGE_* errors are returned for an invalid range.' },
+  { start: s.object({ surah: s.integer({ example: 2 }), ayah: s.integer({ nullable: true, example: 1 }) }, ['surah']), unit: s.string({ enum: ['SURAHS', 'AYAHS', 'QUARTERS', 'PAGES', 'LINES'], example: 'AYAHS' }), amount: s.integer({ minimum: 1, example: 5 }), direction: s.string({ enum: ['FORWARD', 'BACKWARD'], example: 'FORWARD', description: '0.89.0: OPTIONAL and IGNORED: the GROUP\'s progression is used (BACKWARD = the order of the surahs: the start surah is read to its end, then the previous surah from its first ayah).' }) },
+  ['start', 'unit', 'amount'],
+  { description: 'Validated and calculated by Module 22 (Quran Range Engine): QURAN_RANGE_* errors are returned for an invalid range. 0.89.0: the direction is the group\'s progression; a surah-only start begins at the surah\'s first ayah.' },
 );
 
 const assignmentParam = { id: { description: 'The assignment id.', example: ASSIGNMENT_ID, schema: s.uuid() } };

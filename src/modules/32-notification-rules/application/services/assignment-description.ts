@@ -21,7 +21,7 @@ export interface RangeDescription {
 const DASH = '–';
 const between = (a: number, b: number): string => (a === b ? String(a) : `${a}${DASH}${b}`);
 
-/** `البقرة 2:5 → 2:10` (one surah) or `الفاتحة 1:6 → البقرة 2:5` (several). */
+/** `البقرة 2:5 → 2:10` (one surah) or `الفاتحة 1:6 → البقرة 2:5` (several; 0.89.0 BACKWARD: `البقرة 2:280 → الفاتحة 1:3`, first ayah read → last ayah read). */
 export async function spanOf(range: RangeSnapshot, quran: QuranDirectory): Promise<string> {
   const first = await quran.surahName(range.first.surah);
   const head = `${first} ${range.first.surah}:${range.first.ayah}`;
@@ -36,9 +36,12 @@ export async function describeRange(range: RangeSnapshot, quran: QuranDirectory)
     const firstName = await quran.surahName(range.first.surah);
     const surahs =
       range.first.surah === range.last.surah ? `${firstName} (${range.first.surah})` : `${firstName} (${range.first.surah}) → ${await quran.surahName(range.last.surah)} (${range.last.surah})`;
-    return { shape: 'SURAHS', params: { ...base, surahs, surahCount: range.last.surah - range.first.surah + 1 } };
+    return { shape: 'SURAHS', params: { ...base, surahs, surahCount: Math.abs(range.last.surah - range.first.surah) + 1 } };
   }
-  if (range.unit === 'PAGES' || range.unit === 'QUARTERS' || range.unit === 'LINES') {
+  // 0.89.0: a BACKWARD range that continues into an EARLIER surah (e.g. البقرة 280-286 then الفاتحة 1-3) is not one page / quarter span: it is told by its
+  // exact ayah span (first ayah read -> last ayah read), never as a misleading page or quarter interval.
+  const splitBackward = range.first.surah > range.last.surah;
+  if (!splitBackward && (range.unit === 'PAGES' || range.unit === 'QUARTERS' || range.unit === 'LINES')) {
     const [from, to] = await Promise.all([quran.ayahLocation(range.first.surah, range.first.ayah), quran.ayahLocation(range.last.surah, range.last.ayah)]);
     if (from && to) {
       const pages = between(from.firstPage, to.lastPage);

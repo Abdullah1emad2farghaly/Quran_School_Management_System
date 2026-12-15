@@ -96,11 +96,13 @@ describe('QuranRangeEngine over the real database', () => {
       }
       expect(compared).toBe(5 * 2 * 10 * 4);
 
-      // the approved examples, on the real database
+      // the approved examples, on the real database (0.89.0: BACKWARD = the order of the surahs, each surah read forward)
+      const baqarah280 = await engine.calculate({ unit: 'AYAHS', direction: 'BACKWARD', amount: 10, start: { surah: 2, ayah: 280 } });
+      expect(baqarah280.segments.map((s) => `${s.surah}:${s.firstAyah}-${s.lastAyah}`)).toEqual(['2:280-286', '1:1-3']);
       const nas = await engine.calculate({ unit: 'AYAHS', direction: 'BACKWARD', amount: 10, start: { surah: 114 } });
-      expect(nas.segments.map((s) => `${s.surah}:${s.firstAyah}-${s.lastAyah}`)).toEqual(['113:2-5', '114:1-6']);
+      expect(nas.segments.map((s) => `${s.surah}:${s.firstAyah}-${s.lastAyah}`)).toEqual(['114:1-6', '113:1-4']);
       const surahs = await engine.calculate({ unit: 'SURAHS', direction: 'BACKWARD', amount: 3, start: { surah: 114 } });
-      expect(surahs.segments.map((s) => `${s.surah}:${s.firstAyah}-${s.lastAyah}`)).toEqual(['112:1-4', '113:1-5', '114:1-6']);
+      expect(surahs.segments.map((s) => `${s.surah}:${s.firstAyah}-${s.lastAyah}`)).toEqual(['114:1-6', '113:1-5', '112:1-4']);
       const baqarah = await engine.calculate({ unit: 'SURAHS', direction: 'FORWARD', amount: 1, start: { surah: 2, ayah: 255 } });
       expect(baqarah.segments).toEqual([{ surah: 2, firstAyah: 1, lastAyah: 286, ayahCount: 286, complete: true }]);
     });

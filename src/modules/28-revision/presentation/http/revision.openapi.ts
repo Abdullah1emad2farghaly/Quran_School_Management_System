@@ -18,7 +18,7 @@ const REFERENCE = 'docs/AUTHORIZATION-MATRIX.md (Revision 28); docs/REVISION.md;
 const inputExample = { form: 'START_UNIT_AMOUNT', unit: 'AYAHS', surah: 2, start: 1, amount: 5, direction: 'FORWARD' };
 const rangeExample = { input: inputExample, request: { start: { surah: 2, ayah: 1 }, unit: 'AYAHS', amount: 5, direction: 'FORWARD' }, first: { surah: 2, ayah: 1 }, last: { surah: 2, ayah: 5 }, segments: [{ surah: 2, firstAyah: 1, lastAyah: 5 }], ayahCount: 5 };
 /** Form A: the meaning of `start` depends on the unit. */
-const requestExample = { unit: 'AYAHS', surah: 2, start: 1, amount: 5, direction: 'FORWARD' };
+const requestExample = { unit: 'AYAHS', surah: 2, start: 1, amount: 5 };
 /** Form B: complete surahs, both ends included. */
 
 const ayahRef = s.object({ surah: s.integer({ example: 2 }), ayah: s.integer({ example: 1 }) }, ['surah', 'ayah']);
@@ -124,12 +124,12 @@ const rangeField = s.object(
     surah: s.integer({ example: 2, description: 'Form A, AYAHS only (required then): the surah the start ayah belongs to. Not allowed with the other units.' }),
     start: s.integer({ example: 1, description: 'Form A. AYAHS: the ayah number inside `surah`. PAGES: the Mushaf page number. QUARTERS: the quarter number (1-240). SURAHS: the surah number in Mushaf order.' }),
     amount: s.integer({ minimum: 1, example: 5, description: 'Form A: how many units.' }),
-    direction: s.string({ enum: ['FORWARD', 'BACKWARD'], example: 'FORWARD', description: 'Form A.' }),
+    direction: s.string({ enum: ['FORWARD', 'BACKWARD'], example: 'FORWARD', description: 'Form A. 0.89.0: OPTIONAL and IGNORED: the GROUP\'s progression is used (BACKWARD = the order of the surahs: the start surah is read to its end, then the previous surah from its first ayah). PAGES / QUARTERS start at the first ayah of the page / quarter in both directions.' }),
     fromSurah: s.integer({ example: 2, description: 'Form B: the first surah.' }),
     toSurah: s.integer({ example: 4, description: 'Form B: the last surah; complete surahs, both ends included (FORWARD when fromSurah <= toSurah, BACKWARD otherwise).' }),
   },
   [],
-  { description: 'EXACTLY ONE of two forms. A: `{ unit, start, amount, direction }` (+ `surah` for AYAHS). B: `{ fromSurah, toSurah }`. The parts and values are validated by this module and by Module 22 (Quran Range Engine): REVISION_RANGE_FORM_INVALID, REVISION_UNIT_NOT_SUPPORTED, REVISION_SURAH_REQUIRED, REVISION_SURAH_NOT_ALLOWED and QURAN_RANGE_* errors are returned for an invalid range.' },
+  { description: 'EXACTLY ONE of two forms. A: `{ unit, start, amount }` (+ `surah` for AYAHS; 0.89.0: the direction is the group\'s progression). B: `{ fromSurah, toSurah }`. The parts and values are validated by this module and by Module 22 (Quran Range Engine): REVISION_RANGE_FORM_INVALID, REVISION_UNIT_NOT_SUPPORTED, REVISION_SURAH_REQUIRED, REVISION_SURAH_NOT_ALLOWED and QURAN_RANGE_* errors are returned for an invalid range.' },
 );
 
 const assignmentParam = { id: { description: 'The assignment id.', example: ASSIGNMENT_ID, schema: s.uuid() } };

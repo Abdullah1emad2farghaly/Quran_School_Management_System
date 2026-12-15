@@ -28,12 +28,13 @@ const fakeEngine = {
     const surah = req.start?.surah;
     const ayah = req.start?.ayah;
     if (typeof surah !== 'number' || typeof ayah !== 'number' || req.unit !== 'AYAHS' || typeof req.amount !== 'number' || req.amount < 1) throw new AppError('QURAN_RANGE_START_INVALID', 'VALIDATION');
-    const firstAyah = req.direction === 'BACKWARD' ? ayah - req.amount + 1 : ayah;
-    const lastAyah = req.direction === 'BACKWARD' ? ayah : ayah + req.amount - 1;
+    // 0.89.0: BACKWARD is the order of the SURAHS; inside one surah (all this fake supports) both directions read forward.
+    const firstAyah = ayah;
+    const lastAyah = ayah + req.amount - 1;
     if (firstAyah < 1 || lastAyah > 286) throw new AppError('QURAN_RANGE_EXCEEDS_QURAN', 'BUSINESS_RULE');
     const ref = (a: number) => ({ surah, ayah: a, globalPosition: a });
     return {
-      request: { unit: req.unit, direction: req.direction, amount: req.amount, start: { surah, ayah } }, start: ref(ayah), end: ref(req.direction === 'BACKWARD' ? firstAyah : lastAyah),
+      request: { unit: req.unit, direction: req.direction, amount: req.amount, start: { surah, ayah } }, start: ref(ayah), end: ref(lastAyah),
       first: ref(firstAyah), last: ref(lastAyah), segments: [{ surah, firstAyah, lastAyah, ayahCount: req.amount, complete: false }],
       totals: { ayahs: req.amount, surahs: 1, pages: 1, textLines: req.amount },
     } as never;
@@ -41,7 +42,7 @@ const fakeEngine = {
 };
 
 /** MemorizationService over in-memory pieces. Smart Guard is a recording fake (its own rules are tested in Module 25). `clock.set(...)` moves time. Events are collected. */
-export function createMemorizationFakes(opts: { learningMode?: 'GROUP' | 'INDIVIDUAL' } = {}) {
+export function createMemorizationFakes(opts: { learningMode?: 'GROUP' | 'INDIVIDUAL'; progression?: 'FORWARD' | 'BACKWARD' } = {}) {
   const clock = new FixedClock(at(2, 16));
   clock.set(new Date(Date.UTC(2026, 10, 2, 16, 30, 0)));
   const repo = new InMemoryMemorizationRepository();
@@ -69,7 +70,7 @@ export function createMemorizationFakes(opts: { learningMode?: 'GROUP' | 'INDIVI
     },
     teachers: { findByUserId: async (userId: string) => [TEACHER, OTHER_TEACHER].filter((t) => t.userId === userId).map((t) => ({ id: t.teacherId }))[0] as never },
     groups: {
-      getGroup: async () => ({ id: 'group-1', learningMode: state.learningMode }) as never,
+      getGroup: async () => ({ id: 'group-1', learningMode: state.learningMode, progression: opts.progression ?? 'FORWARD' }) as never,
       listAssignmentHistoryOfStudent: async (studentId: string) => (assigned.get(studentId) ?? []).map((groupId) => ({ groupId, unassignedAt: null })) as never,
     },
     schools: { isSchoolManager: async (userId: string, schoolId: string) => managers.has(`${userId}:${schoolId}`) },

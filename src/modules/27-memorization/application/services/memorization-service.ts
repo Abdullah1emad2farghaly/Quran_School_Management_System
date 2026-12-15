@@ -3,7 +3,7 @@ import type { OutboxService } from '../../../06-domain-events-outbox/public';
 import type { SchoolLookup } from '../../../16-schools/public';
 import type { TeacherLookup } from '../../../18-teachers/public';
 import type { GroupService } from '../../../20-groups/public';
-import type { QuranRangeEngine } from '../../../22-quran-range-engine/public';
+import type { QuranRangeEngine, RangeDirection } from '../../../22-quran-range-engine/public';
 import { actingTeacherOf, type ClassSessionDto, type ClassSessionService } from '../../../24-sessions/public';
 import { POST_SESSION_WINDOW_MINUTES, smartGuardError, type SmartGuard } from '../../../25-smart-guard/public';
 import { MemorizationAssignment, subjectKeyOf } from '../../domain/entities/memorization-assignment';
@@ -112,7 +112,7 @@ export class MemorizationService {
     const group = await this.groups.getGroup(session.groupId);
     const studentId = this.parseSubject(group.learningMode, input.studentId);
     if (studentId !== null) await this.assertCurrentlyAssigned(session.groupId, [studentId]);
-    const range = await this.calculate(input.range);
+    const range = await this.calculate(input.range, group.progression);
     return this.unitOfWork.run(async (tx) => {
       const locked = await this.repo.lockAssignmentsDefinedInSession(session.id, tx);
       if (locked.some((a) => a.snapshot.status === 'ACTIVE' && a.snapshot.studentId === studentId)) throw memorizationError('MEMORIZATION_ASSIGNMENT_ALREADY_DEFINED');
@@ -128,7 +128,10 @@ export class MemorizationService {
 
   /** Changes the range of an assignment, while its defining session is still in progress. */
   async modifyAssignment(assignmentId: string, userId: string, input: { readonly range: unknown }): Promise<AssignmentDto> {
-    const range = await this.calculate(input.range);
+    // 0.89.0: the range takes the direction of the assignment's group.
+    const found = await this.repo.findAssignment(assignmentId);
+    if (!found) throw memorizationError('MEMORIZATION_ASSIGNMENT_NOT_FOUND');
+    const range = await this.calculate(input.range, (await this.groups.getGroup(found.snapshot.groupId)).progression);
     return this.changeAssignment(assignmentId, userId, async (assignment, session, tx) => {
       if (assignment.snapshot.studentId !== null) await this.assertRepeatRespected(session.id, assignment.snapshot.studentId, range, tx);
       const entry = assignment.modify({ range, actorUserId: userId, clock: this.clock });
@@ -173,7 +176,7 @@ export class MemorizationService {
     await this.assertCurrentlyAssigned(session.groupId, [...new Set(items.map((i) => i.studentId))]);
     const group = await this.groups.getGroup(session.groupId);
     const calculated: Array<{ studentId: string; range: MemorizationRange }> = [];
-    for (const item of items) calculated.push({ studentId: item.studentId, range: await this.calculate(item.range) });
+    for (const item of items) calculated.push({ studentId: item.studentId, range: await this.calculate(item.range, group.progression) });
 
     return this.unitOfWork.run(async (tx) => {
       const nextAssignments = await this.repo.lockAssignmentsDefinedInSession(session.id, tx);
@@ -208,8 +211,8 @@ export class MemorizationService {
     if (!found) throw memorizationError('MEMORIZATION_RECORD_NOT_FOUND');
     const session = await this.guard(found.snapshot.sessionId, userId, input.gps);
     this.assertCorrectionWindowOpen(session);
-    const range = await this.calculate(input.range);
     const group = await this.groups.getGroup(session.groupId);
+    const range = await this.calculate(input.range, group.progression);
     return this.unitOfWork.run(async (tx) => {
       const nextAssignments = await this.repo.lockAssignmentsDefinedInSession(session.id, tx);
       const record = await this.repo.lockRecord(recordId, tx);
@@ -369,9 +372,13 @@ export class MemorizationService {
     return studentId;
   }
 
-  private async calculate(range: unknown): Promise<MemorizationRange> {
+  /**
+   * 0.89.0 (owner decision of 2026-12-15): the direction is the GROUP's progression (FORWARD / BACKWARD = the order of the surahs, Module 22); a
+   * `direction` sent with the range is ignored. The stored range records the direction used.
+   */
+  private async calculate(range: unknown, direction: RangeDirection): Promise<MemorizationRange> {
     if (typeof range !== 'object' || range === null || Array.isArray(range)) throw memorizationError('MEMORIZATION_RANGE_REQUIRED');
-    return toMemorizationRange(await this.ranges.calculate(range as never));
+    return toMemorizationRange(await this.ranges.calculate({ ...(range as Record<string, unknown>), direction } as never));
   }
 
   private async requireSessionTeacher(userId: string, session: ClassSessionDto): Promise<string> {

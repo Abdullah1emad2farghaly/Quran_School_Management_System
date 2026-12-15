@@ -15,6 +15,7 @@ import {
 } from '../dto/revision-dto';
 import type { RevisionReportQuery, RevisionReportRow, RevisionRepository } from '../ports/revision-repository';
 import type { RevisionRangeResolver } from './revision-range-resolver';
+import type { RangeDirection } from '../../../22-quran-range-engine/public';
 
 export interface RevisionServiceDeps {
   readonly revision: RevisionRepository;
@@ -112,7 +113,7 @@ export class RevisionService {
     const group = await this.groups.getGroup(session.groupId);
     const studentId = this.parseSubject(group.learningMode, input.studentId);
     if (studentId !== null) await this.assertCurrentlyAssigned(session.groupId, [studentId]);
-    const range = await this.calculate(input.range);
+    const range = await this.calculate(input.range, group.progression);
     return this.unitOfWork.run(async (tx) => {
       const locked = await this.repo.lockAssignmentsDefinedInSession(session.id, tx);
       if (locked.some((a) => a.snapshot.status === 'ACTIVE' && a.snapshot.studentId === studentId)) throw revisionError('REVISION_ASSIGNMENT_ALREADY_DEFINED');
@@ -128,7 +129,10 @@ export class RevisionService {
 
   /** Changes the range of an assignment, while its defining session is still in progress. */
   async modifyAssignment(assignmentId: string, userId: string, input: { readonly range: unknown }): Promise<AssignmentDto> {
-    const range = await this.calculate(input.range);
+    // 0.89.0: the range takes the direction of the assignment's group.
+    const found = await this.repo.findAssignment(assignmentId);
+    if (!found) throw revisionError('REVISION_ASSIGNMENT_NOT_FOUND');
+    const range = await this.calculate(input.range, (await this.groups.getGroup(found.snapshot.groupId)).progression);
     return this.changeAssignment(assignmentId, userId, async (assignment, session, tx) => {
       if (assignment.snapshot.studentId !== null) await this.assertRepeatRespected(session.id, assignment.snapshot.studentId, range, tx);
       const entry = assignment.modify({ range, actorUserId: userId, clock: this.clock });
@@ -173,7 +177,7 @@ export class RevisionService {
     await this.assertCurrentlyAssigned(session.groupId, [...new Set(items.map((i) => i.studentId))]);
     const group = await this.groups.getGroup(session.groupId);
     const calculated: Array<{ studentId: string; range: RevisionRange }> = [];
-    for (const item of items) calculated.push({ studentId: item.studentId, range: await this.calculate(item.range) });
+    for (const item of items) calculated.push({ studentId: item.studentId, range: await this.calculate(item.range, group.progression) });
 
     return this.unitOfWork.run(async (tx) => {
       const nextAssignments = await this.repo.lockAssignmentsDefinedInSession(session.id, tx);
@@ -208,8 +212,8 @@ export class RevisionService {
     if (!found) throw revisionError('REVISION_RECORD_NOT_FOUND');
     const session = await this.guard(found.snapshot.sessionId, userId, input.gps);
     this.assertCorrectionWindowOpen(session);
-    const range = await this.calculate(input.range);
     const group = await this.groups.getGroup(session.groupId);
+    const range = await this.calculate(input.range, group.progression);
     return this.unitOfWork.run(async (tx) => {
       const nextAssignments = await this.repo.lockAssignmentsDefinedInSession(session.id, tx);
       const record = await this.repo.lockRecord(recordId, tx);
@@ -369,8 +373,9 @@ export class RevisionService {
     return studentId;
   }
 
-  private async calculate(range: unknown): Promise<RevisionRange> {
-    return this.ranges.resolve(range);
+  /** 0.89.0: the direction is the GROUP's progression (see Module 28 `RevisionRangeResolver.resolve`). */
+  private async calculate(range: unknown, direction: RangeDirection): Promise<RevisionRange> {
+    return this.ranges.resolve(range, direction);
   }
 
   private async requireSessionTeacher(userId: string, session: ClassSessionDto): Promise<string> {

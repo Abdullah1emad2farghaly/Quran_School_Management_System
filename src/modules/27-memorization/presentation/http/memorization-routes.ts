@@ -72,14 +72,13 @@ export function createMemorizationRouter(deps: MemorizationRouterDeps): Router {
   const onRecordGroup = { target: async (req: Request) => ({ type: GROUP_TARGET_TYPE, id: await h.groupIdOfRecord(req.params.id as string) }) };
   const id = param('id').isUUID().withMessage('INVALID_VALUE');
   const required = (field: string): ValidationChain => body(field).exists({ values: 'null' }).withMessage('REQUIRED_FIELD');
-  /** The documented required parts of a range; their VALUES (unit, direction, amount, ayah) are validated and calculated by Module 22. */
+  /** The documented required parts of a range; their VALUES (unit, amount, ayah) are validated and calculated by Module 22. 0.89.0: no `direction`: the group's progression is used. */
   const range: ValidationChain[] = [
     required('range').bail().isObject().withMessage('INVALID_VALUE'),
     required('range.start').bail().isObject().withMessage('INVALID_VALUE'),
     required('range.start.surah'),
     required('range.unit'),
     required('range.amount'),
-    required('range.direction'),
   ];
   const reason: ValidationChain = body('reason').optional({ values: 'null' }).isString().withMessage('INVALID_VALUE').bail().isLength({ max: 500 }).withMessage('INVALID_VALUE');
 
