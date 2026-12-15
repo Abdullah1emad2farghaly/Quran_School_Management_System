@@ -46,7 +46,7 @@ The Teacher relationship comes from Module 20 (Groups): since 0.26.0 `src/config
 ## Endpoints (under `/api/v1/students`, documented in OpenAPI, tag `Students`)
 | Method and path | Permission | Who |
 |---|---|---|
-| `POST /students` | `students.student.create` | SCHOOL_MANAGER of `schoolId` |
+| `POST /students` | `students.student.create` + `parents.parent.create` (0.88.0) | SCHOOL_MANAGER of `schoolId` |
 | `GET /students/mine` | `students.student.list-own-children` (unscoped) | PARENT |
 | `GET /students/schools/{schoolId}` | `students.student.list` | SCHOOL_MANAGER of the school (paginated; `filter[status]`, `sort`) |
 | `GET /students/{id}` | `students.student.read` | SCHOOL_MANAGER of the school, PARENT of the student, TEACHER of a group the student is in |
@@ -95,3 +95,18 @@ The MANAGEMENT/`STUDENT` scope resolver is **role-aware** and answers `true` onl
 
 ## National ID correction (0.81.0, owner decision of 2026-12-09)
 `PATCH /students/{id}` also accepts `nationalId` and `reason`. A changed National ID needs a non-empty reason (`STUDENT_NATIONAL_ID_REASON_REQUIRED`, 400), must still be 14 digits (`INVALID_STUDENT_NATIONAL_ID`) and unique in the whole system (`STUDENT_NATIONAL_ID_CONFLICT`, 409, the unique index is the final guard). The history row (`DETAILS_UPDATED`) keeps `previousNationalId`, `newNationalId` and the reason (migration `20261209110000-student-history-national-id`). `StudentUpdated.changedFields` may contain `NATIONAL_ID` (never the number). The Parent and the school still never change.
+
+## Search (0.86.0, owner decision of 2026-12-14)
+`?search=` on `GET /students/schools/{schoolId}`, `GET /students/mine` and `GET /students/parents/{parentId}`: by name. A name search matches when every word typed appears in the name (any order; part of a word is enough); for the search only, ا/أ/إ/آ, ه/ة and ي/ى are the same letter, and tatweel / short vowels typed are ignored. In SQL: one `full_name REGEXP` per word. The same rule now also applies to the existing name search of the student selection list (it was a plain substring before). At most 100 characters; an empty search lists everything. The search narrows the list in the same query that counts and pages (the total counts matches only) and never widens the scope. Shared rule: `00-shared-kernel/domain/services/text-search.ts`.
+
+## Compound names (0.87.0, owner decision of 2026-12-14)
+«عبد الله أحمد محمد» is a valid Student name and matches the Parent «أحمد محمد علي» (Student parts 2-3 = Parent parts 1-2). A compound name counts as ONE part: عبد / أبو / أبي / أبا with the next word, and a word with الدين / الله / الإسلام / الحق / الرب after it. The name is stored exactly as typed. Rule: Module 08 `personNameParts`.
+
+## Registration with the Parent's phone (0.88.0, owner decision of 2026-12-14)
+`POST /students` body: `schoolId`, `fullName` (EXACTLY four parts; a compound name such as عبد الله is one part), `nationalId`, `gender`, `parentPhone`, optional `joinDate` and `villageName`. `parentId` is no longer accepted. One transaction, all or nothing:
+1. The Parent's three-part name = parts 2-4 of the Student's name (`STUDENT_NAME_NOT_FOUR_PARTS` otherwise).
+2. The National ID must be free (`STUDENT_NATIONAL_ID_CONFLICT`).
+3. The Parent is found by the phone, linked to the school, or created (Module 17, see `PARENTS.md`): `PARENT_IDENTITY_CONFLICT` when the phone's account has another name.
+4. The Parent must not already have a child with the same first name, in any school and any status (`STUDENT_DUPLICATE_CHILD_NAME`, 409). The Parent row is locked first, so two requests cannot both pass.
+5. The Student is created. The response is the Student plus `parentAccountCreated` and `parentLinkedToSchool`.
+Unchanged: `PATCH /students/{id}` (name of at least three parts whose parts 2-3 are the Parent's first two names). 0.88.2: the Excel import follows the same four-part rule (see `EXCEL-IMPORT.md`).

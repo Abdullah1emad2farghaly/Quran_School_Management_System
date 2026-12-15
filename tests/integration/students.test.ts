@@ -1,6 +1,9 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { NATIONAL_ID, STUDENT_NAME } from '../helpers/students-harness';
+import { NATIONAL_ID } from '../helpers/students-harness';
+
+/** 0.88.0: POST /students takes the four-part name (parts 2-4 = the Parent's three-part name) and the Parent's phone. */
+const STUDENT_NAME = 'عمر أحمد محمد علي';
 import { STUDENTS, createStudentsApi } from '../helpers/students-api-harness';
 
 const UNKNOWN = '00000000-0000-4000-8000-000000000000';
@@ -13,7 +16,7 @@ async function setup() {
   const managerA = await t.newSchoolManager(schoolA.id);
   const managerB = await t.newSchoolManager(schoolB.id);
   const parent = await t.newParent(schoolA.id, managerA.id);
-  const body = (over: Record<string, unknown> = {}) => ({ schoolId: schoolA.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, gender: 'MALE', ...over });
+  const body = (over: Record<string, unknown> = {}) => ({ schoolId: schoolA.id, parentPhone: parent.phone, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, gender: 'MALE', ...over });
   return { ...api, schoolA, schoolB, managerA, managerB, parent, body, authA: await api.login(managerA), authB: await api.login(managerB) };
 }
 
@@ -22,18 +25,18 @@ describe('POST /students', () => {
     const { app, authA, schoolA, parent, body } = await setup();
     const res = await request(app).post(STUDENTS).set(authA).send(body());
     expect(res.status).toBe(201);
-    expect(res.body.data).toMatchObject({ schoolId: schoolA.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, status: 'ACTIVE', address: { villageName: 'برمشا' } });
+    expect(res.body.data).toMatchObject({ schoolId: schoolA.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, status: 'ACTIVE', address: { villageName: 'برمشا' }, parentAccountCreated: false, parentLinkedToSchool: false });
     expect(JSON.stringify(res.body)).not.toMatch(/password|hash|token/i);
   });
 
   it('validates the input and denies the wrong callers', async () => {
     const { app, t, authA, authB, body, login } = await setup();
     expect((await request(app).post(STUDENTS).set(authA).send({})).body.error.code).toBe('VALIDATION_FAILED');
-    expect((await request(app).post(STUDENTS).set(authA).send(body({ parentId: 'x' }))).status).toBe(400);
-    expect((await request(app).post(STUDENTS).set(authA).send(body({ fullName: 'عمر أحمد' }))).body.error.code).toBe('INVALID_STUDENT_NAME');
+    expect((await request(app).post(STUDENTS).set(authA).send(body({ parentPhone: 1001234567 }))).status).toBe(400); // the phone must be text
+    expect((await request(app).post(STUDENTS).set(authA).send(body({ fullName: 'عمر أحمد محمد' }))).body.error.code).toBe('STUDENT_NAME_NOT_FOUR_PARTS');
     expect((await request(app).post(STUDENTS).set(authA).send(body({ nationalId: '123' }))).body.error.code).toBe('INVALID_STUDENT_NATIONAL_ID');
     expect((await request(app).post(STUDENTS).set(authA).send(body({ nationalId: 30001010123456 }))).status).toBe(400);
-    expect((await request(app).post(STUDENTS).set(authA).send(body({ fullName: 'عمر خالد محمد' }))).body.error.code).toBe('STUDENT_NAME_PARENT_MISMATCH');
+    expect((await request(app).post(STUDENTS).set(authA).send(body({ fullName: 'عمر خالد محمد علي' }))).body.error.code).toBe('PARENT_IDENTITY_CONFLICT'); // the phone's account has another name
     expect((await request(app).post(STUDENTS).send(body())).status).toBe(401);
     expect((await request(app).post(STUDENTS).set(authB).send(body())).status).toBe(403); // manager of another school
     expect((await request(app).post(STUDENTS).set(await login(t.orgAdmin)).send(body())).status).toBe(403);
@@ -48,9 +51,29 @@ describe('POST /students', () => {
     expect(dup.status).toBe(409);
     expect(dup.body.error.code).toBe('STUDENT_NATIONAL_ID_CONFLICT');
     const parentB = await t.newParent(schoolB.id, managerB.id, 'سعيد حسن محمود');
-    const cross = await request(app).post(STUDENTS).set(authB).send({ schoolId: schoolB.id, parentId: parentB.id, fullName: 'علي سعيد حسن', nationalId: NATIONAL_ID, gender: 'MALE' });
+    const cross = await request(app).post(STUDENTS).set(authB).send({ schoolId: schoolB.id, parentPhone: parentB.phone, fullName: 'علي سعيد حسن محمود', nationalId: NATIONAL_ID, gender: 'MALE' });
     expect(cross.status).toBe(409);
     expect(JSON.stringify(cross.body)).not.toMatch(/مدرسة أ|عمر/);
+  });
+});
+
+describe('POST /students finds, links or creates the Parent (0.88.0)', () => {
+  it('a new phone creates the Parent\'s account (first login must change the password); the same Parent is then reused; the same child name is refused', async () => {
+    const { app, authA, schoolA, body, loginParent } = await setup();
+    const res = await request(app).post(STUDENTS).set(authA).send(body({ fullName: 'يوسف خالد محمود سعيد', parentPhone: '01007776655', villageName: 'مطاي' }));
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({ schoolId: schoolA.id, parentAccountCreated: true, parentLinkedToSchool: true, address: { villageName: 'مطاي' } });
+    expect(JSON.stringify(res.body)).not.toMatch(/password|hash|token/i);
+    const parentAuth = await loginParent('01007776655');
+    expect(parentAuth).toBeDefined();
+
+    const sibling = await request(app).post(STUDENTS).set(authA).send(body({ fullName: 'مريم خالد محمود سعيد', parentPhone: '01007776655', nationalId: '30001010123458', gender: 'FEMALE' }));
+    expect(sibling.status).toBe(201);
+    expect(sibling.body.data).toMatchObject({ parentId: res.body.data.parentId, parentAccountCreated: false, parentLinkedToSchool: false });
+
+    const twice = await request(app).post(STUDENTS).set(authA).send(body({ fullName: 'يوسف خالد محمود سعيد', parentPhone: '01007776655', nationalId: '30001010123459' }));
+    expect(twice.status).toBe(409);
+    expect(twice.body.error.code).toBe('STUDENT_DUPLICATE_CHILD_NAME');
   });
 });
 
@@ -71,7 +94,7 @@ describe('reads', () => {
     const { app, t, authA, schoolA, managerA, parent, body, loginParent } = await setup();
     const id = (await request(app).post(STUDENTS).set(authA).send(body())).body.data.id as string;
     const other = await t.newParent(schoolA.id, managerA.id, 'سعيد حسن محمود');
-    const otherId = (await request(app).post(STUDENTS).set(authA).send(body({ parentId: other.id, fullName: 'علي سعيد حسن', nationalId: '30001010123457' }))).body.data.id as string;
+    const otherId = (await request(app).post(STUDENTS).set(authA).send(body({ parentPhone: other.phone, fullName: 'علي سعيد حسن محمود', nationalId: '30001010123457' }))).body.data.id as string;
 
     const parentAuth = await loginParent((await t.h.identity.findById(parent.userId))!.phone);
     const mine = await request(app).get(`${STUDENTS}/mine`).set(parentAuth);
@@ -195,7 +218,7 @@ describe('update and lifecycle', () => {
     const history = await request(app).get(`${STUDENTS}/${id}/history`).set(authA);
     expect(history.body.data.at(-1)).toMatchObject({ action: 'DETAILS_UPDATED', previousNationalId: NATIONAL_ID, newNationalId: '30001010999999', reason: 'خطأ في كتابة الرقم' });
     // another student keeps the old number free again, but cannot take one that is in use
-    const other = (await request(app).post(STUDENTS).set(authA).send(body({ fullName: 'علي أحمد محمد', nationalId: NATIONAL_ID }))).body.data.id as string;
+    const other = (await request(app).post(STUDENTS).set(authA).send(body({ fullName: 'علي أحمد محمد علي', nationalId: NATIONAL_ID }))).body.data.id as string;
     const clash = await request(app).patch(`${STUDENTS}/${other}`).set(authA).send({ nationalId: '30001010999999', reason: 'تجربة' });
     expect(clash.status).toBe(409);
     expect(clash.body.error.code).toBe('STUDENT_NATIONAL_ID_CONFLICT');

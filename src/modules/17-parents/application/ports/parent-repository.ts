@@ -25,6 +25,8 @@ export interface ParentListQuery {
   readonly schoolId: string;
   readonly sort: ParentSortKey;
   readonly direction: 'asc' | 'desc';
+  /** 0.86.0 (the search): ONLY these Parent ids (an empty list matches nothing), in the SAME query that counts and pages. */
+  readonly ids?: readonly string[];
   readonly page: PageRequest;
 }
 
@@ -50,6 +52,8 @@ export interface ParentRepository {
   lockById(id: string, tx: TransactionContext): Promise<Parent | undefined>;
   /** Parents with an ACTIVE link to the school. */
   listBySchool(query: ParentListQuery, tx?: TransactionContext): Promise<{ items: Parent[]; total: number }>;
+  /** 0.86.0 (the search): every Parent with an ACTIVE link to the school and its login account (the name and phone live on the account, Module 08). */
+  listAccountsOfSchool(schoolId: string, tx?: TransactionContext): Promise<Array<{ readonly parentId: string; readonly userId: string }>>;
   /** 0.74.0: Parents with an ACTIVE link to at least one of `schoolIds` (an EXISTS condition in SQL, so a Parent linked to several of them is ONE row and counted once). Counted and paged by the database. */
   listBySchools(query: ParentSchoolsListQuery, tx?: TransactionContext): Promise<{ items: Parent[]; total: number }>;
 

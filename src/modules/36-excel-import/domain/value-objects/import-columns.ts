@@ -1,11 +1,14 @@
 import { foldWord } from './cell-text';
 
-/** The Excel columns of Master Specification §75, in their approved order (0.80.0: the Student Gender column follows the Student National ID). */
+/**
+ * The Excel columns of Master Specification §75, in their approved order (0.80.0: the Student Gender column follows the Student National ID).
+ * 0.88.2 (owner decision of 2026-12-14, the same rule as `POST /students`): there is NO Parent name column; the Student name is FOUR parts and its
+ * last three parts are the Parent's three-part name. A file that still has the old Parent name column imports; that column is ignored (a warning).
+ */
 export const IMPORT_COLUMN_KEYS = [
   'studentName',
   'studentNationalId',
   'studentGender',
-  'parentName',
   'parentPhone',
   'parentAddress',
   'groupName',
@@ -28,7 +31,7 @@ export interface LocalizedPair {
 
 export interface ImportColumn {
   readonly key: ImportColumnKey;
-  /** §75: columns 1-12 are required (since 0.80.0 the Student Gender is column 3); the Group Schedule (13) is optional. */
+  /** §75: every column is required except the Group Schedule (the last one); 0.88.2: 12 columns (the Parent name column was removed). */
   readonly required: boolean;
   /** The header written in the downloadable template (the required mark `*` is added by the writer). */
   readonly header: LocalizedPair;
@@ -49,10 +52,10 @@ export const IMPORT_COLUMNS: readonly ImportColumn[] = [
     header: { ar: 'اسم الطالب الكامل', en: 'Student Full Name' },
     aliases: ['اسم الطالب', 'Student Name'],
     help: {
-      ar: 'ثلاثة أجزاء على الأقل. الجزء الثاني هو الاسم الأول لولي الأمر والجزء الثالث هو الاسم الثاني لولي الأمر.',
-      en: 'At least three parts. The second part is the parent first name and the third part is the parent second name.',
+      ar: 'رباعي بالضبط: اسم الطالب ثم اسم ولي الأمر الثلاثي (الاسم المركّب مثل «عبد الله» أو «صلاح الدين» يُحسب جزءًا واحدًا). يُؤخذ اسم ولي الأمر من آخر ثلاثة أجزاء.',
+      en: 'Exactly four parts: the student\'s name followed by the parent\'s three-part name (a compound name such as Abdullah «عبد الله» counts as one part). The parent name is taken from the last three parts.',
     },
-    example: { ar: 'عمر أحمد محمد', en: 'Omar Ahmed Mohamed' },
+    example: { ar: 'عمر أحمد محمد علي', en: 'Omar Ahmed Mohamed Ali' },
     text: false,
   },
   {
@@ -71,15 +74,6 @@ export const IMPORT_COLUMNS: readonly ImportColumn[] = [
     aliases: ['النوع', 'الجنس', 'جنس الطالب', 'Gender', 'Sex'],
     help: { ar: 'القيم المقبولة: ذكر أو أنثى (MALE أو FEMALE).', en: 'Accepted values: MALE or FEMALE (Arabic: ذكر / أنثى).' },
     example: { ar: 'ذكر', en: 'MALE' },
-    text: false,
-  },
-  {
-    key: 'parentName',
-    required: true,
-    header: { ar: 'اسم ولي الأمر الكامل', en: 'Parent Full Name' },
-    aliases: ['اسم ولي الأمر', 'Parent Name'],
-    help: { ar: 'ثلاثة أجزاء بالضبط.', en: 'Exactly three parts.' },
-    example: { ar: 'أحمد محمد علي', en: 'Ahmed Mohamed Ali' },
     text: false,
   },
   {

@@ -8,6 +8,8 @@ export interface TeacherListQuery {
   readonly schoolId: string;
   readonly sort: TeacherSortKey;
   readonly direction: 'asc' | 'desc';
+  /** 0.86.0 (the search): ONLY these Teacher ids (an empty list matches nothing), in the SAME query that counts and pages. */
+  readonly ids?: readonly string[];
   readonly page: PageRequest;
 }
 
@@ -17,6 +19,8 @@ export interface TeacherOrganizationListQuery {
   readonly schoolId?: string;
   readonly sort: TeacherSortKey;
   readonly direction: 'asc' | 'desc';
+  /** 0.86.0 (the search): ONLY these Teacher ids (an empty list matches nothing). */
+  readonly ids?: readonly string[];
   readonly page: PageRequest;
 }
 
@@ -36,4 +40,9 @@ export interface TeacherRepository {
   countBySchool(schoolId: string, tx?: TransactionContext): Promise<number>;
   /** Teachers whose record belongs to the organization (one row per Teacher, so never duplicated), with or without school links; `schoolId` narrows to an ACTIVE link. Counted and paged by the database. */
   listByOrganization(query: TeacherOrganizationListQuery, tx?: TransactionContext): Promise<{ items: Teacher[]; total: number }>;
+  /**
+   * 0.86.0 (the search): the Teachers of the same set as `listBySchool` (`schoolId` only) or `listByOrganization` (`organizationId`, optional `schoolId`) with their login account
+   * (the name and phone live on the account, Module 08).
+   */
+  listAccounts(scope: { readonly schoolId?: string; readonly organizationId?: string }, tx?: TransactionContext): Promise<Array<{ readonly teacherId: string; readonly userId: string }>>;
 }

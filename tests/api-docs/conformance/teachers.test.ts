@@ -50,6 +50,7 @@ describe('Module 18 endpoints conform to their OpenAPI documentation (real respo
     expect(api.conforms(await request(app).get(`${TEACHERS}/schools/${schoolA.id}?page=1&pageSize=5&sort=-createdAt`).set(authA)).status).toBe(200);
     api.conforms(await request(app).get(`${TEACHERS}/schools/${schoolA.id}`).set(authB)); // 403
     api.conforms(await request(app).get(`${TEACHERS}/schools/not-a-uuid`).set(authA)); // 400
+    expect(api.conforms(await request(app).get(`${TEACHERS}/schools/${schoolA.id}?search=0100`).set(authA)).status).toBe(200); // 0.86.0: search by name or phone
 
     // get
     expect(api.conforms(await request(app).get(`${TEACHERS}/${id}`).set(authA)).status).toBe(200);

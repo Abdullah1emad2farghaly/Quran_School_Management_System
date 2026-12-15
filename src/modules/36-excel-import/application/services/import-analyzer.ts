@@ -4,7 +4,7 @@ import { personNameKey, normalizePhone } from '../../../08-identity-core/public'
 import { normalizeAddressText } from '../../../15-unified-address/public';
 import { isSameParentName, normalizeParentName } from '../../../17-parents/public';
 import { isSameTeacherName, normalizeTeacherName } from '../../../18-teachers/public';
-import { normalizeNationalId, normalizeStudentName, studentNameMatchesParent } from '../../../19-students/public';
+import { normalizeNationalId, parseStudentRegistrationName, sameStudentFirstName } from '../../../19-students/public';
 import { groupNameKey, normalizeGroupName } from '../../../20-groups/public';
 import { slotsOverlap } from '../../../23-group-schedules/public';
 import {
@@ -49,6 +49,8 @@ interface Draft {
   nationalId?: string;
   gender?: 'MALE' | 'FEMALE';
   parentName?: string;
+  /** 0.88.2: the Student's own first name (part 1 of the four-part name). */
+  studentFirstName?: string;
   parentPhone?: string;
   parentAddress?: string;
   groupName?: string;
@@ -94,7 +96,8 @@ export interface AnalyzeResult {
  * The importer's brain (Master Specification §74-§79): turns the sheet's rows into findings and decisions WITHOUT writing anything.
  *  1. Per row: normalizes and validates every cell with the owning modules' own rules (names, National ID, phones, group name, address) and the
  *     importer's own vocabulary (learning mode, progression, surah number, Group Schedule cell). Their error codes and Arabic/English messages are kept.
- *  2. Across rows: duplicate National IDs, the same phone with different identities, and one group written with different data are CONFLICTS.
+ *  2. Across rows: duplicate National IDs, the same phone with different identities, one group written with different data, and (0.88.2) two new
+ *     children of one Parent with the same first name are CONFLICTS. The Parent's name is the last three parts of the four-part Student name.
  *  3. Against the system: per phone and National ID the same identity rules as Modules 17/18/19/20 decide create / reuse / conflict
  *     (never merge, never move a student, never change an existing group), and teacher schedules are checked across every school (§35).
  * It is deterministic for a given data state, so the commit simply runs it again inside its transaction.
@@ -132,14 +135,22 @@ export async function analyzeImport(input: AnalyzeInput): Promise<AnalyzeResult>
     }
   };
   for (const d of drafts) {
-    d.studentName = check(d, 'studentName', (t) => normalizeStudentName(t));
+    // 0.88.2: four parts; the last three are the Parent's three-part name (checked with the Parent rules; any problem is shown on the Student name column).
+    const name = check(d, 'studentName', (t) => {
+      const parsed = parseStudentRegistrationName(t);
+      return { ...parsed, parentName: normalizeParentName(parsed.parentName) };
+    });
+    if (name) {
+      d.studentName = name.fullName;
+      d.studentFirstName = name.firstName;
+      d.parentName = name.parentName;
+    }
     d.nationalId = check(d, 'studentNationalId', (t) => normalizeNationalId(t));
     d.gender = check(d, 'studentGender', (t) => {
       const v = parseGender(t);
       if (!v) throw new AppError(ImportIssueCodes.EXCEL_IMPORT_INVALID_GENDER, 'VALIDATION', undefined, { value: t });
       return v;
     });
-    d.parentName = check(d, 'parentName', (t) => normalizeParentName(t));
     d.parentPhone = check(d, 'parentPhone', (t) => normalizePhone(t));
     d.groupName = check(d, 'groupName', (t) => normalizeGroupName(t));
     d.teacherName = check(d, 'teacherName', (t) => normalizeTeacherName(t));
@@ -166,7 +177,6 @@ export async function analyzeImport(input: AnalyzeInput): Promise<AnalyzeResult>
       d.slots = slots.map((s) => ({ day: s.day, startTime: s.startTime, endTime: s.endTime }));
       d.scheduleValid = problems.length === 0;
     }
-    if (d.studentName && d.parentName && !studentNameMatchesParent(d.studentName, d.parentName)) addIssue(d, 'ERROR', 'STUDENT_NAME_PARENT_MISMATCH', 'studentName');
     // The Parent's address follows the school; the cell holds only the free-text last section (village / locality), normalized like the API's `villageName`.
     const locality = check(d, 'parentAddress', (t) => normalizeAddressText(t, 'village') ?? t);
     if (locality !== undefined) d.parentAddress = locality;
@@ -179,6 +189,19 @@ export async function analyzeImport(input: AnalyzeInput): Promise<AnalyzeResult>
     if (list.length < 2) continue;
     const rows = rowsText(list.map((d) => d.row.rowNumber));
     for (const d of list) addIssue(d, 'CONFLICT', ImportIssueCodes.EXCEL_IMPORT_DUPLICATE_NATIONAL_ID, 'studentNationalId', { rows });
+  }
+
+  // 0.88.2: one Parent (one phone) cannot get two children with the same first name (different National IDs; the same National ID is caught above).
+  const byChild = new Map<string, Draft[]>();
+  for (const d of drafts) {
+    if (!d.parentPhone || !d.studentFirstName || !d.nationalId) continue;
+    const key = `${d.parentPhone}#${personNameKey(d.studentFirstName)}`;
+    byChild.set(key, [...(byChild.get(key) ?? []), d]);
+  }
+  for (const list of byChild.values()) {
+    if (new Set(list.map((d) => d.nationalId)).size < 2) continue;
+    const rows = rowsText(list.map((d) => d.row.rowNumber));
+    for (const d of list) addIssue(d, 'CONFLICT', ImportIssueCodes.EXCEL_IMPORT_DUPLICATE_CHILD_NAME, 'studentName', { rows });
   }
 
   // One phone is one person: every use of a phone (as Parent and/or Teacher) must carry the same name (Master Specification §34 and §21).
@@ -332,11 +355,25 @@ export async function analyzeImport(input: AnalyzeInput): Promise<AnalyzeResult>
     }
     return p;
   };
+  const childNamesCache = new Map<string, Promise<string[]>>();
+  const childNamesOf = (parentId: string): Promise<string[]> => {
+    let p = childNamesCache.get(parentId);
+    if (!p) {
+      p = directory.listChildNamesOfParent(parentId, tx);
+      childNamesCache.set(parentId, p);
+    }
+    return p;
+  };
   for (const d of drafts) {
     if (!d.nationalId) continue;
     const { student, group } = await studentOf(d.nationalId);
     if (!student) {
       d.studentDecision = 'NEW';
+      // 0.88.2: an existing Parent must not already have a child with this first name (any school, any status).
+      const parent = parentOf.get(d);
+      if (parent && !parent.conflict && parent.recordId && d.studentFirstName && (await childNamesOf(parent.recordId)).some((n) => sameStudentFirstName(n, d.studentFirstName!))) {
+        addIssue(d, 'CONFLICT', ImportIssueCodes.EXCEL_IMPORT_PARENT_HAS_CHILD_NAME, 'studentName');
+      }
       continue;
     }
     d.studentDecision = 'EXISTING';
@@ -411,7 +448,7 @@ export async function analyzeImport(input: AnalyzeInput): Promise<AnalyzeResult>
     rowNumber: d.row.rowNumber,
     status: statusOf(d.issues),
     student: { name: d.studentName ?? d.row.studentName, nationalId: d.nationalId ?? d.row.studentNationalId, gender: d.gender ?? null, decision: d.studentDecision },
-    parent: { name: d.parentName ?? d.row.parentName, phone: d.parentPhone ?? d.row.parentPhone, address: d.parentAddress ?? d.row.parentAddress, decision: d.parentDecision },
+    parent: { name: d.parentName ?? '', phone: d.parentPhone ?? d.row.parentPhone, address: d.parentAddress ?? d.row.parentAddress, decision: d.parentDecision },
     teacher: { name: d.teacherName ?? d.row.teacherName, phone: d.teacherPhone ?? d.row.teacherPhone, decision: d.teacherDecision },
     group: {
       name: d.groupName ?? d.row.groupName,

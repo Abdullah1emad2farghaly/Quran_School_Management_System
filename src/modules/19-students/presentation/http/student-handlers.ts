@@ -8,7 +8,7 @@ import { serializeStudent, serializeStudentForTeacher, serializeStudentHistory }
 
 export type StudentHandlerService = Pick<
   StudentService,
-  'registerStudent' | 'getStudent' | 'listStudentsOfSchool' | 'listChildrenOfParentUser' | 'listChildrenOfParentForManager' | 'listHistory' | 'updateStudent' | 'deactivateStudent' | 'reactivateStudent' | 'archiveStudent'
+  'registerStudentWithParent' | 'getStudent' | 'listStudentsOfSchool' | 'listChildrenOfParentUser' | 'listChildrenOfParentForManager' | 'listHistory' | 'updateStudent' | 'deactivateStudent' | 'reactivateStudent' | 'archiveStudent'
 >;
 
 type Json = Record<string, unknown>;
@@ -17,6 +17,8 @@ const obj = (value: unknown): Json => (typeof value === 'object' && value !== nu
 export interface StudentListRequest {
   readonly sort: { key: string; direction: 'asc' | 'desc' };
   readonly status: readonly string[] | undefined;
+  /** 0.86.0: the name search (shared rule: every word, Arabic letters folded). */
+  readonly search?: string;
   readonly page: PageRequest;
 }
 
@@ -45,7 +47,11 @@ export function createStudentHandlers(getService: () => StudentHandlerService, g
     /** The actor was already authorized as the manager of `body.schoolId` by the Authorization Engine. */
     createStudent: async (actorId: string, body: unknown) => {
       const b = obj(body);
-      return serializeStudent(await getService().registerStudent({ schoolId: b.schoolId as string, parentId: b.parentId as string, fullName: b.fullName, nationalId: b.nationalId, gender: b.gender, joinDate: b.joinDate }, actorId));
+      const result = await getService().registerStudentWithParent(
+        { schoolId: b.schoolId as string, fullName: b.fullName, nationalId: b.nationalId, gender: b.gender, joinDate: b.joinDate, parentPhone: b.parentPhone, villageName: b.villageName },
+        actorId,
+      );
+      return { ...serializeStudent(result.student), parentAccountCreated: result.parentAccountCreated, parentLinkedToSchool: result.parentLinkedToSchool };
     },
 
     /** A TEACHER (authorized through a group assigned to them) gets the minimal view; the School Manager and the Parent get the full one. */
@@ -55,18 +61,18 @@ export function createStudentHandlers(getService: () => StudentHandlerService, g
     },
 
     listStudentsOfSchool: async (schoolId: string, input: StudentListRequest): Promise<PageResult<ReturnType<typeof serializeStudent> & { groupId: string | null; groupName: string | null }>> => {
-      const page = await getService().listStudentsOfSchool(schoolId, { sort: input.sort.key as StudentSortKey, direction: input.sort.direction, ...(input.status ? { status: statuses(input.status)! } : {}), page: input.page });
+      const page = await getService().listStudentsOfSchool(schoolId, { sort: input.sort.key as StudentSortKey, direction: input.sort.direction, ...(input.status ? { status: statuses(input.status)! } : {}), ...(input.search ? { search: input.search } : {}), page: input.page });
       return { ...page, items: await withGroup(page.items) };
     },
 
     listOwnChildren: async (userId: string, input: StudentListRequest): Promise<PageResult<ReturnType<typeof serializeStudent> & { groupId: string | null; groupName: string | null }>> => {
-      const page = await getService().listChildrenOfParentUser(userId, { sort: input.sort.key as StudentSortKey, direction: input.sort.direction, ...(input.status ? { status: statuses(input.status)! } : {}), page: input.page });
+      const page = await getService().listChildrenOfParentUser(userId, { sort: input.sort.key as StudentSortKey, direction: input.sort.direction, ...(input.status ? { status: statuses(input.status)! } : {}), ...(input.search ? { search: input.search } : {}), page: input.page });
       return { ...page, items: await withGroup(page.items) };
     },
 
     /** The caller (a School Manager) lists one Parent's Students in the schools they manage; the Parent link was already proven by the engine. */
     listParentStudents: async (managerUserId: string, parentId: string, input: StudentListRequest): Promise<PageResult<ReturnType<typeof serializeStudent> & { groupId: string | null; groupName: string | null }>> => {
-      const page = await getService().listChildrenOfParentForManager(parentId, managerUserId, { sort: input.sort.key as StudentSortKey, direction: input.sort.direction, ...(input.status ? { status: statuses(input.status)! } : {}), page: input.page });
+      const page = await getService().listChildrenOfParentForManager(parentId, managerUserId, { sort: input.sort.key as StudentSortKey, direction: input.sort.direction, ...(input.status ? { status: statuses(input.status)! } : {}), ...(input.search ? { search: input.search } : {}), page: input.page });
       return { ...page, items: await withGroup(page.items) };
     },
 

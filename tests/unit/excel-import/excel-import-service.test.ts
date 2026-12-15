@@ -190,7 +190,7 @@ describe('conflicts and identities', () => {
     const { t, school, manager } = await setup();
     const first = validRow('ar', { parentPhone: '01055550003' });
     await t.importer.confirmPreview((await t.upload(school.id, manager.id, workbook([first]))).id, manager.id, 'ar');
-    const other = { ...first, parentPhone: '01055550004', parentName: 'أحمد محمد سعيد' };
+    const other = { ...first, parentPhone: '01055550004', studentName: 'عمر أحمد محمد سعيد' };
     const p = await t.upload(school.id, manager.id, workbook([other]));
     expect(codes(p)).toContain(ImportIssueCodes.EXCEL_IMPORT_STUDENT_PARENT_CONFLICT);
     expect(p.canConfirm).toBe(false);
@@ -200,7 +200,7 @@ describe('conflicts and identities', () => {
     const { t, school, manager } = await setup();
     const first = validRow('ar', { parentPhone: '01055550005' });
     await t.importer.confirmPreview((await t.upload(school.id, manager.id, workbook([first]))).id, manager.id, 'ar');
-    const sibling = validRow('ar', { parentPhone: '01055550005', studentName: 'يوسف أحمد محمد' });
+    const sibling = validRow('ar', { parentPhone: '01055550005', studentName: 'يوسف أحمد محمد علي' });
     const p = await t.upload(school.id, manager.id, workbook([sibling]));
     expect(p.summary).toMatchObject({ newParents: 0, existingParents: 1, newTeachers: 0, existingTeachers: 1, newUsers: 0, existingUsers: 2, newGroups: 0, existingGroups: 1, newStudents: 1 });
     await t.importer.confirmPreview(p.id, manager.id, 'ar');
@@ -211,7 +211,7 @@ describe('conflicts and identities', () => {
 
   it('the same phone with a different name is an identity conflict (accounts are never merged), in the file and against existing accounts', async () => {
     const { t, school, manager } = await setup();
-    const inFile = await t.upload(school.id, manager.id, workbook([validRow('ar', { parentPhone: '01066660001' }), validRow('ar', { parentPhone: '01066660001', parentName: 'سعيد حسن محمود', studentName: 'عمر حسن محمود' })]));
+    const inFile = await t.upload(school.id, manager.id, workbook([validRow('ar', { parentPhone: '01066660001' }), validRow('ar', { parentPhone: '01066660001', studentName: 'عمر سعيد حسن محمود' })]));
     expect(codes(inFile)).toContain(ImportIssueCodes.EXCEL_IMPORT_PARENT_DATA_CONFLICT);
 
     await t.importer.confirmPreview((await t.upload(school.id, manager.id, workbook([validRow()]))).id, manager.id, 'ar');

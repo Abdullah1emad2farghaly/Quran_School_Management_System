@@ -158,41 +158,62 @@ export const studentApiDoc: ModuleApiDoc = {
   tag: {
     name: 'Students',
     description:
-      'Student registration by the School Manager (exactly one Parent, three-part name rule, globally unique National ID), reads by the School Manager, the Student\'s own Parent and a Teacher of the Student\'s group, corrections, and the ACTIVE / INACTIVE / ARCHIVED lifecycle with history.',
+      'Student registration by the School Manager (0.88.0: with the Parent\'s phone and a four-part name; the Parent is found, linked or created), globally unique National ID, reads by the School Manager, the Student\'s own Parent and a Teacher of the Student\'s group, corrections, and the ACTIVE / INACTIVE / ARCHIVED lifecycle with history.',
   },
   operations: [
     {
       method: 'post',
       path: '/',
       operationId: 'registerStudent',
-      summary: 'Register a Student in a school',
+      summary: 'Register a Student with the Parent\'s phone (finds, links or creates the Parent)',
       description:
-        'The School Manager registers a Student of THEIR school under a Parent who belongs to the school\'s organization and is actively linked to that school. **Name:** at least three parts; the second part is the Parent\'s first name and the third part the Parent\'s second name. **National ID:** exactly 14 digits, unique across the WHOLE system (every organization, school and status): a duplicate is `409 STUDENT_NATIONAL_ID_CONFLICT` and nothing about the existing student is revealed or changed. **Join date:** optional, defaults to today (Africa/Cairo). The Student has no login and no address of their own: the address read back is the Parent\'s current address. The group is assigned later by the Groups module.',
-      authorization: schoolManager(StudentPermissions.CREATE, 'The school named in the body (the caller must be its active manager).'),
+        '0.88.0 (owner decision of 2026-12-14): there is no Parent registration endpoint; the School Manager registers a Student of THEIR school with the Student\'s FOUR-part name, the National ID, the gender and the Parent\'s phone, all or nothing. ' +
+        '**Name:** exactly four parts; a compound name such as «عبد الله» or «صلاح الدين» is ONE part. Parts 2-4 are the Parent\'s three-part name. ' +
+        '**Parent:** found by the phone. An existing account must carry that same three-part name (`PARENT_IDENTITY_CONFLICT` otherwise), be active (`PARENT_ACCOUNT_INACTIVE`) and belong to this school\'s organization (`PARENT_ORGANIZATION_CONFLICT`); a Parent of the organization not linked to the school yet is linked to it. ' +
+        'No account with that phone: a new login account is created (initial password derived from the phone, mandatory change at the first sign-in), with the PARENT role, the Parent (address = the school\'s administrative unit + the optional `villageName`) and the school link. `villageName` is used ONLY for a new Parent. ' +
+        '**Same child twice:** the Parent must not already have a child with the same first name (any school, any status): `STUDENT_DUPLICATE_CHILD_NAME`. ' +
+        '**National ID:** exactly 14 digits, unique across the WHOLE system (every organization, school and status); the error never says who holds it. ' +
+        '**Gender:** REQUIRED, `MALE` or `FEMALE`. **Join date:** optional, defaults to today (Africa/Cairo). The response is the Student plus `parentAccountCreated` and `parentLinkedToSchool`. ' +
+        'The caller must hold both `students.student.create` and `parents.parent.create` on the school.',
+      authorization: schoolManager(StudentPermissions.CREATE, 'The school named in the body (the caller must be its active manager). `parents.parent.create` on the same school is checked too.'),
       request: {
-        description: 'The school, the Parent, the Student\'s full name, National ID and gender, and optionally the join date.',
+        description: 'The school, the Student\'s four-part name, National ID and gender, the Parent\'s phone, and optionally the join date and the village (new Parent only).',
         schema: s.object(
           {
             schoolId: s.uuid({ example: SCHOOL_ID }),
-            parentId: s.uuid({ example: PARENT_ID, description: 'A Parent actively linked to the school (see `GET /parents/schools/{schoolId}`).' }),
-            fullName: s.string({ maxLength: 1000, description: 'At least three parts; parts 2 and 3 are the Parent\'s first and second names.', example: 'عمر أحمد محمد' }),
+            fullName: s.string({ maxLength: 1000, description: 'EXACTLY four parts (a compound name is one part); parts 2-4 are the Parent\'s three-part name.', example: 'عمر أحمد محمد علي' }),
             nationalId: s.string({ maxLength: 40, description: 'Exactly 14 digits (Arabic-Indic digits are accepted and converted).', example: '30001010123456' }),
             gender: s.string({ enum: STUDENT_GENDERS, maxLength: 20, description: 'REQUIRED: `MALE` or `FEMALE` (case-insensitive).', example: 'MALE' }),
             joinDate: s.string({ maxLength: 40, nullable: true, description: 'YYYY-MM-DD. Optional.', example: '2026-10-18' }),
+            parentPhone: s.string({ maxLength: 40, description: 'The Parent\'s phone, any accepted format (normalized to E.164).', example: '01001234567' }),
+            villageName: s.string({ maxLength: 200, nullable: true, description: 'Optional free text: the village / locality of a NEW Parent (ignored for an existing Parent).', example: 'برمشا' }),
           },
-          ['schoolId', 'parentId', 'fullName', 'nationalId', 'gender'],
+          ['schoolId', 'fullName', 'nationalId', 'gender', 'parentPhone'],
         ),
         examples: {
-          minimal: { summary: 'Without a join date', value: { schoolId: SCHOOL_ID, parentId: PARENT_ID, fullName: 'عمر أحمد محمد', nationalId: '30001010123456', gender: 'MALE' } },
-          withJoinDate: { summary: 'With a join date', value: { schoolId: SCHOOL_ID, parentId: PARENT_ID, fullName: 'عمر أحمد محمد', nationalId: '30001010123456', gender: 'MALE', joinDate: '2026-10-18' } },
+          minimal: { summary: 'Without a join date or village', value: { schoolId: SCHOOL_ID, fullName: 'عمر أحمد محمد علي', nationalId: '30001010123456', gender: 'MALE', parentPhone: '01001234567' } },
+          compoundName: { summary: 'A compound first name, with the village', value: { schoolId: SCHOOL_ID, fullName: 'عبد الله صلاح الدين محمد علي', nationalId: '30001010123456', gender: 'MALE', parentPhone: '01001234567', villageName: 'برمشا', joinDate: '2026-10-18' } },
         },
       },
-      success: { status: 201, description: 'The Student was registered (ACTIVE).', data: ref('Student'), example: studentExample() },
+      success: {
+        status: 201,
+        description: 'The Student was registered (ACTIVE) under the Parent found, linked or created.',
+        data: ref('StudentRegistration'),
+        example: studentExample({ fullName: 'عمر أحمد محمد علي', parentAccountCreated: true, parentLinkedToSchool: true }),
+      },
       errors: [
-        validationErrors,
+        {
+          status: 400,
+          codes: [...validationErrors.codes, 'STUDENT_NAME_NOT_FOUR_PARTS', 'INVALID_PARENT_NAME', 'INVALID_PHONE_NUMBER', 'INVALID_PARENT_ADDRESS'],
+          description: `${validationErrors.description} 0.88.0: the name is not exactly four parts (or its Parent part is not a valid three-part name), the Parent's phone is malformed, or the village is invalid.`,
+        },
         NOT_ALLOWED,
-        { status: 409, codes: ['STUDENT_NATIONAL_ID_CONFLICT'], description: 'The National ID is already registered in the system (any organization, school or status).' },
-        { status: 422, codes: ['STUDENT_SCHOOL_NOT_ACTIVE', 'STUDENT_PARENT_NOT_LINKED_TO_SCHOOL', 'STUDENT_NAME_PARENT_MISMATCH'], description: 'The school is not ACTIVE; the Parent does not exist, belongs to another organization or is not linked to the school; or the name does not carry the Parent\'s first and second names as its second and third parts.' },
+        {
+          status: 409,
+          codes: ['STUDENT_NATIONAL_ID_CONFLICT', 'STUDENT_DUPLICATE_CHILD_NAME', 'PARENT_IDENTITY_CONFLICT', 'PARENT_ORGANIZATION_CONFLICT', 'PARENT_CONCURRENT_MODIFICATION', 'USER_PHONE_ALREADY_EXISTS', 'PARENT_SCHOOL_ADDRESS_MISSING'],
+          description: 'The National ID is already registered; the Parent already has a child with this first name; the phone belongs to an account with another name or in another organization; the school has no administrative unit; or a concurrent registration could not be resolved (retry).',
+        },
+        { status: 422, codes: ['STUDENT_SCHOOL_NOT_ACTIVE', 'STUDENT_PARENT_NOT_LINKED_TO_SCHOOL', 'PARENT_ACCOUNT_INACTIVE'], description: 'The school does not exist or is not ACTIVE, the Parent\'s account is deactivated, or the Parent\'s link to the school ended concurrently.' },
       ],
     },
     {
@@ -200,7 +221,7 @@ export const studentApiDoc: ModuleApiDoc = {
       path: '/mine',
       operationId: 'listOwnChildren',
       summary: 'The caller\'s own children',
-      description: 'A Parent lists the Students linked to THEIR Parent record (any status; filter with `filter[status]`). No id is accepted: the Parent is the one of the verified token. A Parent cannot change anything about a Student.',
+      description: 'A Parent lists the Students linked to THEIR Parent record (any status; filter with `filter[status]`). No id is accepted: the Parent is the one of the verified token. A Parent cannot change anything about a Student. **Search (0.86.0):** `search` finds by name (every word typed must appear, part of a word is enough; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal); the total counts the matches only.',
       authorization: {
         authentication: 'required',
         roles: ['PARENT'],
@@ -219,7 +240,7 @@ export const studentApiDoc: ModuleApiDoc = {
       path: '/schools/:schoolId',
       operationId: 'listSchoolStudents',
       summary: 'List the Students of a school',
-      description: 'A paginated list of the Students of the school in any status (filter with `filter[status]`, e.g. `ACTIVE,INACTIVE`), newest first by default (`sort=createdAt`, `joinDate` or `fullName`, `-` for descending).',
+      description: 'A paginated list of the Students of the school in any status (filter with `filter[status]`, e.g. `ACTIVE,INACTIVE`), newest first by default (`sort=createdAt`, `joinDate` or `fullName`, `-` for descending). **Search (0.86.0):** `search` finds by name (every word typed must appear, part of a word is enough; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal); the total counts the matches only.',
       authorization: schoolManager(StudentPermissions.LIST, 'The school in the path (the caller must be its active manager).'),
       pathParams: schoolIdParam,
       query: listQueryParameters(STUDENT_LIST_SPEC),
@@ -231,7 +252,7 @@ export const studentApiDoc: ModuleApiDoc = {
       path: '/parents/:parentId',
       operationId: 'listParentStudents',
       summary: 'List the Students of one Parent',
-      description: 'A School Manager lists the Students of a Parent (any status; filter with `filter[status]`), but ONLY those in the schools the caller actively manages: a Parent linked to several schools never exposes the children of a school the caller does not manage. The Parent must be linked to at least one school the caller manages, otherwise the request is denied. Newest first by default (`sort=createdAt`, `joinDate` or `fullName`, `-` for descending).',
+      description: 'A School Manager lists the Students of a Parent (any status; filter with `filter[status]`), but ONLY those in the schools the caller actively manages: a Parent linked to several schools never exposes the children of a school the caller does not manage. The Parent must be linked to at least one school the caller manages, otherwise the request is denied. Newest first by default (`sort=createdAt`, `joinDate` or `fullName`, `-` for descending). **Search (0.86.0):** `search` finds by name (every word typed must appear, part of a word is enough; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal); the total counts the matches only.',
       authorization: schoolManager(StudentPermissions.LIST_BY_PARENT, 'A Parent linked to a school the caller actively manages (proven by the Module 17 MANAGEMENT/PARENT scope resolver from server data).'),
       pathParams: parentIdParam,
       query: listQueryParameters(STUDENT_LIST_SPEC),
@@ -321,6 +342,15 @@ export const studentApiDoc: ModuleApiDoc = {
     StudentAddress: addressSchema,
     Student: studentSchema,
     StudentWithGroup: studentWithGroupSchema,
+    StudentRegistration: s.object(
+      {
+        ...(studentSchema.properties ?? {}),
+        parentAccountCreated: s.boolean({ description: 'True when a NEW login account was created for the Parent (initial password derived from the phone; must be changed at the first sign-in).' }),
+        parentLinkedToSchool: s.boolean({ description: 'True when the Parent was linked to this school by this registration (a new Parent, or a Parent of the organization not linked to the school yet).' }),
+      },
+      [...(studentSchema.required ?? []), 'parentAccountCreated', 'parentLinkedToSchool'],
+      { description: '0.88.0: the registered Student and what happened to the Parent.' },
+    ),
     StudentTeacherView: teacherStudentSchema,
     StudentHistoryEntry: historySchema,
   },

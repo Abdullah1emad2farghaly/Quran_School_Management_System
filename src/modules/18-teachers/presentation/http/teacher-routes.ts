@@ -31,16 +31,23 @@ const optionalText = (field: string, max: number): ValidationChain =>
   body(field).optional({ values: 'null' }).isString().withMessage('INVALID_VALUE').bail().isLength({ max }).withMessage('INVALID_VALUE');
 
 /** `GET /teachers/organizations/:organizationId` (0.72.0): newest first by default; `filter[schoolId]` narrows to Teachers with an ACTIVE link to that school of the organization. */
+/** 0.86.0: the search, only when it has something in it. */
+const searchOf = (search: string | undefined): { search?: string } => (search !== undefined && search.trim() !== '' ? { search } : {});
+
 export const ORGANIZATION_TEACHER_LIST_SPEC: ListQuerySpec = {
   sortable: { createdAt: 'createdAt' },
   defaultSort: [{ key: 'createdAt', direction: 'desc' }],
   filters: { schoolId: { type: 'uuid' } },
+  /** 0.86.0 (owner decision of 2026-12-14): by name (every word; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal) or by part of the phone (3+ digits). */
+  search: { maxLength: 100 },
 };
 
 export const TEACHER_LIST_SPEC: ListQuerySpec = {
   sortable: { createdAt: 'createdAt' },
   defaultSort: [{ key: 'createdAt', direction: 'desc' }],
   filters: {},
+  /** 0.86.0 (owner decision of 2026-12-14): by name (every word; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal) or by part of the phone (3+ digits). */
+  search: { maxLength: 100 },
 };
 
 /**
@@ -99,7 +106,7 @@ export function createTeacherRouter(deps: TeacherRouterDeps): Router {
     guard(TeacherPermissions.LIST, onSchoolParam),
     handle(async (req, res) => {
       const query = parseListQuery(req.query as Record<string, unknown>, TEACHER_LIST_SPEC);
-      sendPaginated(res, await h.listTeachersOfSchool({ schoolId: req.params.schoolId as string, sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' }, page: query.page, viewer: viewerOf(req) }));
+      sendPaginated(res, await h.listTeachersOfSchool({ schoolId: req.params.schoolId as string, sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' }, ...searchOf(query.search), page: query.page, viewer: viewerOf(req) }));
     }),
   );
 
@@ -115,7 +122,7 @@ export function createTeacherRouter(deps: TeacherRouterDeps): Router {
       const organizationId = req.params.organizationId as string;
       const query = parseListQuery(req.query as Record<string, unknown>, ORGANIZATION_TEACHER_LIST_SPEC);
       const schoolId = typeof query.filters.schoolId === 'string' ? query.filters.schoolId : undefined;
-      sendPaginated(res, await h.listTeachersOfOrganization({ organizationId, actor: req.auth ? { role: req.auth.activeRole, activeEntityId: req.auth.activeEntityId ?? null } : undefined, ...(schoolId !== undefined ? { schoolId } : {}), sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' }, page: query.page }));
+      sendPaginated(res, await h.listTeachersOfOrganization({ organizationId, actor: req.auth ? { role: req.auth.activeRole, activeEntityId: req.auth.activeEntityId ?? null } : undefined, ...(schoolId !== undefined ? { schoolId } : {}), sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' }, ...searchOf(query.search), page: query.page }));
     }),
   );
 

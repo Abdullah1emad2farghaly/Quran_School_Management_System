@@ -3,7 +3,7 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import { body, param, type ValidationChain } from 'express-validator';
 import { parseListQuery, sendCreated, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
 import type { RequirePermission } from '../../../12-authorization-engine/public';
-import { PARENT_TARGET_TYPE } from '../../../17-parents/public';
+import { PARENT_TARGET_TYPE, ParentPermissions } from '../../../17-parents/public';
 import { SCHOOL_TARGET_TYPE } from '../../../16-schools/public';
 import { STUDENT_TARGET_TYPE, StudentPermissions } from '../../application/services/student-authorization';
 import { STUDENT_STATUSES } from '../../domain/value-objects/student-status';
@@ -37,17 +37,24 @@ export const STUDENT_LIST_SPEC: ListQuerySpec = {
   sortable: { createdAt: 'createdAt', joinDate: 'joinDate', fullName: 'fullName' },
   defaultSort: [{ key: 'createdAt', direction: 'desc' }],
   filters: { status: { type: 'enum', values: STUDENT_STATUSES, multiple: true } },
+  /** 0.86.0 (owner decision of 2026-12-14): search by name (every word typed, Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal). */
+  search: { maxLength: 100 },
 };
 
 function listRequest(req: Request): StudentListRequest {
   const query = parseListQuery(req.query as Record<string, unknown>, STUDENT_LIST_SPEC);
   const status = query.filters.status;
-  return { sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' }, status: Array.isArray(status) ? (status as readonly string[]) : typeof status === 'string' ? [status] : undefined, page: query.page };
+  return {
+    sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' },
+    status: Array.isArray(status) ? (status as readonly string[]) : typeof status === 'string' ? [status] : undefined,
+    ...(query.search !== undefined && query.search.trim() !== '' ? { search: query.search } : {}),
+    page: query.page,
+  };
 }
 
 /**
  * /students. Endpoints (all under /api/v1). Authorization is enforced by the Authorization Engine (`requirePermission`):
- *   POST   /students                      students.student.create             SCHOOL_MANAGER of `schoolId`             register a Student (Parent of the school, global National ID)
+ *   POST   /students                      students.student.create + parents.parent.create   SCHOOL_MANAGER of `schoolId`   register a Student with the Parent's phone (0.88.0: finds, links or creates the Parent)
  *   GET    /students/mine                 students.student.list-own-children  PARENT                                   the caller's own children (token-derived, no id accepted)
  *   GET    /students/schools/:schoolId    students.student.list               SCHOOL_MANAGER of the school             the Students of the school (paginated, status filter)
  *   GET    /students/parents/:parentId    students.student.list-by-parent     SCHOOL_MANAGER of a school the Parent is linked to   the Parent's Students, only in the schools the caller manages
@@ -73,12 +80,15 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
   const studentId = param('id').isUUID().withMessage('INVALID_VALUE');
   const schoolIdParam = param('schoolId').isUUID().withMessage('INVALID_VALUE');
   const reason = optionalText('reason', 500);
+  const onSchoolBody = { target: (req: Request) => ({ type: SCHOOL_TARGET_TYPE, id: req.body.schoolId as string }) };
 
   router.post(
     '/',
     auth,
-    validate(requiredUuid('schoolId'), requiredUuid('parentId'), requiredText('fullName', 1000), requiredText('nationalId', 40), requiredText('gender', 20), optionalText('joinDate', 40)),
-    guard(StudentPermissions.CREATE, { target: (req) => ({ type: SCHOOL_TARGET_TYPE, id: req.body.schoolId as string }) }),
+    validate(requiredUuid('schoolId'), requiredText('fullName', 1000), requiredText('nationalId', 40), requiredText('gender', 20), optionalText('joinDate', 40), requiredText('parentPhone', 40), optionalText('villageName', 200)),
+    guard(StudentPermissions.CREATE, onSchoolBody),
+    // 0.88.0: the registration may create or link the Parent, so the caller must ALSO be allowed to create a Parent in that school (same roles and scope today).
+    guard(ParentPermissions.CREATE, onSchoolBody),
     handle(async (req, res) => sendCreated(res, await h.createStudent(sessionAuthRequired(req), req.body))),
   );
 

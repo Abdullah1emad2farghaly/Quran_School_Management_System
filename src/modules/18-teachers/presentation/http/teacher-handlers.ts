@@ -51,14 +51,14 @@ export function createTeacherHandlers(getService: () => TeacherHandlerService) {
       return { ...json, schoolIds: schoolIdsFor(json.schoolIds, viewer) };
     },
 
-    listTeachersOfSchool: async (input: { schoolId: string; sort: { key: string; direction: 'asc' | 'desc' }; page: PageRequest; viewer?: TeacherViewer }): Promise<PageResult<ReturnType<typeof serializeTeacher>>> => {
-      const page = await getService().listTeachersOfSchool({ schoolId: input.schoolId, direction: input.sort.direction, page: input.page });
+    listTeachersOfSchool: async (input: { schoolId: string; sort: { key: string; direction: 'asc' | 'desc' }; search?: string; page: PageRequest; viewer?: TeacherViewer }): Promise<PageResult<ReturnType<typeof serializeTeacher>>> => {
+      const page = await getService().listTeachersOfSchool({ schoolId: input.schoolId, direction: input.sort.direction, ...(input.search ? { search: input.search } : {}), page: input.page });
       return { ...page, items: page.items.map((t) => { const json = serializeTeacherListItem(t); return { ...json, schoolIds: schoolIdsFor(json.schoolIds, input.viewer, input.schoolId) }; }) };
     },
 
     /** 0.72.0: the route has proven the organization is the session's ACTIVE organization. */
-    listTeachersOfOrganization: async (input: { organizationId: string; actor: { role: string | null; activeEntityId?: string | null } | undefined; schoolId?: string; sort: { key: string; direction: 'asc' | 'desc' }; page: PageRequest }): Promise<PageResult<ReturnType<typeof serializeTeacher>>> => {
-      const page = await getService().listTeachersOfOrganization({ organizationId: input.organizationId, actor: input.actor, ...(input.schoolId !== undefined ? { schoolId: input.schoolId } : {}), direction: input.sort.direction, page: input.page });
+    listTeachersOfOrganization: async (input: { organizationId: string; actor: { role: string | null; activeEntityId?: string | null } | undefined; schoolId?: string; sort: { key: string; direction: 'asc' | 'desc' }; search?: string; page: PageRequest }): Promise<PageResult<ReturnType<typeof serializeTeacher>>> => {
+      const page = await getService().listTeachersOfOrganization({ organizationId: input.organizationId, actor: input.actor, ...(input.schoolId !== undefined ? { schoolId: input.schoolId } : {}), direction: input.sort.direction, ...(input.search ? { search: input.search } : {}), page: input.page });
       return { ...page, items: page.items.map(serializeTeacher) };
     },
 

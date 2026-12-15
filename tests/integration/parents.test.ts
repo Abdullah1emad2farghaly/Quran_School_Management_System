@@ -17,73 +17,19 @@ async function setup() {
   return { ...api, schoolA, schoolB, managerA, managerB, authA, authB };
 }
 
-describe('POST /parents', () => {
-  it('lets the School Manager register a Parent; the response never carries a password', async () => {
+describe('POST /parents (removed in 0.88.0)', () => {
+  it('there is no Parent registration endpoint any more: a Parent is created through POST /students with the Parent\'s phone', async () => {
     const { app, authA, schoolA } = await setup();
     const res = await request(app).post(PARENTS).set(authA).send(body(schoolA.id));
-    expect(res.status).toBe(201);
-    expect(res.body.data).toMatchObject({ accountCreated: true, parent: { name: 'أحمد محمد علي', phone: '+201001234567', schoolIds: [schoolA.id] }, link: { schoolId: schoolA.id, isActive: true } });
-    expect(JSON.stringify(res.body)).not.toMatch(/password|hash/i);
-  });
-
-  it('the address follows the school: the unit comes from the school, only the village / locality is typed, and it is optional', async () => {
-    const { app, authA, schoolA } = await setup();
-    const withVillage = await request(app).post(PARENTS).set(authA).send(body(schoolA.id));
-    expect(withVillage.status).toBe(201);
-    expect(withVillage.body.data.parent.address).toMatchObject({ administrativeUnitId: schoolA.administrativeUnitId, villageName: 'برمشا' });
-    const without = await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { phone: '01002222222', villageName: undefined }));
-    expect(without.status).toBe(201);
-    expect(without.body.data.parent.address).toMatchObject({ administrativeUnitId: schoolA.administrativeUnitId, villageName: null });
-    for (const removed of ['governorateId', 'governorateName', 'centerName']) expect(without.body.data.parent.address).not.toHaveProperty(removed);
-  });
-
-  it('validates the input (400) before authorization decisions leak anything', async () => {
-    const { app, authA, schoolA } = await setup();
-    expect((await request(app).post(PARENTS).set(authA).send({})).body.error.code).toBe('VALIDATION_FAILED');
-    expect((await request(app).post(PARENTS).set(authA).send(body('not-a-uuid'))).status).toBe(400);
-    expect((await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { name: 'أحمد محمد' }))).body.error.code).toBe('INVALID_PARENT_NAME');
-    expect((await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { name: 'أحمد محمد علي حسن' }))).body.error.code).toBe('INVALID_PARENT_NAME');
-    expect((await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { villageName: 123 }))).status).toBe(400); // the locality must be text
-  });
-
-  it('denies: no token (401), a manager of ANOTHER school, the organization manager and a Parent (403)', async () => {
-    const { app, t, authB, schoolA, login } = await setup();
-    expect((await request(app).post(PARENTS).send(body(schoolA.id))).status).toBe(401);
-    expect((await request(app).post(PARENTS).set(authB).send(body(schoolA.id))).status).toBe(403);
-    expect((await request(app).post(PARENTS).set(await login(t.orgAdmin)).send(body(schoolA.id))).status).toBe(403);
-    expect((await request(app).post(PARENTS).set(await login(await t.h.createUser({ role: 'MAIN_ADMIN' }))).send(body(schoolA.id))).status).toBe(403);
-  });
-
-  it('answers identity and organization conflicts with 409 and an unknown school with 403', async () => {
-    const { app, t, authA, authB, schoolA, schoolB } = await setup();
-    expect((await request(app).post(PARENTS).set(authA).send(body(schoolA.id))).status).toBe(201);
-    const conflict = await request(app).post(PARENTS).set(authB).send(body(schoolB.id, { name: 'محمود خالد سعيد' }));
-    expect(conflict.status).toBe(409);
-    expect(conflict.body.error.code).toBe('PARENT_IDENTITY_CONFLICT');
-    const reused = await request(app).post(PARENTS).set(authB).send(body(schoolB.id));
-    expect(reused.status).toBe(201);
-    expect(reused.body.data.accountCreated).toBe(false);
-    expect((await request(app).post(PARENTS).set(authA).send(body(schoolA.id))).body.error.code).toBe('PARENT_ALREADY_LINKED_TO_SCHOOL');
-
-    const org2 = await t.otherOrg();
-    const school2 = await t.newSchool('مدرسة ثانية', org2.id);
-    const manager2 = await t.newSchoolManager(school2.id, org2.id);
-    const cross = await request(app).post(PARENTS).set(await (await createLogin(app, manager2))).send(body(school2.id));
-    expect(cross.body.error.code).toBe('PARENT_ORGANIZATION_CONFLICT');
-    expect((await request(app).post(PARENTS).set(authA).send(body('00000000-0000-4000-8000-000000000000'))).status).toBe(403);
+    expect(res.status).toBe(404);
   });
 });
 
-async function createLogin(app: Parameters<typeof request>[0], u: { phone: string; password: string }) {
-  const res = await request(app).post(`${AUTH}/login`).send({ phone: u.phone, password: u.password });
-  return { Authorization: `Bearer ${res.body.data.accessToken}` };
-}
-
 describe('the Parent\'s first login (mandatory password change, enforced by the backend)', () => {
   it('a new Parent can do nothing but change the password until they do; then reads their own profile only', async () => {
-    const { app, authA, schoolA, schoolB, managerB } = await setup();
-    const created = await request(app).post(PARENTS).set(authA).send(body(schoolA.id));
-    const parentId = created.body.data.parent.id as string;
+    const { app, t, schoolA, schoolB, managerA, managerB } = await setup();
+    // 0.88.0: created by the Students registration in the real API; the same Module 17 service rule is called directly here.
+    const parentId = (await t.parents.registerParent(body(schoolA.id), managerA.id)).parent.id;
 
     const loginRes = await request(app).post(`${AUTH}/login`).send({ phone: PHONE, password: '4567' });
     expect(loginRes.status).toBe(200);
@@ -108,8 +54,7 @@ describe('the Parent\'s first login (mandatory password change, enforced by the 
     expect((await request(app).delete(`${PARENTS}/${parentId}/schools/${schoolA.id}`).set(parentAuth)).status).toBe(403);
 
     // linking the same Parent to another school never re-imposes the requirement
-    const authB = await createLogin(app, managerB);
-    expect((await request(app).post(PARENTS).set(authB).send(body(schoolB.id))).status).toBe(201);
+    expect((await t.parents.registerParent(body(schoolB.id), managerB.id)).accountCreated).toBe(false);
     expect((await request(app).get(`${PARENTS}/me`).set(parentAuth)).status).toBe(200);
     const relogin = await request(app).post(`${AUTH}/login`).send({ phone: PHONE, password: 'my-pass-1' });
     expect(relogin.body.data.mustChangePassword).toBe(false);
@@ -123,11 +68,10 @@ describe('the Parent\'s first login (mandatory password change, enforced by the 
 
 describe('GET/PATCH/DELETE of a school\'s Parents', () => {
   it('lists only the school\'s Parents (paginated), reads one, corrects the address with history, and ends the link', async () => {
-    const { app, t, authA, authB, schoolA, schoolB } = await setup();
-    const a1 = await request(app).post(PARENTS).set(authA).send(body(schoolA.id));
-    await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { phone: '01002222222', name: 'ب ب ب' }));
-    await request(app).post(PARENTS).set(authB).send(body(schoolB.id, { phone: '01003333333', name: 'ج ج ج' }));
-    const id = a1.body.data.parent.id as string;
+    const { app, t, authA, authB, schoolA, schoolB, managerA, managerB } = await setup();
+    const id = (await t.parents.registerParent(body(schoolA.id), managerA.id)).parent.id;
+    await t.parents.registerParent(body(schoolA.id, { phone: '01002222222', name: 'ب ب ب' }), managerA.id);
+    await t.parents.registerParent(body(schoolB.id, { phone: '01003333333', name: 'ج ج ج' }), managerB.id);
 
     const list = await request(app).get(`${PARENTS}/schools/${schoolA.id}?pageSize=1&sort=createdAt`).set(authA);
     expect(list.status).toBe(200);

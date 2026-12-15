@@ -39,7 +39,8 @@ export class InMemoryParentRepository implements ParentRepository {
     return this.findById(id, tx);
   }
   async listBySchool(query: ParentListQuery, _tx?: TransactionContext): Promise<{ items: Parent[]; total: number }> {
-    const ids = new Set(this.activeParentIdsOfSchool(query.schoolId));
+    const only = query.ids !== undefined ? new Set(query.ids) : undefined;
+    const ids = new Set(this.activeParentIdsOfSchool(query.schoolId).filter((id) => !only || only.has(id)));
     const key = (r: ParentSnapshot) => r.createdAt.getTime();
     const sign = query.direction === 'asc' ? 1 : -1;
     const all = [...this.rows.values()]
@@ -51,6 +52,11 @@ export class InMemoryParentRepository implements ParentRepository {
       });
     const start = (query.page.page - 1) * query.page.pageSize;
     return { items: all.slice(start, start + query.page.pageSize).map((r) => Parent.rehydrate(r)), total: all.length };
+  }
+
+  async listAccountsOfSchool(schoolId: string, _tx?: TransactionContext): Promise<Array<{ parentId: string; userId: string }>> {
+    const ids = new Set(this.activeParentIdsOfSchool(schoolId));
+    return [...this.rows.values()].filter((r) => ids.has(r.id)).map((r) => ({ parentId: r.id, userId: r.userId }));
   }
 
   async listBySchools(query: ParentSchoolsListQuery, _tx?: TransactionContext): Promise<{ items: Parent[]; total: number }> {

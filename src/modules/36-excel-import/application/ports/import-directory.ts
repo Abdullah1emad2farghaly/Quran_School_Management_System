@@ -44,6 +44,8 @@ export interface ImportDirectory {
   findTeacherByUserId(userId: string, tx?: TransactionContext): Promise<DirectoryPerson | undefined>;
   isTeacherLinked(teacherId: string, schoolId: string, tx?: TransactionContext): Promise<boolean>;
   findStudentByNationalId(nationalId: string, tx?: TransactionContext): Promise<DirectoryStudent | undefined>;
+  /** 0.88.2: the full names of ALL the Parent's children (every school, every status). */
+  listChildNamesOfParent(parentId: string, tx?: TransactionContext): Promise<string[]>;
   /** The group the student is in right now (an open assignment), if any. */
   currentGroupOfStudent(studentId: string, tx?: TransactionContext): Promise<{ id: string; name: string | null } | undefined>;
   findActiveGroupByName(schoolId: string, name: string, tx?: TransactionContext): Promise<DirectoryGroup | undefined>;

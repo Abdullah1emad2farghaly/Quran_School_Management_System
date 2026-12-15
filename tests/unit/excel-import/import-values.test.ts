@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { IMPORT_COLUMNS, parseGender, parseLearningMode, parseProgression, parseScheduleCell, parseStartingSurah, recognizeHeader, recognizeHeaders, describeSlots, cellText, toLatinDigits } from '../../../src/modules/36-excel-import/public';
 
 describe('the Excel columns (Master Specification §75)', () => {
-  it('are the 13 approved columns in order (the Student Gender follows the Student National ID), the first 12 required and the Group Schedule optional', () => {
-    expect(IMPORT_COLUMNS.map((c) => c.key)).toEqual(['studentName', 'studentNationalId', 'studentGender', 'parentName', 'parentPhone', 'parentAddress', 'groupName', 'teacherName', 'teacherPhone', 'learningMode', 'progression', 'startingSurah', 'groupSchedule']);
+  it('are the 12 approved columns in order (0.88.2: no Parent name column), every one required except the Group Schedule', () => {
+    expect(IMPORT_COLUMNS.map((c) => c.key)).toEqual(['studentName', 'studentNationalId', 'studentGender', 'parentPhone', 'parentAddress', 'groupName', 'teacherName', 'teacherPhone', 'learningMode', 'progression', 'startingSurah', 'groupSchedule']);
     expect(IMPORT_COLUMNS.filter((c) => !c.required).map((c) => c.key)).toEqual(['groupSchedule']);
   });
 

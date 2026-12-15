@@ -26,7 +26,7 @@ export const IDENTITY_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
   },
   {
     code: IdentityErrorCodes.INVALID_PERSON_NAME,
-    message: { ar: 'الاسم يجب أن يتكوّن من ثلاثة أجزاء بالضبط.', en: 'The name must consist of exactly three parts.' },
+    message: { ar: 'الاسم يجب أن يتكوّن من ثلاثة أجزاء بالضبط (الاسم المركّب مثل «عبد الله» أو «صلاح الدين» يُحسب جزءًا واحدًا).', en: 'The name must consist of exactly three parts (a compound name such as Abdullah «عبد الله» or Salah El-Din «صلاح الدين» counts as one part).' },
   },
   {
     code: IdentityErrorCodes.PERSON_NAME_MISMATCH,

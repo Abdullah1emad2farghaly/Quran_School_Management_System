@@ -13,7 +13,7 @@ describe('Module 17 endpoints conform to their OpenAPI documentation (real respo
     api = await ApiConformance.create();
   });
 
-  it('parents: register, read, list, update, own profile and link removal, with their error responses', async () => {
+  it('parents: read, list, update, own profile and link removal, with their error responses', async () => {
     const { app, t, login } = await createParentsApi();
     const schoolA = await t.newSchool('مدرسة أ');
     const schoolB = await t.newSchool('مدرسة ب');
@@ -22,21 +22,10 @@ describe('Module 17 endpoints conform to their OpenAPI documentation (real respo
     const authA = await login(managerA);
     const authB = await login(managerB);
 
-    // register (201) and its errors
-    const created = api.conforms(await request(app).post(PARENTS).set(authA).send(body(schoolA.id)));
-    expect(created.status).toBe(201);
-    const id = created.body.data.parent.id as string;
-    api.conforms(await request(app).post(PARENTS).set(authA).send({})); // 400 validation
-    api.conforms(await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { phone: '01002222222', name: 'أحمد' }))); // 400 name
-    api.conforms(await request(app).post(PARENTS).set(authA).send(body(schoolA.id, { phone: '01002222222', villageName: 123 }))); // 400 locality must be text
-    api.conforms(await request(app).post(PARENTS).send(body(schoolA.id))); // 401
-    api.conforms(await request(app).post(PARENTS).set(authB).send(body(schoolA.id))); // 403 other school
-    api.conforms(await request(app).post(PARENTS).set(authA).send(body(schoolA.id))); // 409 already linked
-    api.conforms(await request(app).post(PARENTS).set(authB).send(body(schoolB.id, { name: 'محمود خالد سعيد' }))); // 409 identity conflict
-    expect(api.conforms(await request(app).post(PARENTS).set(authB).send(body(schoolB.id))).status).toBe(201); // reuse for school B
-    await t.service.deactivateSchool(schoolB.id, t.orgAdmin.id);
-    api.conforms(await request(app).post(PARENTS).set(authB).send(body(schoolB.id, { phone: '01004444444' }))); // 422 school not active
-    await t.service.reactivateSchool(schoolB.id, t.orgAdmin.id);
+    // 0.88.0: there is no POST /parents; a Parent is created through POST /students (documented and exercised in the Students conformance test).
+    // The same Module 17 rule is called directly here to create the Parent of school A and link it to school B.
+    const id = (await t.parents.registerParent(body(schoolA.id), managerA.id)).parent.id;
+    expect((await t.parents.registerParent(body(schoolB.id), managerB.id)).accountCreated).toBe(false);
 
     // own profile: 403 until the password is changed, then 200
     const first = await request(app).post(`${AUTH}/login`).send({ phone: PHONE, password: '4567' });
@@ -51,6 +40,10 @@ describe('Module 17 endpoints conform to their OpenAPI documentation (real respo
     expect(api.conforms(await request(app).get(`${PARENTS}/schools/${schoolA.id}?page=1&pageSize=5&sort=-createdAt`).set(authA)).status).toBe(200);
     api.conforms(await request(app).get(`${PARENTS}/schools/${schoolA.id}`).set(authB)); // 403
     api.conforms(await request(app).get(`${PARENTS}/schools/not-a-uuid`).set(authA)); // 400
+    // 0.86.0: search by name or part of the phone
+    expect(api.conforms(await request(app).get(`${PARENTS}/schools/${schoolA.id}?search=${encodeURIComponent('احمد')}`).set(authA)).status).toBe(200);
+    expect(api.conforms(await request(app).get(`${PARENTS}/schools/${schoolA.id}?search=0100`).set(authA)).status).toBe(200);
+    api.conforms(await request(app).get(`${PARENTS}/schools/${schoolA.id}?search=${'x'.repeat(101)}`).set(authA)); // 400 too long
 
     // get
     expect(api.conforms(await request(app).get(`${PARENTS}/${id}`).set(authA)).status).toBe(200);
@@ -85,7 +78,7 @@ describe('Module 17 endpoints conform to their OpenAPI documentation (real respo
   });
 
   it('exercised every documented operation of Module 17', () => {
-    expect(api.operationCount('17')).toBe(7);
+    expect(api.operationCount('17')).toBe(6); // 0.88.0: POST /parents removed
     api.assertAllExercised('17');
   });
 });

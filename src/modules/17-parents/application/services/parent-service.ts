@@ -1,6 +1,7 @@
 import {
   SystemClock,
   buildPageResult,
+  personMatchesSearch,
   type Clock,
   type PageRequest,
   type PageResult,
@@ -70,6 +71,8 @@ export interface ListParentsInput {
   readonly schoolId: string;
   readonly sort?: ParentSortKey;
   readonly direction?: 'asc' | 'desc';
+  /** 0.86.0 (owner decision of 2026-12-14): by name (every word; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal) or by part of the phone (3+ digits, any typing). */
+  readonly search?: string;
   readonly page: PageRequest;
 }
 
@@ -141,6 +144,21 @@ export class ParentService {
 
   /** Creates or reuses the Parent for `phone` and links it to `schoolId`. See the class comment for the exact identity rules. */
   async registerParent(input: RegisterParentInput, actorId: string, tx?: TransactionContext): Promise<ParentRegistrationResult> {
+    return this.resolveParent(input, actorId, false, tx);
+  }
+
+  /**
+   * 0.88.0 (owner decision of 2026-12-14), used by Module 19 when a Student is registered with the Parent's PHONE (there is no Parent registration endpoint
+   * any more): the same identity rules as `registerParent` (the account found by the phone must carry the same three-part name, same organization, active
+   * account), but a Parent ALREADY linked to the school is simply reused instead of refused, and a Parent of the organization not linked to the school yet
+   * is linked to it. A new phone creates the login account (initial password, mandatory first-login change), the Parent and the school link.
+   * Runs inside the caller's transaction.
+   */
+  async ensureParentForStudent(input: RegisterParentInput, actorId: string, tx?: TransactionContext): Promise<ParentRegistrationResult & { readonly linkCreated: boolean }> {
+    return this.resolveParent(input, actorId, true, tx);
+  }
+
+  private async resolveParent(input: RegisterParentInput, actorId: string, reuseLinked: boolean, tx?: TransactionContext): Promise<ParentRegistrationResult & { readonly linkCreated: boolean }> {
     // Input that needs no database is validated first (fail fast, no transaction opened for a malformed request).
     const name = normalizeParentName(input.name);
     const phone = normalizePhone(input.phone);
@@ -159,7 +177,7 @@ export class ParentService {
         await this.roles.assignRole({ userId: user.id, roleCode: 'PARENT', assignedBy: actorId }, t);
         const parent = await this.createParent(user.id, organizationId, address, actorId, t);
         const link = await this.createLink(parent, school.id, actorId, t);
-        return { parent: await this.toDto(parent, t), link: toParentSchoolLinkDto(link), accountCreated: true };
+        return { parent: await this.toDto(parent, t), link: toParentSchoolLinkDto(link), accountCreated: true, linkCreated: true };
       }
 
       // An existing account: nothing about it is changed (no password, no flag, no merge, no overwrite).
@@ -169,10 +187,14 @@ export class ParentService {
       if (existingParent) {
         if (existingParent.organizationId !== organizationId) throw parentError('PARENT_ORGANIZATION_CONFLICT');
         if (!isSameParentName(existingUser.fullName, name)) throw parentError('PARENT_IDENTITY_CONFLICT');
-        if (await this.links.findActive(existingParent.id, school.id, t)) throw parentError('PARENT_ALREADY_LINKED_TO_SCHOOL');
+        const activeLink = await this.links.findActive(existingParent.id, school.id, t);
+        if (activeLink) {
+          if (!reuseLinked) throw parentError('PARENT_ALREADY_LINKED_TO_SCHOOL');
+          return { parent: await this.toDto(existingParent, t), link: toParentSchoolLinkDto(activeLink), accountCreated: false, linkCreated: false };
+        }
         await this.ensureParentRole(existingUser.id, actorId, t);
         const link = await this.createLink(existingParent, school.id, actorId, t);
-        return { parent: await this.toDto(existingParent, t), link: toParentSchoolLinkDto(link), accountCreated: false };
+        return { parent: await this.toDto(existingParent, t), link: toParentSchoolLinkDto(link), accountCreated: false, linkCreated: true };
       }
 
       // An account that is not a Parent yet (an organization manager, a school manager, a teacher...): the approved matching criterion is the
@@ -182,7 +204,7 @@ export class ParentService {
       await this.ensureParentRole(existingUser.id, actorId, t);
       const parent = await this.createParent(existingUser.id, organizationId, address, actorId, t);
       const link = await this.createLink(parent, school.id, actorId, t);
-      return { parent: await this.toDto(parent, t), link: toParentSchoolLinkDto(link), accountCreated: false };
+      return { parent: await this.toDto(parent, t), link: toParentSchoolLinkDto(link), accountCreated: false, linkCreated: true };
     });
   }
 
@@ -203,8 +225,9 @@ export class ParentService {
 
   /** The Parents with an ACTIVE link to `schoolId` (the route has already proven the caller manages that school). */
   async listParentsOfSchool(input: ListParentsInput, tx?: TransactionContext): Promise<PageResult<ParentDto>> {
+    const matching = input.search !== undefined && input.search.trim() !== '' ? await this.parentIdsMatching(input.schoolId, input.search, tx) : undefined;
     const { items, total } = await this.parents.listBySchool(
-      { schoolId: input.schoolId, sort: input.sort ?? 'createdAt', direction: input.direction ?? 'desc', page: input.page },
+      { schoolId: input.schoolId, sort: input.sort ?? 'createdAt', direction: input.direction ?? 'desc', ...(matching !== undefined ? { ids: matching } : {}), page: input.page },
       tx,
     );
     const ids = items.map((p) => p.id);
@@ -213,6 +236,17 @@ export class ParentService {
       items.map(async (parent) => toParentDto({ parent, ...(await this.accountOf(parent.userId, tx)), address: addresses.get(parent.id), links: links.get(parent.id) ?? [] })),
     );
     return buildPageResult(dtos, total, input.page);
+  }
+
+  /**
+   * 0.86.0: the Parents of the school whose account name or phone matches the search. The name and phone live on the login account (Module 08), so the school's Parents
+   * are matched on ONE batched account read (the shared rule of Module 00), then the list is paged in SQL on the matching ids (the total counts matches only).
+   */
+  private async parentIdsMatching(schoolId: string, search: string, tx?: TransactionContext): Promise<string[]> {
+    const candidates = await this.parents.listAccountsOfSchool(schoolId, tx);
+    if (candidates.length === 0) return [];
+    const accounts = new Map((await this.identity.findManyByIds(candidates.map((c) => c.userId), tx)).map((a) => [a.id, a]));
+    return candidates.filter((c) => { const a = accounts.get(c.userId); return a !== undefined && personMatchesSearch(a, search); }).map((c) => c.parentId);
   }
 
   /**
@@ -469,6 +503,9 @@ function sameAddress(current: ParentAddressEntry, next: ParentAddressValue): boo
 
 /** The locking check Students (19) runs inside their own registration transaction (see `ParentService.lockActiveSchoolLink`). It changes nothing. */
 export type ParentSchoolLinkLocker = Pick<ParentService, 'lockActiveSchoolLink'>;
+
+/** 0.88.0: what Module 19 uses to find or create the Parent of a Student being registered (by the Parent's phone and three-part name). */
+export type ParentForStudentResolver = Pick<ParentService, 'ensureParentForStudent'>;
 
 /** What downstream modules (Students 19, Reports...) should depend on (read-only). */
 export type ParentLookup = Pick<

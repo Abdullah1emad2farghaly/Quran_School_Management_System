@@ -10,16 +10,39 @@ import {
   type UnitOfWork,
 } from '../../../00-shared-kernel/public';
 import type { OutboxService } from '../../../06-domain-events-outbox/public';
-import type { ParentLookup, ParentSchoolLinkLocker } from '../../../17-parents/public';
+import type { ParentForStudentResolver, ParentLookup, ParentSchoolLinkLocker } from '../../../17-parents/public';
 import type { SchoolLookup } from '../../../16-schools/public';
 import { Student } from '../../domain/entities/student';
 import { studentError } from '../../domain/errors/student-errors';
 import { normalizeStudentGender } from '../../domain/value-objects/student-gender';
 import { normalizeNationalId } from '../../domain/value-objects/student-national-id';
-import { normalizeReason, normalizeStudentName, studentNameMatchesParent } from '../../domain/value-objects/student-name';
+import { normalizeReason, normalizeStudentName, parseStudentRegistrationName, sameStudentFirstName, studentNameMatchesParent } from '../../domain/value-objects/student-name';
 import { LIFECYCLE, type StudentLifecycleAction, type StudentStatus } from '../../domain/value-objects/student-status';
 import { toStudentDto, toStudentHistoryDto, type StudentDto, type StudentHistoryDto, type StudentScopeDto } from '../dto/student-dto';
 import type { StudentRepository, StudentSortKey } from '../ports/student-repository';
+
+/** 0.88.0 (`POST /students`): the Student with the Parent's PHONE; the Parent's three-part name is the last three parts of the Student's four-part name. */
+export interface RegisterStudentWithParentInput {
+  readonly schoolId: string;
+  /** EXACTLY four parts (a compound name is one part): the Student's own name, then the Parent's three-part name. */
+  readonly fullName: unknown;
+  readonly nationalId: unknown;
+  readonly gender: unknown;
+  readonly joinDate?: unknown;
+  /** The Parent's phone (any accepted format). */
+  readonly parentPhone: unknown;
+  /** Optional free-text village / locality, used ONLY when a new Parent is created here (an existing Parent's address is never changed). */
+  readonly villageName?: unknown;
+}
+
+export interface StudentRegistrationResult {
+  readonly student: StudentDto;
+  readonly parentId: string;
+  /** True when a NEW login account was created for the Parent (initial password from the phone, mandatory first-login change). */
+  readonly parentAccountCreated: boolean;
+  /** True when the Parent was linked to this school by this registration (a new Parent, or a Parent of the organization not linked to the school yet). */
+  readonly parentLinkedToSchool: boolean;
+}
 
 export interface RegisterStudentInput {
   readonly schoolId: string;
@@ -49,13 +72,15 @@ export interface ListStudentsInput {
   readonly sort?: StudentSortKey;
   readonly direction?: 'asc' | 'desc';
   readonly status?: readonly StudentStatus[];
+  /** 0.86.0: the name search (every word must appear; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal). */
+  readonly search?: string;
   readonly page: PageRequest;
 }
 
 export interface StudentServiceDeps {
   readonly students: StudentRepository;
   readonly schools: Pick<SchoolLookup, 'findById' | 'listManagedSchoolIds'>;
-  readonly parents: ParentLookup & ParentSchoolLinkLocker;
+  readonly parents: ParentLookup & ParentSchoolLinkLocker & ParentForStudentResolver;
   readonly unitOfWork: UnitOfWork;
   readonly outbox: OutboxService;
   readonly clock?: Clock;
@@ -131,6 +156,66 @@ export class StudentService {
       await this.persistChanges(student, t);
       return this.toDto(student, t);
     });
+  }
+
+  /**
+   * 0.88.0 (owner decision of 2026-12-14): ONE request registers the Student and finds or creates the Parent, all or nothing.
+   *   1. The name is EXACTLY four parts; the Parent's three-part name is parts 2-4 (Module 08 `personNameParts`: a compound name is one part).
+   *   2. The Parent is found by the PHONE (Module 17 `ensureParentForStudent`): an account with that phone must carry the same three-part name
+   *      (`PARENT_IDENTITY_CONFLICT` otherwise), be active and belong to this organization; it is linked to the school when it is not yet.
+   *      No account with that phone: the account (initial password, first-login change), the Parent and the school link are created.
+   *   3. The Parent must not already have a child with the same first name (any school, any status): `STUDENT_DUPLICATE_CHILD_NAME`.
+   *   4. The National ID stays globally unique; then the Student is created under that Parent.
+   */
+  async registerStudentWithParent(input: RegisterStudentWithParentInput, actorId: string, tx?: TransactionContext): Promise<StudentRegistrationResult> {
+    // Input that needs no database is validated first (fail fast, no transaction opened for a malformed request).
+    const name = parseStudentRegistrationName(input.fullName);
+    const nationalId = normalizeNationalId(input.nationalId);
+    const gender = normalizeStudentGender(input.gender);
+    const joinDate = input.joinDate === undefined || input.joinDate === null ? businessDateOf(this.clock.now()) : this.requireJoinDate(input.joinDate);
+
+    return this.inTransaction(tx, async (t) => {
+      const school = await this.schools.findById(input.schoolId, t);
+      if (!school || school.status !== 'ACTIVE') throw studentError('STUDENT_SCHOOL_NOT_ACTIVE');
+      // Checked before anything is written (clear error); the unique index still decides concurrent attempts.
+      if (await this.students.findByNationalId(nationalId, t)) throw studentError('STUDENT_NATIONAL_ID_CONFLICT');
+
+      const resolved = await this.parents.ensureParentForStudent(
+        { schoolId: school.id, name: name.parentName, phone: input.parentPhone, ...(input.villageName !== undefined ? { villageName: input.villageName } : {}) },
+        actorId,
+        t,
+      );
+      const parentId = resolved.parent.id;
+      // Locks the Parent and the link: two registrations for the same Parent are serialized, so the same-name check below cannot be raced.
+      if (!(await this.parents.lockActiveSchoolLink(parentId, school.id, t))) throw studentError('STUDENT_PARENT_NOT_LINKED_TO_SCHOOL');
+      if (await this.parentHasChildNamed(parentId, name.firstName, t)) throw studentError('STUDENT_DUPLICATE_CHILD_NAME');
+
+      const student = Student.register({
+        schoolId: school.id,
+        organizationId: school.organizationId,
+        parentId,
+        fullName: name.fullName,
+        nationalId,
+        gender,
+        joinDate,
+        createdBy: actorId,
+        clock: this.clock,
+      });
+      await this.students.insert(student, t);
+      await this.persistChanges(student, t);
+      return { student: await this.toDto(student, t), parentId, parentAccountCreated: resolved.accountCreated, parentLinkedToSchool: resolved.linkCreated };
+    });
+  }
+
+  /** Every child of the Parent (every school, every status), page by page. */
+  private async parentHasChildNamed(parentId: string, firstName: string, t: TransactionContext): Promise<boolean> {
+    let seen = 0;
+    for (let page = 1; ; page += 1) {
+      const { items, total } = await this.students.listByParent(parentId, { sort: 'createdAt', direction: 'asc', page: { page, pageSize: 100 } }, t);
+      if (items.some((s) => sameStudentFirstName(s.snapshot.fullName, firstName))) return true;
+      seen += items.length;
+      if (items.length === 0 || seen >= total) return false;
+    }
   }
 
   // ---------------------------------------------------------------------------------------------- reads
@@ -379,7 +464,10 @@ export class StudentService {
   }
 
   private query(input: ListStudentsInput) {
-    return { sort: input.sort ?? 'createdAt', direction: input.direction ?? 'desc', ...(input.status && input.status.length > 0 ? { status: input.status } : {}), page: input.page } as const;
+    return {
+      sort: input.sort ?? 'createdAt', direction: input.direction ?? 'desc', ...(input.status && input.status.length > 0 ? { status: input.status } : {}),
+      ...(input.search !== undefined && input.search.trim() !== '' ? { search: input.search } : {}), page: input.page,
+    } as const;
   }
 
   /** Stores the history rows and publishes the events recorded by the aggregate, in the caller's transaction. */

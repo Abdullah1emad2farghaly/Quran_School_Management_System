@@ -132,41 +132,9 @@ export const parentApiDoc: ModuleApiDoc = {
   tag: {
     name: 'Parents',
     description:
-      'Parent registration by the School Manager (with account reuse inside the same organization), the Parent Address with history, the Parent-to-School relationship, and the Parent\'s own profile.',
+      'Parents of a school (since 0.88.0 a Parent is found or created only through the Student registration, `POST /students`, with account reuse inside the same organization), the Parent Address with history, the Parent-to-School relationship, and the Parent\'s own profile.',
   },
   operations: [
-    {
-      method: 'post',
-      path: '/',
-      operationId: 'registerParent',
-      summary: 'Register a Parent (or reuse the existing one) for a school',
-      description:
-        'The School Manager registers a Parent of THEIR school with a three-part personal name, a phone number and an optional free-text village / locality. **The rest of the address follows the school:** the Parent\'s administrative unit (and so the country and every division above) is the unit of the school the Parent is registered through (`PARENT_SCHOOL_ADDRESS_MISSING` when the school has none). **New phone:** a new account is created with the last four digits of the phone as its initial password and the mandatory first-login password change (the Parent can use nothing but `POST /auth/change-password` and logout until it is changed); the PARENT role is assigned. **Existing phone:** the account is never merged, overwritten or given a new password. The account is matched by the canonical three-part name stored on the account: the same name reuses the account and links it to this school (the stored name, password and address are never changed; use `PATCH /parents/{id}` for the address) - for an existing Parent of the same organization, or for an account that holds another role such as ORGANIZATION_MANAGER or SCHOOL_MANAGER, which then also receives the PARENT role. A different name, an account with no stored name, or any other identity that cannot be matched is `PARENT_IDENTITY_CONFLICT`; a deactivated account is `PARENT_ACCOUNT_INACTIVE`. A matching name is the approved matching criterion, not independent proof of identity; a Parent of another organization is `PARENT_ORGANIZATION_CONFLICT`. Linking the same school twice is `PARENT_ALREADY_LINKED_TO_SCHOOL`. The password is never returned.',
-      authorization: schoolManager(ParentPermissions.CREATE, 'The school named in the body (the caller must be its active manager).'),
-      request: {
-        description: 'The school, the Parent\'s name and phone, and the optional free-text village / locality.',
-        schema: s.object(
-          {
-            schoolId: s.uuid({ example: SCHOOL_ID }),
-            name: s.string({ maxLength: 200, description: 'The Parent\'s personal name: EXACTLY three parts (two or four parts are `INVALID_PARENT_NAME`).', example: 'أحمد محمد علي' }),
-            phone: s.string({ maxLength: 40, description: 'Any accepted phone format; normalized to E.164.', example: '01001234567' }),
-            villageName: VILLAGE_NAME,
-          },
-          ['schoolId', 'name', 'phone'],
-        ),
-        examples: {
-          withVillage: { summary: 'With the village', value: { schoolId: SCHOOL_ID, name: 'أحمد محمد علي', phone: '01001234567', villageName: 'برمشا' } },
-          withoutVillage: { summary: 'Without a village (the school\'s address only)', value: { schoolId: SCHOOL_ID, name: 'أحمد محمد علي', phone: '01001234567' } },
-        },
-      },
-      success: { status: 201, description: 'The Parent was registered (or reused) and linked to the school.', data: ref('ParentRegistration'), example: { parent: parentExample(), link: linkExample(), accountCreated: true } },
-      errors: [
-        addressErrors,
-        NOT_ALLOWED,
-        { status: 409, codes: ['PARENT_IDENTITY_CONFLICT', 'PARENT_ORGANIZATION_CONFLICT', 'PARENT_ALREADY_LINKED_TO_SCHOOL', 'PARENT_CONCURRENT_MODIFICATION', 'USER_PHONE_ALREADY_EXISTS', 'PARENT_SCHOOL_ADDRESS_MISSING'], description: 'The school has no administrative unit, the phone belongs to an account that cannot be reused for this Parent, the Parent is already linked, or a concurrent registration could not be resolved (retry).' },
-        { status: 422, codes: ['PARENT_SCHOOL_NOT_ACTIVE', 'PARENT_ACCOUNT_INACTIVE'], description: 'The school does not exist or is not ACTIVE, or the existing account is deactivated.' },
-      ],
-    },
     {
       method: 'get',
       path: '/me',
@@ -190,7 +158,7 @@ export const parentApiDoc: ModuleApiDoc = {
       path: '/schools/:schoolId',
       operationId: 'listSchoolParents',
       summary: 'List the Parents of a school',
-      description: 'A paginated list of the Parents with an ACTIVE link to the school, newest first by default (`sort=createdAt` or `-createdAt`; the name cannot be sorted: it lives on the account, data of another module).',
+      description: 'A paginated list of the Parents with an ACTIVE link to the school, newest first by default (`sort=createdAt` or `-createdAt`; the name cannot be sorted: it lives on the account, data of another module). **Search (0.86.0):** `search` finds by name (every word typed must appear; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal) or by part of the phone number (3 or more digits, typed as 010..., +2010... or with Arabic digits); the total counts the matches only.',
       authorization: schoolManager(ParentPermissions.LIST, 'The school in the path (the caller must be its active manager).'),
       pathParams: schoolIdParam,
       query: listQueryParameters(PARENT_LIST_SPEC),
@@ -293,14 +261,6 @@ export const parentApiDoc: ModuleApiDoc = {
         mustChangePassword: s.boolean({ description: 'Always true: the Parent must change this password at the next sign-in.' }),
       },
       ['parent', 'temporaryPassword', 'mustChangePassword'],
-    ),
-    ParentRegistration: s.object(
-      {
-        parent: ref('Parent'),
-        link: ref('ParentSchoolLink'),
-        accountCreated: s.boolean({ description: 'True when a NEW login account was created (initial password + mandatory first-login change); false when an existing account was reused.' }),
-      },
-      ['parent', 'link', 'accountCreated'],
     ),
   },
 };

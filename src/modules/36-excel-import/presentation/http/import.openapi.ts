@@ -20,7 +20,7 @@ const bilingual = s.object({ ar: s.string({ example: 'العمود «اسم ال
 const issueSchema = s.object(
   {
     rowNumber: s.integer({ nullable: true, description: 'The sheet row, or null for a finding about the file itself.', example: 3 }),
-    column: s.string({ nullable: true, description: 'The column key (studentName, studentNationalId, studentGender, parentName, parentPhone, parentAddress, groupName, teacherName, teacherPhone, learningMode, progression, startingSurah, groupSchedule), or null.', example: 'groupName' }),
+    column: s.string({ nullable: true, description: 'The column key (studentName, studentNationalId, studentGender, parentPhone, parentAddress, groupName, teacherName, teacherPhone, learningMode, progression, startingSurah, groupSchedule), or null.', example: 'groupName' }),
     severity: s.string({ enum: ['ERROR', 'CONFLICT', 'WARNING'], description: 'ERROR and CONFLICT block the confirmation; WARNING never does.' }),
     code: s.string({ description: 'A stable, language-independent code. Findings that come from another module keep that module\'s own code (for example INVALID_STUDENT_NATIONAL_ID).', example: 'EXCEL_IMPORT_REQUIRED_VALUE' }),
     params: { type: 'object', additionalProperties: true, description: 'Values used in the message.', example: {} },
@@ -157,7 +157,7 @@ const operations: OperationDoc[] = [
     operationId: 'downloadExcelImportTemplate',
     summary: 'Download the Arabic or English import template',
     description:
-      'Returns the .xlsx template: the data sheet with the 13 column headers (required ones marked with `*`) in the requested language, drop-down lists for the student gender, the learning mode and the progression, phone and National ID columns formatted as text, and an instructions sheet with every supported value and format (weekday names included). **Arabic** is for users who do not read English; both templates are recognized by the importer, and so are the headers of either language. `language` defaults to the language of the request (account preference, then `Accept-Language`).',
+      'Returns the .xlsx template: the data sheet with the 12 column headers (0.88.2: no Parent name column; the four-part Student name carries it) (required ones marked with `*`) in the requested language, drop-down lists for the student gender, the learning mode and the progression, phone and National ID columns formatted as text, and an instructions sheet with every supported value and format (weekday names included). **Arabic** is for users who do not read English; both templates are recognized by the importer, and so are the headers of either language. `language` defaults to the language of the request (account preference, then `Accept-Language`).',
     authorization: schoolManager(ImportPermissions.DOWNLOAD_TEMPLATE, 'None (a template holds no data).'),
     query: [{ name: 'language', in: 'query', required: false, description: 'ar or en.', schema: { type: 'string', enum: ['ar', 'en'] }, example: 'ar' }],
     success: { status: 200, description: 'The .xlsx template (binary).', binary: { contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } },

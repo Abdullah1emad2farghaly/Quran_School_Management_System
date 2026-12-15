@@ -19,10 +19,10 @@ export function validRow(language: ImportLanguage = 'ar', over: Cells = {}): Cel
   counter += 1;
   const ar = language === 'ar';
   return {
-    studentName: 'عمر أحمد محمد',
+    // 0.88.2: four parts; the Parent's name (أحمد محمد علي) is the last three.
+    studentName: 'عمر أحمد محمد علي',
     studentNationalId: String(30001010000000 + counter),
     studentGender: ar ? 'ذكر' : 'MALE',
-    parentName: 'أحمد محمد علي',
     parentPhone: `0101111${String(counter).padStart(4, '0')}`,
     parentAddress: 'برمشا',
     groupName: GROUP,

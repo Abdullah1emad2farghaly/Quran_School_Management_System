@@ -147,7 +147,7 @@ export const teacherApiDoc: ModuleApiDoc = {
       path: '/schools/:schoolId',
       operationId: 'listSchoolTeachers',
       summary: 'List the Teachers of a school',
-      description: 'A paginated list of the Teachers with an ACTIVE link to the school, newest first by default (`sort=createdAt` or `-createdAt`; the name cannot be sorted: it lives on the account, data of another module).',
+      description: 'A paginated list of the Teachers with an ACTIVE link to the school, newest first by default (`sort=createdAt` or `-createdAt`; the name cannot be sorted: it lives on the account, data of another module). **Search (0.86.0):** `search` finds by name (every word typed must appear; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal) or by part of the phone number (3 or more digits, typed as 010..., +2010... or with Arabic digits); the total counts the matches only.',
       authorization: schoolManager(TeacherPermissions.LIST, 'The school in the path (the caller must be its active manager).'),
       pathParams: schoolIdParam,
       query: listQueryParameters(TEACHER_LIST_SPEC),
@@ -160,7 +160,7 @@ export const teacherApiDoc: ModuleApiDoc = {
       operationId: 'listOrganizationTeachers',
       summary: 'List every Teacher of the active organization',
       description:
-        '0.72.0. A paginated list of the Teachers whose record belongs to the organization, newest first by default (`sort=createdAt` or `-createdAt`). Each Teacher appears ONCE, however many schools or groups they have; Teachers with no current school link are included (`schoolIds` is then empty). `schoolIds` lists only ACTIVE school links (never inferred from groups). `filter[schoolId]` narrows to Teachers with an ACTIVE link to that school, which must belong to the organization (another organization\'s school is 403). The organization in the path must be EXACTLY the session\'s ACTIVE organization and the session must act as ORGANIZATION_MANAGER: another organization (even one the account also administers), no selected organization or another role is 403 ACCESS_DENIED. No search: the names live on the accounts (another module\'s data) and cannot be filtered or sorted by the database here.',
+        '0.72.0. A paginated list of the Teachers whose record belongs to the organization, newest first by default (`sort=createdAt` or `-createdAt`). Each Teacher appears ONCE, however many schools or groups they have; Teachers with no current school link are included (`schoolIds` is then empty). `schoolIds` lists only ACTIVE school links (never inferred from groups). `filter[schoolId]` narrows to Teachers with an ACTIVE link to that school, which must belong to the organization (another organization\'s school is 403). The organization in the path must be EXACTLY the session\'s ACTIVE organization and the session must act as ORGANIZATION_MANAGER: another organization (even one the account also administers), no selected organization or another role is 403 ACCESS_DENIED. No search: the names live on the accounts (another module\'s data) and cannot be filtered or sorted by the database here. **Search (0.86.0):** `search` finds by name (every word typed must appear; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal) or by part of the phone number (3 or more digits, typed as 010..., +2010... or with Arabic digits); the total counts the matches only.',
       authorization: {
         authentication: 'required',
         roles: ['ORGANIZATION_MANAGER'],

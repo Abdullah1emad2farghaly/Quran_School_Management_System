@@ -1,7 +1,7 @@
 import type { ParentChildrenCounter } from '../../application/ports/parent-children-counter';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { body, param, type ValidationChain } from 'express-validator';
-import { parseListQuery, sendCreated, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
+import { parseListQuery, sendPaginated, sendSuccess, validate, type ListQuerySpec } from '../../../04-validation-api/public';
 import type { RequirePermission } from '../../../12-authorization-engine/public';
 import { SCHOOL_TARGET_TYPE } from '../../../16-schools/public';
 import { PARENT_TARGET_TYPE, ParentPermissions } from '../../application/services/parent-authorization';
@@ -26,11 +26,8 @@ const handle =
     fn(req, res).catch(next);
   };
 
-const text = (field: string, max: number): ValidationChain =>
-  body(field).isString().withMessage('INVALID_VALUE').bail().trim().notEmpty().withMessage('REQUIRED_FIELD').isLength({ max }).withMessage('INVALID_VALUE');
 const optionalText = (field: string, max: number): ValidationChain =>
   body(field).optional({ values: 'null' }).isString().withMessage('INVALID_VALUE').bail().isLength({ max }).withMessage('INVALID_VALUE');
-const requiredUuid = (field: string): ValidationChain => body(field).isString().withMessage('INVALID_VALUE').bail().isUUID().withMessage('INVALID_VALUE');
 
 /** The only address input: the optional free-text last section (village / locality). The rest of the address comes from the school. */
 const addressChains = (): ValidationChain[] => [optionalText('villageName', 200)];
@@ -46,19 +43,22 @@ export const PARENT_LIST_SPEC: ListQuerySpec = {
   sortable: { createdAt: 'createdAt' },
   defaultSort: [{ key: 'createdAt', direction: 'desc' }],
   filters: {},
+  /** 0.86.0 (owner decision of 2026-12-14): by name (every word; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal) or by part of the phone (3+ digits). */
+  search: { maxLength: 100 },
 };
 
 /**
  * /parents. Endpoints (all under /api/v1). Authorization is enforced by the Authorization Engine (`requirePermission`):
- *   POST   /parents                          parents.parent.create         SCHOOL_MANAGER of `schoolId`        create (or reuse) a Parent and link it to the school
  *   GET    /parents/me                       parents.parent.read-own       PARENT                              the caller's own profile (no id accepted)
  *   GET    /parents/schools/:schoolId        parents.parent.list           SCHOOL_MANAGER of the school        the Parents linked to the school (paginated)
  *   GET    /parents/:id                      parents.parent.read           SCHOOL_MANAGER of a linked school   one Parent
  *   PATCH  /parents/:id                      parents.parent.update         same                                correct the name, the phone and/or the free-text locality (0.81.0)
  *   POST   /parents/:id/reset-password       parents.parent.reset-password same                                issue a new temporary password (0.81.0; shown once)
  *   DELETE /parents/:id/schools/:schoolId    parents.school-link.remove    SCHOOL_MANAGER of that school       end the Parent-to-School link (account and other links untouched)
+ * 0.88.0 (owner decision of 2026-12-14): there is NO Parent registration endpoint: a Parent is found or created (and linked to the school) when a Student is
+ * registered with the Parent's phone (`POST /students`, Module 19, which also checks `parents.parent.create` on the school).
  * There is deliberately no deactivate/delete of a Parent (decision D-3 is open). ORGANIZATION_MANAGER and MAIN_ADMIN have no Parent permission.
- * The actor always comes from the verified token. The scope target is the school (creation, listing, link removal) or the Parent (read, update);
+ * The actor always comes from the verified token. The scope target is the school (listing, link removal) or the Parent (read, update);
  * the scope resolvers load the links from the server and never trust a client-claimed school.
  */
 export function createParentRouter(deps: ParentRouterDeps): Router {
@@ -70,14 +70,6 @@ export function createParentRouter(deps: ParentRouterDeps): Router {
   const onSchoolParam = { target: (req: Request) => ({ type: SCHOOL_TARGET_TYPE, id: req.params.schoolId as string }) };
   const parentId = param('id').isUUID().withMessage('INVALID_VALUE');
   const schoolIdParam = param('schoolId').isUUID().withMessage('INVALID_VALUE');
-
-  router.post(
-    '/',
-    auth,
-    validate(requiredUuid('schoolId'), text('name', 200), text('phone', 40), ...addressChains()),
-    guard(ParentPermissions.CREATE, { target: (req) => ({ type: SCHOOL_TARGET_TYPE, id: req.body.schoolId as string }) }),
-    handle(async (req, res) => sendCreated(res, await h.createParent(sessionAuthRequired(req), req.body))),
-  );
 
   // `/me` and `/schools/:schoolId` are declared BEFORE `/:id` so they are never read as a parent id.
   router.get(
@@ -94,7 +86,7 @@ export function createParentRouter(deps: ParentRouterDeps): Router {
     guard(ParentPermissions.LIST, onSchoolParam),
     handle(async (req, res) => {
       const query = parseListQuery(req.query as Record<string, unknown>, PARENT_LIST_SPEC);
-      sendPaginated(res, await h.listParentsOfSchool({ schoolId: req.params.schoolId as string, sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' }, page: query.page }));
+      sendPaginated(res, await h.listParentsOfSchool({ schoolId: req.params.schoolId as string, sort: query.sort[0] ?? { key: 'createdAt', direction: 'desc' }, ...(query.search !== undefined && query.search.trim() !== '' ? { search: query.search } : {}), page: query.page }));
     }),
   );
 

@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { AUTH, PARENTS, TEACHERS, createTeachersApi } from '../helpers/teachers-api-harness';
+import { AUTH, TEACHERS, createTeachersApi } from '../helpers/teachers-api-harness';
 
 const PHONE = '01001234568';
 const NAME = 'خالد أحمد حسن';
@@ -111,15 +111,15 @@ describe('the Teacher\'s first login: initial password and mandatory change, enf
   });
 
   it('the same person as Parent + Teacher: ONE account; the Teacher registration changes neither password nor flag; only the account\'s pending change applies', async () => {
-    const { app, t, authA, schoolA } = await setup();
-    // the person is first registered as a Parent (initial password + pending change), then as a Teacher of the same organization
-    const parentMakerAuth = authA;
-    const parent = await request(app).post(PARENTS).set(parentMakerAuth).send({ schoolId: schoolA.id, name: NAME, phone: PHONE, villageName: 'برمشا' });
-    expect(parent.status).toBe(201);
+    const { app, t, authA, schoolA, managerA } = await setup();
+    // the person is first registered as a Parent (initial password + pending change), then as a Teacher of the same organization.
+    // 0.88.0: a Parent is created through POST /students in the real API; the same Module 17 rule is called directly here.
+    const parent = await t.parents.registerParent({ schoolId: schoolA.id, name: NAME, phone: PHONE, villageName: 'برمشا' }, managerA.id);
+    expect(parent.accountCreated).toBe(true);
     const teacher = await request(app).post(TEACHERS).set(authA).send(body(schoolA.id));
     expect(teacher.status).toBe(201);
     expect(teacher.body.data.accountCreated).toBe(false);
-    expect(teacher.body.data.teacher.userId).toBe(parent.body.data.parent.userId);
+    expect(teacher.body.data.teacher.userId).toBe(parent.parent.userId);
 
     const loginRes = await loginRaw(app, PHONE, '4568');
     expect(loginRes.body.data.mustChangePassword).toBe(true); // the SAME pending change, not a second one

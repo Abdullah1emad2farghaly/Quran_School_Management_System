@@ -11,6 +11,9 @@ export { type Clock, SystemClock, FixedClock } from '../domain/contracts/clock';
 export type { TransactionContext, UnitOfWork } from '../domain/contracts/unit-of-work';
 export { BUSINESS_TIMEZONE, businessDateOf, isIsoDate } from '../domain/services/business-time';
 export {
+  SEARCH_MIN_PHONE_DIGITS, nameSearchWords, nameSearchPatterns, nameMatchesSearch, phoneSearchFragments, phoneMatchesSearch, likeContains, personMatchesSearch,
+} from '../domain/services/text-search';
+export {
   PAGINATION,
   type SortDirection,
   type PageRequest,

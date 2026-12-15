@@ -1,6 +1,7 @@
 import {
   SystemClock,
   buildPageResult,
+  personMatchesSearch,
   type Clock,
   type PageRequest,
   type PageResult,
@@ -37,10 +38,15 @@ export interface TeacherRegistrationResult {
   readonly accountCreated: boolean;
 }
 
+/** 0.86.0: a search with something in it (an empty or blank `search` lists everything, as before). */
+const hasSearch = (search: string | undefined): search is string => search !== undefined && search.trim() !== '';
+
 export interface ListTeachersInput {
   readonly schoolId: string;
   readonly sort?: TeacherSortKey;
   readonly direction?: 'asc' | 'desc';
+  /** 0.86.0 (owner decision of 2026-12-14): by name (every word; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal) or by part of the phone (3+ digits, any typing). */
+  readonly search?: string;
   readonly page: PageRequest;
 }
 
@@ -53,6 +59,8 @@ export interface ListOrganizationTeachersInput {
   readonly schoolId?: string;
   readonly sort?: TeacherSortKey;
   readonly direction?: 'asc' | 'desc';
+  /** 0.86.0 (owner decision of 2026-12-14): by name (every word; Arabic letters ا/أ/إ/آ, ه/ة, ي/ى treated as equal) or by part of the phone (3+ digits, any typing). */
+  readonly search?: string;
   readonly page: PageRequest;
 }
 
@@ -76,7 +84,7 @@ export interface TeacherServiceDeps {
   readonly teachers: TeacherRepository;
   readonly links: TeacherSchoolLinkRepository;
   readonly schools: Pick<SchoolLookup, 'findById'>;
-  readonly identity: Pick<IdentityService, 'findById' | 'findByPhone' | 'createUser'> & Partial<Pick<IdentityService, 'changePhone' | 'correctFullName' | 'resetPassword'>>;
+  readonly identity: Pick<IdentityService, 'findById' | 'findByPhone' | 'createUser'> & Partial<Pick<IdentityService, 'changePhone' | 'correctFullName' | 'resetPassword' | 'findManyByIds'>>;
   readonly roles: Pick<RoleService, 'assignRole' | 'hasRole'>;
   /** Read-only: a Parent record of the same account must belong to the same organization (Teacher + Parent on one account). */
   readonly parents: Pick<ParentLookup, 'findByUserId'>;
@@ -250,8 +258,9 @@ export class TeacherService {
 
   /** The Teachers with an ACTIVE link to `schoolId` (the route has already proven the caller manages that school). */
   async listTeachersOfSchool(input: ListTeachersInput, tx?: TransactionContext): Promise<PageResult<TeacherListItemDto>> {
+    const ids = hasSearch(input.search) ? await this.teacherIdsMatching({ schoolId: input.schoolId }, input.search, tx) : undefined;
     const { items, total } = await this.teachers.listBySchool(
-      { schoolId: input.schoolId, sort: input.sort ?? 'createdAt', direction: input.direction ?? 'desc', page: input.page },
+      { schoolId: input.schoolId, sort: input.sort ?? 'createdAt', direction: input.direction ?? 'desc', ...(ids !== undefined ? { ids } : {}), page: input.page },
       tx,
     );
     const links = await this.links.listActiveByTeachers(items.map((t) => t.id), tx);
@@ -273,12 +282,16 @@ export class TeacherService {
       const school = await this.schools.findById(input.schoolId, tx);
       if (!school || school.organizationId !== input.organizationId) throw authorizationError('ACCESS_DENIED');
     }
+    const ids = hasSearch(input.search)
+      ? await this.teacherIdsMatching({ organizationId: input.organizationId, ...(input.schoolId !== undefined ? { schoolId: input.schoolId } : {}) }, input.search, tx)
+      : undefined;
     const { items, total } = await this.teachers.listByOrganization(
       {
         organizationId: input.organizationId,
         ...(input.schoolId !== undefined ? { schoolId: input.schoolId } : {}),
         sort: input.sort ?? 'createdAt',
         direction: input.direction ?? 'desc',
+        ...(ids !== undefined ? { ids } : {}),
         page: input.page,
       },
       tx,
@@ -286,6 +299,21 @@ export class TeacherService {
     const links = await this.links.listActiveByTeachers(items.map((t) => t.id), tx);
     const dtos = await Promise.all(items.map(async (teacher) => toTeacherDto({ teacher, ...(await this.accountOf(teacher.userId, tx)), links: links.get(teacher.id) ?? [] })));
     return buildPageResult(dtos, total, input.page);
+  }
+
+  /**
+   * 0.86.0: the Teachers of the scope whose account name or phone matches the search. The name and phone live on the login account (Module 08): ONE batched account read
+   * (one read per account when the batched read is not wired), the shared rule of Module 00, then the list is paged in SQL on the matching ids.
+   */
+  private async teacherIdsMatching(scope: { readonly schoolId?: string; readonly organizationId?: string }, search: string, tx?: TransactionContext): Promise<string[]> {
+    const candidates = await this.teachers.listAccounts(scope, tx);
+    if (candidates.length === 0) return [];
+    const userIds = candidates.map((c) => c.userId);
+    const accounts = this.identity.findManyByIds
+      ? await this.identity.findManyByIds(userIds, tx)
+      : (await Promise.all(userIds.map((id) => this.identity.findById(id, tx)))).filter((a): a is NonNullable<typeof a> => a !== undefined);
+    const byId = new Map(accounts.map((a) => [a.id, a]));
+    return candidates.filter((c) => { const a = byId.get(c.userId); return a !== undefined && personMatchesSearch(a, search); }).map((c) => c.teacherId);
   }
 
   // ---------------------------------------------------------------------------------------------- school relationship

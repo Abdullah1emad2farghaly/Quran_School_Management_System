@@ -86,17 +86,28 @@ export class SequelizeParentRepository implements ParentRepository {
     const transaction = sequelizeTransactionOf(tx) ?? null;
     const join = 'JOIN parent_schools ps ON ps.parent_id = p.id AND ps.school_id = :schoolId AND ps.active = 1';
     const direction = query.direction === 'asc' ? 'ASC' : 'DESC';
-    const counted = await this.db.query<{ total: number | string }>(`SELECT COUNT(*) AS total FROM parents p ${join}`, {
-      replacements: { schoolId: query.schoolId },
+    // 0.86.0: the search narrows to the matching Parent ids in the SAME WHERE that counts and pages.
+    if (query.ids !== undefined && query.ids.length === 0) return { items: [], total: 0 };
+    const idsClause = query.ids !== undefined ? ' WHERE p.id IN (:ids)' : '';
+    const ids = query.ids !== undefined ? { ids: [...query.ids] } : {};
+    const counted = await this.db.query<{ total: number | string }>(`SELECT COUNT(*) AS total FROM parents p ${join}${idsClause}`, {
+      replacements: { schoolId: query.schoolId, ...ids },
       type: QueryTypes.SELECT,
       transaction,
     });
-    const rows = await this.db.query<ParentRow>(`${SELECT} ${join} ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, p.id ASC LIMIT :limit OFFSET :offset`, {
-      replacements: { schoolId: query.schoolId, limit: query.page.pageSize, offset: (query.page.page - 1) * query.page.pageSize },
+    const rows = await this.db.query<ParentRow>(`${SELECT} ${join}${idsClause} ORDER BY ${SORT_COLUMN[query.sort]} ${direction}, p.id ASC LIMIT :limit OFFSET :offset`, {
+      replacements: { schoolId: query.schoolId, ...ids, limit: query.page.pageSize, offset: (query.page.page - 1) * query.page.pageSize },
       type: QueryTypes.SELECT,
       transaction,
     });
     return { items: rows.map((r) => this.toParent(r)), total: Number(counted[0]?.total ?? 0) };
+  }
+
+  async listAccountsOfSchool(schoolId: string, tx?: TransactionContext): Promise<Array<{ parentId: string; userId: string }>> {
+    return this.db.query<{ parentId: string; userId: string }>(
+      'SELECT p.id AS parentId, p.user_id AS userId FROM parents p JOIN parent_schools ps ON ps.parent_id = p.id AND ps.school_id = :schoolId AND ps.active = 1',
+      { replacements: { schoolId }, type: QueryTypes.SELECT, transaction: sequelizeTransactionOf(tx) ?? null },
+    );
   }
 
   async listBySchools(query: ParentSchoolsListQuery, tx?: TransactionContext): Promise<{ items: Parent[]; total: number }> {

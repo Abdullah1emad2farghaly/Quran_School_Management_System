@@ -2,7 +2,7 @@ import type { IdentityService } from '../../../08-identity-core/public';
 import type { SchoolLookup } from '../../../16-schools/public';
 import type { ParentLookup } from '../../../17-parents/public';
 import type { TeacherLookup } from '../../../18-teachers/public';
-import type { StudentNationalIdLookup } from '../../../19-students/public';
+import type { StudentChildrenReportLookup, StudentNationalIdLookup } from '../../../19-students/public';
 import type { GroupNameLookup } from '../../../20-groups/public';
 import type { GroupScheduleService } from '../../../23-group-schedules/public';
 import type { ImportDirectory } from '../../application/ports/import-directory';
@@ -12,7 +12,7 @@ export interface ServiceImportDirectoryDeps {
   readonly identity: Pick<IdentityService, 'findByPhone'>;
   readonly parents: Pick<ParentLookup, 'findByUserId' | 'isLinkedToSchool'>;
   readonly teachers: Pick<TeacherLookup, 'findByUserId' | 'isLinkedToSchool'>;
-  readonly students: StudentNationalIdLookup;
+  readonly students: StudentNationalIdLookup & Pick<StudentChildrenReportLookup, 'listChildrenOfParentForReport'>;
   readonly groups: GroupNameLookup;
   readonly schedules: Pick<GroupScheduleService, 'listSlots' | 'listOwnSchedule'>;
 }
@@ -42,6 +42,7 @@ export function createServiceImportDirectory(deps: ServiceImportDirectoryDeps): 
       const student = await deps.students.findByNationalId(nationalId, tx);
       return student ? { id: student.id, schoolId: student.schoolId, parentId: student.parentId, status: student.status } : undefined;
     },
+    listChildNamesOfParent: async (parentId, tx) => (await deps.students.listChildrenOfParentForReport({ parentId }, tx)).map((c) => c.fullName),
     currentGroupOfStudent: async (studentId, tx) => {
       const current = (await deps.groups.listAssignmentHistoryOfStudent(studentId, tx)).find((a) => a.unassignedAt === null);
       return current ? { id: current.groupId, name: current.groupName } : undefined;

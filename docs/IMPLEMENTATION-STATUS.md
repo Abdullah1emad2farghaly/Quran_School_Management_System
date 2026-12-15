@@ -91,3 +91,15 @@ IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-13): `GET /audit-logs` and `/
 
 ## 0.85.0 addendum: Module 42 Session Recitation
 IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-14): one endpoint each to read, define assignments and record memorization AND revision (`/api/v1/recitation`), all-or-nothing, logic of Modules 27/28 unchanged; the six former session endpoints of Modules 27/28 removed. No migration. Frontend must switch to `/recitation`. Details: `docs/PROJECT-CHANGELOG.md` 0.85.0, `docs/SESSION-RECITATION.md`.
+
+## 0.86.0 addendum: search in the people lists
+IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-14): `?search=` on the Parent and Teacher lists (name or part of the phone) and the Student lists (name), Arabic letters folded for the search. Modules 00, 17, 18, 19; no migration. Details: `docs/PROJECT-CHANGELOG.md` 0.86.0.
+
+## 0.87.0 addendum: compound names
+IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-14): a compound name (عبد الله، أبو بكر، صلاح الدين...) counts as one part of a person's name, for the three-part rules and the Student ↔ Parent name match. Modules 08, 17, 18, 19 (messages); no migration. Details: `docs/PROJECT-CHANGELOG.md` 0.87.0.
+
+## 0.88.0 addendum: Parent created with the Student
+IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-14): `POST /parents` removed; `POST /students` takes a four-part name and the Parent's phone and finds, links or creates the Parent (same identity rules), refusing a second child with the same name. Modules 17, 19; no migration. Details: `docs/PROJECT-CHANGELOG.md` 0.88.0.
+
+## 0.88.2 addendum: Excel import follows the Student registration rule
+IMPLEMENTED, UNVERIFIED: no Parent name column; four-part Student name (Parent = last three parts); same-name children are conflicts. Module 36 (+ Module 19 public exports); no migration. Details: `docs/PROJECT-CHANGELOG.md` 0.88.2.

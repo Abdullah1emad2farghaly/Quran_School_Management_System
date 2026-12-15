@@ -19,7 +19,7 @@ Status: IMPLEMENTED (unit, HTTP, API-conformance and real-database tests pass in
 ## HTTP API (`/api/v1/parents`, OpenAPI in `parent.openapi.ts`, served at `/api-docs`)
 | Method and path | Permission | Who |
 |---|---|---|
-| `POST /parents` | `parents.parent.create` | SCHOOL_MANAGER of `schoolId` |
+| ~~`POST /parents`~~ (removed in 0.88.0) | `parents.parent.create` is still checked by `POST /students` | the Parent is found, linked or created when a Student is registered |
 | `GET /parents/me` | `parents.parent.read-own` | PARENT (own record from the token) |
 | `GET /parents/schools/{schoolId}` | `parents.parent.list` | SCHOOL_MANAGER of the school |
 | `GET /parents/{id}` | `parents.parent.read` | SCHOOL_MANAGER of a school the Parent is linked to |
@@ -60,3 +60,16 @@ Each Parent of the school list carries `childrenCount`: how many students the Pa
 - `POST /parents/{id}/reset-password` (`parents.parent.reset-password`): a NEW 8-digit temporary password, returned once (`temporaryPassword`, `mustChangePassword: true`), stored only as a hash; the account must change it at the next sign-in and every session is revoked (`PASSWORD_RESET`). Refused for a privileged account; allowed for a Parent linked to several schools. No existing password is ever shown (impossible: one-way hashes, §23).
 - The decision "may this manager change this account" is the port `PersonAccountEditGuard` (`application/ports/person-account-edit-guard.ts`), implemented by `createPersonAccountEditGuard` (`application/services/person-account-edit-guard-service.ts`) and wired in `src/config/person-account-edit-guard.ts` with the Teacher links of Module 18 (Module 17 never imports Module 18). Without a guard nothing about an account can change (fail closed).
 - Audit: `UserFullNameCorrected`, `UserPhoneChanged`, `UserPasswordReset` (identity records, actor = the manager).
+
+## Search (0.86.0, owner decision of 2026-12-14)
+`?search=` on `GET /parents/schools/{schoolId}`: by name or by part of the phone. A name search matches when every word typed appears in the name (any order; part of a word is enough); for the search only, ا/أ/إ/آ, ه/ة and ي/ى are the same letter, and tatweel / short vowels typed are ignored. A phone search is 3 or more digits in any typing (010..., +2010..., 0020..., Arabic digits, spaces or dashes). Names and phones live on the login account (Module 08): the school's Parents are matched on one batched account read, then the page is read in SQL on the matching ids. At most 100 characters; an empty search lists everything. The search narrows the list in the same query that counts and pages (the total counts matches only) and never widens the scope. Shared rule: `00-shared-kernel/domain/services/text-search.ts`.
+
+## Compound names (0.87.0, owner decision of 2026-12-14)
+«صلاح الدين محمد علي» is a valid three-part Parent name. A compound name counts as ONE part: عبد / أبو / أبي / أبا with the next word, and a word with الدين / الله / الإسلام / الحق / الرب after it. The name is stored exactly as typed. Rule: Module 08 `personNameParts`.
+
+## No Parent registration endpoint (0.88.0, owner decision of 2026-12-14)
+`POST /parents` was removed. The School Manager registers a Student (`POST /students`) with the Student's FOUR-part name and the Parent's phone; the Parent's three-part name is the last three parts of that name. Module 17 `ParentService.ensureParentForStudent` (public type `ParentForStudentResolver`) applies the same identity rules as before:
+- an account with that phone must carry the same three-part name (`PARENT_IDENTITY_CONFLICT`), be active (`PARENT_ACCOUNT_INACTIVE`) and belong to the school's organization (`PARENT_ORGANIZATION_CONFLICT`);
+- a Parent already linked to the school is reused (no error); a Parent of the organization not linked to the school yet is linked to it;
+- no account with that phone: the account (initial password = the last four digits of the phone, mandatory first-login change), the PARENT role, the Parent (school's unit + the optional `villageName`) and the link are created.
+`ParentService.registerParent` stays as an internal service method (the Excel import, tests). The other Parent endpoints (read, list, search, edit, password reset, link removal) are unchanged.

@@ -1,6 +1,9 @@
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { NATIONAL_ID, STUDENT_NAME } from '../../helpers/students-harness';
+import { NATIONAL_ID } from '../../helpers/students-harness';
+
+/** 0.88.0: four parts; parts 2-4 are the Parent's three-part name (the harness Parent is أحمد محمد علي). */
+const STUDENT_NAME = 'عمر أحمد محمد علي';
 import { STUDENTS, createStudentsApi } from '../../helpers/students-api-harness';
 import { ApiConformance } from '../support/conformance';
 
@@ -21,18 +24,24 @@ describe('Module 19 endpoints conform to their OpenAPI documentation (real respo
     const auth = await login(manager);
     const auth2 = await login(manager2);
     const parent = await t.newParent(school.id, manager.id);
-    const body = (over: Record<string, unknown> = {}) => ({ schoolId: school.id, parentId: parent.id, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, gender: 'MALE', ...over });
+    const body = (over: Record<string, unknown> = {}) => ({ schoolId: school.id, parentPhone: parent.phone, fullName: STUDENT_NAME, nationalId: NATIONAL_ID, gender: 'MALE', ...over });
 
     // register
     const created = api.conforms(await request(app).post(STUDENTS).set(auth).send(body()));
     expect(created.status).toBe(201);
     const id = created.body.data.id as string;
     api.conforms(await request(app).post(STUDENTS).set(auth).send({})); // 400 validation
-    api.conforms(await request(app).post(STUDENTS).set(auth).send(body({ fullName: 'عمر أحمد' }))); // 400 name
+    api.conforms(await request(app).post(STUDENTS).set(auth).send(body({ fullName: 'عمر أحمد محمد' }))); // 400 not four parts
     api.conforms(await request(app).post(STUDENTS).send(body())); // 401
     api.conforms(await request(app).post(STUDENTS).set(auth2).send(body())); // 403
     api.conforms(await request(app).post(STUDENTS).set(auth).send(body())); // 409 duplicate National ID
-    api.conforms(await request(app).post(STUDENTS).set(auth).send(body({ nationalId: '30001010123457', fullName: 'عمر خالد محمد' }))); // 422 name mismatch
+    api.conforms(await request(app).post(STUDENTS).set(auth).send(body({ nationalId: '30001010123457', fullName: 'عمر خالد محمد علي' }))); // 409 the phone's account has another name
+    api.conforms(await request(app).post(STUDENTS).set(auth).send(body({ nationalId: '30001010123457' }))); // 409 same child name for this Parent
+    const fresh = api.conforms(await request(app).post(STUDENTS).set(auth).send(body({ nationalId: '30001010123457', fullName: 'يوسف خالد محمود سعيد', parentPhone: '01007776655', villageName: 'مطاي' })));
+    expect(fresh.body.data).toMatchObject({ parentAccountCreated: true, parentLinkedToSchool: true }); // 201 a new Parent
+    await t.service.deactivateSchool(school2.id, t.orgAdmin.id);
+    api.conforms(await request(app).post(STUDENTS).set(auth2).send(body({ schoolId: school2.id, nationalId: '30001010123460' }))); // 422 school not active
+    await t.service.reactivateSchool(school2.id, t.orgAdmin.id);
 
     // own children (Parent) and read
     const parentAuth = await loginParent((await t.h.identity.findById(parent.userId))!.phone);
@@ -42,6 +51,7 @@ describe('Module 19 endpoints conform to their OpenAPI documentation (real respo
 
     expect(api.conforms(await request(app).get(`${STUDENTS}/schools/${school.id}?filter[status]=ACTIVE&sort=-createdAt`).set(auth)).status).toBe(200);
     api.conforms(await request(app).get(`${STUDENTS}/schools/${school.id}`).set(auth2)); // 403
+    expect(api.conforms(await request(app).get(`${STUDENTS}/schools/${school.id}?search=${encodeURIComponent('عمر')}`).set(auth)).status).toBe(200); // 0.86.0: search by name
     api.conforms(await request(app).get(`${STUDENTS}/schools/not-a-uuid`).set(auth)); // 400
 
     // the Students of one Parent (School Manager)

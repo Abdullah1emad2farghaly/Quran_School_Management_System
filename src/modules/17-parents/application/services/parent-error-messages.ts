@@ -2,7 +2,7 @@ import type { ErrorMessageEntry } from '../../../03-error-localization/public';
 import { ParentErrorCodes } from '../../domain/errors/parent-errors';
 
 export const PARENT_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
-  { code: ParentErrorCodes.INVALID_PARENT_NAME, message: { ar: 'اسم ولي الأمر غير صالح: يجب أن يتكوّن من ثلاثة أجزاء بالضبط ولا يتجاوز 200 حرف.', en: 'The parent name is not valid: it must have exactly three parts and at most 200 characters.' } },
+  { code: ParentErrorCodes.INVALID_PARENT_NAME, message: { ar: 'اسم ولي الأمر غير صالح: يجب أن يتكوّن من ثلاثة أجزاء بالضبط ولا يتجاوز 200 حرف (الاسم المركّب مثل «عبد الله» أو «صلاح الدين» يُحسب جزءًا واحدًا).', en: 'The parent name is not valid: it must have exactly three parts and at most 200 characters (a compound name such as Abdullah «عبد الله» or Salah El-Din «صلاح الدين» counts as one part).' } },
   { code: ParentErrorCodes.PARENT_SCHOOL_ADDRESS_MISSING, message: { ar: 'عنوان المدرسة غير مكتمل: لا توجد وحدة إدارية للمدرسة، فلا يمكن اشتقاق عنوان ولي الأمر منها. حدّد الوحدة الإدارية للمدرسة أولاً.', en: 'The school has no administrative unit, so the parent address cannot be derived from it. Set the school administrative unit first.' } },
   { code: ParentErrorCodes.PARENT_UPDATE_EMPTY, message: { ar: 'لا يوجد أي تعديل مطلوب: أرسل الاسم (name) أو رقم الهاتف (phone) أو اسم القرية / المنطقة (villageName).', en: 'Nothing to update: send name, phone or villageName.' } },
   { code: ParentErrorCodes.PARENT_NOT_FOUND, message: { ar: 'ولي الأمر غير موجود.', en: 'The parent was not found.' } },

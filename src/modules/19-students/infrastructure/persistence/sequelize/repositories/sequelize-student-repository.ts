@@ -1,5 +1,5 @@
 import { QueryTypes, UniqueConstraintError, type Sequelize } from 'sequelize';
-import type { TransactionContext } from '../../../../../00-shared-kernel/public';
+import { nameSearchPatterns, type TransactionContext } from '../../../../../00-shared-kernel/public';
 import { sequelizeTransactionOf } from '../../../../../02-database/public';
 import type { StudentListQuery, StudentRepository } from '../../../../application/ports/student-repository';
 import { Student } from '../../../../domain/entities/student';
@@ -10,8 +10,6 @@ import type { StudentStatus } from '../../../../domain/value-objects/student-sta
 
 type Queryable = Pick<Sequelize, 'query'>;
 
-/** LIKE metacharacters in a client's search text are matched literally (MariaDB's default escape character is the backslash). */
-const escapeLike = (value: string): string => value.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 interface StudentRow {
   id: string;
@@ -192,14 +190,16 @@ export class SequelizeStudentRepository implements StudentRepository {
     const statusClause = query.status && query.status.length > 0 ? ' AND s.status IN (:statuses)' : '';
     // Optional narrowing (organization guard, name search, id list), all in the SAME WHERE that COUNT(*) and the page use, so the total can never count a row the page could not show.
     const organizationClause = query.organizationId !== undefined ? ' AND s.organization_id = :organizationId' : '';
-    const searchClause = query.search !== undefined && query.search !== '' ? ' AND s.full_name LIKE :q' : '';
+    // 0.86.0: every word of the search must appear in the name, with the Arabic letters ا أ إ آ / ه ة / ي ى treated as equal (shared rule, Module 00).
+    const patterns = query.search !== undefined ? nameSearchPatterns(query.search) : [];
+    const searchClause = patterns.map((_, i) => ` AND s.full_name REGEXP :q${i}`).join('');
     const idsClause = query.ids === undefined ? '' : query.ids.length === 0 ? ' AND 1 = 0' : ' AND s.id IN (:ids)';
     const replacements = {
       ownerId,
       ...extra,
       ...(statusClause ? { statuses: [...query.status!] } : {}),
       ...(organizationClause ? { organizationId: query.organizationId } : {}),
-      ...(searchClause ? { q: `%${escapeLike(query.search!)}%` } : {}),
+      ...Object.fromEntries(patterns.map((pattern, i) => [`q${i}`, pattern])),
       ...(query.ids !== undefined && query.ids.length > 0 ? { ids: [...query.ids] } : {}),
     };
     const filters = `${organizationClause}${statusClause}${searchClause}${idsClause}`;

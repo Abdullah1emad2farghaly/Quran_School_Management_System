@@ -1,4 +1,4 @@
-import type { TransactionContext } from '../../../00-shared-kernel/public';
+import { nameMatchesSearch, nameSearchWords, type TransactionContext } from '../../../00-shared-kernel/public';
 import type { StudentListQuery, StudentRepository } from '../../application/ports/student-repository';
 import { Student, type StudentSnapshot } from '../../domain/entities/student';
 import type { StudentHistoryEntry } from '../../domain/entities/student-history-entry';
@@ -77,7 +77,7 @@ export class InMemoryStudentRepository implements StudentRepository {
       .filter((r) => match(r) && (!query.status || query.status.length === 0 || query.status.includes(r.status)))
       // Same optional narrowing as the SQL query (organization, case-insensitive name substring, id list), applied before counting and paging.
       .filter((r) => query.organizationId === undefined || r.organizationId === query.organizationId)
-      .filter((r) => !query.search || r.fullName.toLocaleLowerCase().includes(query.search.toLocaleLowerCase()))
+      .filter((r) => !query.search || nameSearchWords(query.search).length === 0 || nameMatchesSearch(r.fullName, query.search)) // 0.86.0: the shared search rule
       .filter((r) => query.ids === undefined || query.ids.includes(r.id))
       .sort((a, b) => {
         const ka = key(a);

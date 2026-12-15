@@ -37,7 +37,8 @@ export class InMemoryTeacherRepository implements TeacherRepository {
     return [...this.rows.values()].filter((r) => ids.has(r.id)).length;
   }
   async listBySchool(query: TeacherListQuery, _tx?: TransactionContext): Promise<{ items: Teacher[]; total: number }> {
-    const ids = new Set(this.activeTeacherIdsOfSchool(query.schoolId));
+    const only = query.ids !== undefined ? new Set(query.ids) : undefined;
+    const ids = new Set(this.activeTeacherIdsOfSchool(query.schoolId).filter((id) => !only || only.has(id)));
     const key = (r: TeacherSnapshot) => r.createdAt.getTime();
     const sign = query.direction === 'asc' ? 1 : -1;
     const all = [...this.rows.values()]
@@ -55,7 +56,7 @@ export class InMemoryTeacherRepository implements TeacherRepository {
     const inSchool = query.schoolId !== undefined ? new Set(this.activeTeacherIdsOfSchool(query.schoolId)) : undefined;
     const sign = query.direction === 'asc' ? 1 : -1;
     const all = [...this.rows.values()]
-      .filter((r) => r.organizationId === query.organizationId && (!inSchool || inSchool.has(r.id)))
+      .filter((r) => r.organizationId === query.organizationId && (!inSchool || inSchool.has(r.id)) && (query.ids === undefined || query.ids.includes(r.id)))
       .sort((a, b) => {
         const ka = a.createdAt.getTime();
         const kb = b.createdAt.getTime();
@@ -63,6 +64,14 @@ export class InMemoryTeacherRepository implements TeacherRepository {
       });
     const start = (query.page.page - 1) * query.page.pageSize;
     return { items: all.slice(start, start + query.page.pageSize).map((r) => Teacher.rehydrate(r)), total: all.length };
+  }
+
+  async listAccounts(scope: { readonly schoolId?: string; readonly organizationId?: string }, _tx?: TransactionContext): Promise<Array<{ teacherId: string; userId: string }>> {
+    if (scope.schoolId === undefined && scope.organizationId === undefined) return [];
+    const inSchool = scope.schoolId !== undefined ? new Set(this.activeTeacherIdsOfSchool(scope.schoolId)) : undefined;
+    return [...this.rows.values()]
+      .filter((r) => (scope.organizationId === undefined || r.organizationId === scope.organizationId) && (!inSchool || inSchool.has(r.id)))
+      .map((r) => ({ teacherId: r.id, userId: r.userId }));
   }
 
   snapshot(): Array<[string, TeacherSnapshot]> {
