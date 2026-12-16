@@ -109,3 +109,7 @@ IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-15): Module 22 BACKWARD read
 
 ## 0.90.0 addendum: evaluation + recitation "as assigned" in one request
 IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-16): `POST /evaluations/sessions/{id}/records` accepts per-student `memorizationAsAssigned` / `revisionAsAssigned`; Modules 27 / 28 record the scheduled ACTIVE assignment's own range (`recordAsAssigned`, new public method) in the evaluation's transaction with the same GPS reading; no assignment = `EVALUATION_NO_ASSIGNMENT_TO_RECORD` (whole request), already fulfilled = `ALREADY_RECORDED`, allowed on create and modify. Modules 27, 28, 29; no migration. Details: `docs/PROJECT-CHANGELOG.md` 0.90.0, `docs/EVALUATIONS.md`.
+
+## 0.91.0 addendum: per-session STUDENT report
+IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-16): `GET /reports/student/sessions` (+ `/csv`, `/xlsx`): one row per session with memorization (assigned / recited / matched), revision, evaluation (scores + note), attendance, group and acting Teacher; authorized like the STUDENT report. Module 38 (+ read-only contracts in Modules 27, 28, 29); no migration. Details: `docs/REPORT-MODULES.md` (0.91.0), `docs/PROJECT-CHANGELOG.md` 0.91.0.
+

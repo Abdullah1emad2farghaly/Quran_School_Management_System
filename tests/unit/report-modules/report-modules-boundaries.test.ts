@@ -21,7 +21,8 @@ describe('Module 38 boundaries (slices 1-6: PAYMENT, ATTENDANCE, MEMORIZATION, R
     expect(modules.filter(({ spec }) => !/\/\d{2}-[a-z-]+\/public$/.test(spec))).toEqual([]);
     const deps = new Set(modules.map(({ spec }) => Number(/\/(\d{2})-/.exec(spec)![1])));
     expect([...deps].filter((n) => n >= 38)).toEqual([]);
-    expect([...deps].sort((a, b) => a - b)).toEqual([0, 4, 16, 17, 18, 19, 20, 26, 27, 28, 29, 30, 33, 34, 37]);
+    // 0.91.0: + 21 (surah names for the per-session report files) and 24 (the sessions of the per-session STUDENT report), both through their public contract.
+    expect([...deps].sort((a, b) => a - b)).toEqual([0, 4, 16, 17, 18, 19, 20, 21, 24, 26, 27, 28, 29, 30, 33, 34, 37]);
   });
 
   it('owns no table and no repository: it reads only through public contracts and never imports a database library', () => {

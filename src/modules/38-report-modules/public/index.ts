@@ -17,6 +17,10 @@ export type { GroupReportSources } from '../application/ports/group-report-sourc
 export type { ParentReport, ParentReportChildRef, ParentReportParent, ParentReportRequest } from '../application/dto/parent-report';
 export type { ParentReportSources } from '../application/ports/parent-report-sources';
 export type { StudentReportSources } from '../application/ports/student-report-sources';
+export type { ReportRange, SessionAssignmentCell, SessionEvaluationCell, SessionRecitation, SessionRecordCell, StudentSessionRow, StudentSessionsReport, StudentSessionsReportRequest } from '../application/dto/student-sessions-report';
+export type { ReportEvaluationFact, ReportRecordFact, ReportSessionFact, StudentSessionsReportSources } from '../application/ports/student-sessions-report-sources';
+export { buildStudentSessionsReport } from '../application/services/student-sessions-report-builder';
+export { rangeText, studentSessionsReportTable } from '../application/services/report-tables';
 export type { StudentReportPageMeta } from '../application/services/student-report-builder';
 export type { PaymentReportSources } from '../application/ports/payment-report-sources';
 export type { AttendanceReportSources } from '../application/ports/attendance-report-sources';
@@ -33,6 +37,7 @@ export { PublicTeacherReportSources, type PublicTeacherReportSourcesDeps } from 
 export { PublicGroupReportSources, type PublicGroupReportSourcesDeps } from '../infrastructure/services/public-group-report-sources';
 export { PublicParentReportSources, type PublicParentReportSourcesDeps } from '../infrastructure/services/public-parent-report-sources';
 export { PublicStudentReportSources, type PublicStudentReportSourcesDeps } from '../infrastructure/services/public-student-report-sources';
+export { PublicStudentSessionsReportSources, type PublicStudentSessionsReportSourcesDeps } from '../infrastructure/services/public-student-sessions-report-sources';
 export { averageOf } from '../application/services/evaluation-stats';
 export { buildCsv } from '../infrastructure/exports/csv-exporter';
 export { buildXlsx, buildXlsxWorkbook } from '../infrastructure/exports/xlsx-exporter';

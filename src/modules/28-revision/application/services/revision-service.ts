@@ -339,6 +339,60 @@ export class RevisionService {
     };
   }
 
+  /**
+   * PUBLIC READ for the reports (Module 38, 0.91.0, additive, read-only): EVERY revision record of one student, oldest session first (all pages of `listStudentRecords`).
+   * The caller has already proven the student lies inside the requester's reporting scope.
+   */
+  async listAllStudentRecordsForReport(studentId: string, tx?: TransactionContext): Promise<RecordDto[]> {
+    const all: RecordDto[] = [];
+    for (let page = 1; ; page += 1) {
+      const result = await this.listStudentRecords(studentId, { direction: 'asc', page: { page, pageSize: 100 } }, tx);
+      all.push(...result.items);
+      if (page >= result.totalPages || result.items.length === 0) return all;
+    }
+  }
+
+  /**
+   * PUBLIC READ for the reports (Module 38, 0.91.0, additive, read-only): for each session, the revision assignments that were SCHEDULED for this student in it (the shared one of a
+   * GROUP-mode group or the student's own in an INDIVIDUAL group), by exactly the rule of `getScheduledRevision` (the same private computation; the group's ACTIVE assignments and the
+   * defining sessions are read once for all the sessions). An unknown session id has no entry. Creates and changes nothing.
+   */
+  async listScheduledForStudentSessions(studentId: string, sessionIds: readonly string[], tx?: TransactionContext): Promise<ReadonlyMap<string, AssignmentDto[]>> {
+    const out = new Map<string, AssignmentDto[]>();
+    const sessions = new Map<string, ClassSessionDto>();
+    const getSession = async (id: string): Promise<ClassSessionDto> => {
+      let found = sessions.get(id);
+      if (!found) {
+        found = await this.sessions.getSession(id, tx);
+        sessions.set(id, found);
+      }
+      return found;
+    };
+    const modes = new Map<string, string>();
+    const actives = new Map<string, RevisionAssignment[]>();
+    for (const sessionId of new Set(sessionIds)) {
+      let session: ClassSessionDto;
+      try {
+        session = await getSession(sessionId);
+      } catch {
+        continue;
+      }
+      let mode = modes.get(session.groupId);
+      if (mode === undefined) {
+        mode = (await this.groups.getGroup(session.groupId)).learningMode;
+        modes.set(session.groupId, mode);
+      }
+      let active = actives.get(session.groupId);
+      if (!active) {
+        active = (await this.repo.listActiveAssignmentsOfGroup(session.groupId, tx)).filter((a) => a.snapshot.studentId === null || a.snapshot.studentId === studentId);
+        actives.set(session.groupId, active);
+      }
+      const scheduled = await this.scheduledAssignments(session, mode, tx, { active, getSession });
+      out.set(sessionId, scheduled.filter((a) => a.snapshot.studentId === null || a.snapshot.studentId === studentId).map(toAssignmentDto));
+    }
+    return out;
+  }
+
   /** Append-only histories (tests now, History & Audit (35) later; no endpoint yet). */
   listCorrectionsOfSession(sessionId: string, tx?: TransactionContext): Promise<RevisionCorrection[]> {
     return this.repo.listCorrectionsOfSession(sessionId, tx);
@@ -388,13 +442,21 @@ export class RevisionService {
    * started (never one defined during it), the newest per student (or the shared one), and not yet fulfilled in an EARLIER session. An assignment nobody fulfilled and nobody
    * replaced stays scheduled for every later session: this is how cancellation, rescheduling and Teacher absence carry it forward unchanged. Stable for past sessions.
    */
-  private async scheduledAssignments(session: ClassSessionDto, mode: string, tx?: TransactionContext): Promise<RevisionAssignment[]> {
-    const active = await this.repo.listActiveAssignmentsOfGroup(session.groupId, tx);
+  /**
+   * The assignments scheduled for `session` (the newest ACTIVE one per subject defined in an earlier session, not yet fulfilled before it). 0.91.0: `preload` lets a report
+   * reuse the group's ACTIVE assignments and the defining sessions across many sessions (the rule itself is unchanged; without `preload` nothing changes).
+   */
+  private async scheduledAssignments(
+    session: ClassSessionDto, mode: string, tx?: TransactionContext,
+    preload?: { readonly active?: readonly RevisionAssignment[]; readonly getSession?: (sessionId: string) => Promise<ClassSessionDto> },
+  ): Promise<RevisionAssignment[]> {
+    const active = preload?.active ?? (await this.repo.listActiveAssignmentsOfGroup(session.groupId, tx));
+    const sessionOf = preload?.getSession ?? ((sessionId: string) => this.sessions.getSession(sessionId, tx));
     const newest = new Map<string, { a: RevisionAssignment; at: number }>();
     for (const a of active) {
       if (a.snapshot.definedInSessionId === session.id) continue;
       if ((mode === 'GROUP') !== (a.snapshot.studentId === null)) continue;
-      const defining = await this.sessions.getSession(a.snapshot.definedInSessionId, tx);
+      const defining = await sessionOf(a.snapshot.definedInSessionId);
       if (defining.scheduledEnd.getTime() > session.scheduledStart.getTime()) continue;
       const key = subjectKeyOf(a.snapshot.studentId);
       const at = defining.scheduledStart.getTime() * 1_000 + (a.snapshot.createdAt.getTime() % 1_000);

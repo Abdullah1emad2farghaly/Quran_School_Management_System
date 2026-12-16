@@ -12,6 +12,7 @@ import { InMemoryEvaluationRepository, type EvaluationCategory } from '../../src
 import { ExamService, InMemoryExamRepository } from '../../src/modules/30-exams/public';
 import { InMemoryAttendanceRepository, type ActorRole, type AttendanceStatus, type SubjectType } from '../../src/modules/26-attendance/public';
 import { PublicAttendanceReportSources, PublicMemorizationReportSources, PublicEvaluationReportSources, PublicPaymentReportSources, PublicGroupReportSources, PublicParentReportSources, PublicRevisionReportSources, PublicStudentReportSources, PublicTeacherReportSources, ReportService, createReportRouter } from '../../src/modules/38-report-modules/public';
+import type { StudentSessionsReportSources } from '../../src/modules/38-report-modules/public';
 import { createEntitySessions } from './entity-sessions';
 import { createPaymentsHarness } from './payments-harness';
 
@@ -48,6 +49,50 @@ export async function createReportsApi() {
     },
     // 0.73.0: the Region Manager's ACTIVE assignment, as in production (Module 16 resolves the organization's schools inside the unit's subtree).
     schoolIdsOfRegionAssignment: (userId, assignmentId) => t.regions.listSchoolIdsInScope(userId, assignmentId),
+  };
+  /**
+   * 0.91.0: the per-session STUDENT report over the same in-memory stores. The harness has no class sessions, so each session is derived from the data stored for it (a COMPLETED
+   * session in the record's group at the record's session start); nothing is scheduled (no assignment). The scope checks are the production adapter's (real Modules 16, 18, 19, 20).
+   */
+  const scopeOfStudent = new PublicStudentReportSources({ schools: t.service, students: t.students, teachers: t.teachers, groups: t.groups, exams: examService, subscriptions: t.subscriptions });
+  type DerivedSession = { id: string; groupId: string; occurrenceDate: string; scheduledStart: Date; scheduledEnd: Date; status: string; teacherId: string };
+  const derivedSessions = (): Map<string, DerivedSession> => {
+    const found = new Map<string, DerivedSession>();
+    const add = (sessionId: string, groupId: string, at: Date) =>
+      found.set(sessionId, { id: sessionId, groupId, occurrenceDate: at.toISOString().slice(0, 10), scheduledStart: at, scheduledEnd: new Date(at.getTime() + 3_600_000), status: 'COMPLETED', teacherId: '00000000-0000-0000-0000-0000000000aa' });
+    for (const r of attendanceRepo.rows.values()) add(r.sessionId, r.groupId, r.scheduledStart);
+    for (const r of memorizationRepo.records.values()) add(r.sessionId, r.groupId, r.sessionScheduledStart);
+    for (const r of revisionRepo.records.values()) add(r.sessionId, r.groupId, r.sessionScheduledStart);
+    for (const r of evaluationRepo.rows.values()) add(r.sessionId, r.groupId, r.scheduledStart);
+    return found;
+  };
+  const rangeOf = (range: { request: { unit: string }; first: { surah: number; ayah: number }; last: { surah: number; ayah: number }; segments: ReadonlyArray<{ surah: number; firstAyah: number; lastAyah: number }>; ayahCount: number }) => ({
+    unit: range.request.unit, first: range.first, last: range.last, segments: range.segments, ayahCount: range.ayahCount,
+  });
+  const studentSessions: StudentSessionsReportSources = {
+    schoolIdsOfOrganizations: (ids) => scopeOfStudent.schoolIdsOfOrganizations(ids),
+    schoolIdOfStudent: (id) => scopeOfStudent.schoolIdOfStudent(id),
+    isStudentInGroupOfTeacherUser: (studentId, userId) => scopeOfStudent.isStudentInGroupOfTeacherUser(studentId, userId),
+    studentFacts: (id) => scopeOfStudent.studentFacts(id),
+    assignmentHistoryOfStudent: (id) => scopeOfStudent.assignmentHistoryOfStudent(id),
+    heldSessionsOfGroup: async () => [],
+    sessionsByIds: async (ids) => {
+      const all = derivedSessions();
+      return ids.flatMap((id) => (all.has(id) ? [all.get(id)!] : []));
+    },
+    attendanceOfStudent: async (studentId) => new Map([...attendanceRepo.rows.values()].filter((r) => r.subjectType === 'STUDENT' && r.subjectId === studentId).map((r) => [r.sessionId, r.status] as const)),
+    memorizationRecordsOfStudent: async (studentId) =>
+      [...memorizationRepo.records.values()].filter((r) => r.studentId === studentId).map((r) => ({ recordId: r.id, sessionId: r.sessionId, assignmentId: r.assignmentId, range: rangeOf(r.range), matchesAssignment: r.matchesAssignment })),
+    revisionRecordsOfStudent: async (studentId) =>
+      [...revisionRepo.records.values()].filter((r) => r.studentId === studentId).map((r) => ({ recordId: r.id, sessionId: r.sessionId, assignmentId: r.assignmentId, range: rangeOf(r.range), matchesAssignment: r.matchesAssignment })),
+    evaluationsOfStudent: async (studentId) =>
+      [...evaluationRepo.rows.values()].filter((r) => r.studentId === studentId).map((r) => ({ sessionId: r.sessionId, scores: r.scores.map((x) => ({ category: x.category, score: x.score })), note: r.note, recordedBy: r.recordedBy })),
+    scheduledMemorization: async () => new Map(),
+    scheduledRevision: async () => new Map(),
+    teacherNames: async (ids) => new Map(ids.map((id) => [id, 'معلم الحلقة'] as const)),
+    surahNames: async () => new Map([[1, 'الفاتحة']]),
+    groupNames: (ids) => t.groups.listNamesByIds(ids),
+    schoolNames: (ids) => scopeOfStudent.schoolNames(ids),
   };
   const reports = new ReportService({
     // 0.73.0: the `administrativeUnitId` filter uses the PRODUCTION adapter over the harness's real Modules 13, 16 and 41 services.
@@ -94,6 +139,7 @@ export async function createReportsApi() {
     group: new PublicGroupReportSources({ schools: t.service, students: t.students, groups: t.groups, exams: examService }),
     parent: new PublicParentReportSources({ schools: t.service, parents: t.parents, students: t.students }),
     student: new PublicStudentReportSources({ schools: t.service, students: t.students, teachers: t.teachers, groups: t.groups, exams: examService, subscriptions: t.subscriptions }),
+    studentSessions,
     clock: t.clock,
   });
   const { sessions, requireAuthentication, requireAuthenticationAllowingPasswordChange } = createEntitySessions(t);
@@ -132,22 +178,22 @@ export async function createReportsApi() {
     return { blocked, auth: await login({ phone: u.phone, password: 'new-pass-12' }) };
   };
   /** Stores one attendance record straight in the in-memory store (the report only reads it; recording is Module 26's own, separately tested, workflow). */
-  const recordAttendance = (r: { schoolId: string; groupId: string; subjectType: SubjectType; subjectId: string; status: AttendanceStatus; date: string }) => {
+  const recordAttendance = (r: { schoolId: string; groupId: string; subjectType: SubjectType; subjectId: string; status: AttendanceStatus; date: string; sessionId?: string }) => {
     const id = randomUUID();
     const at = new Date(`${r.date}T09:00:00Z`);
     const who = '00000000-0000-0000-0000-000000000001';
     attendanceRepo.rows.set(id, {
-      id, sessionId: randomUUID(), schoolId: r.schoolId, groupId: r.groupId, subjectType: r.subjectType, subjectId: r.subjectId, status: r.status, occurrenceDate: r.date,
+      id, sessionId: r.sessionId ?? randomUUID(), schoolId: r.schoolId, groupId: r.groupId, subjectType: r.subjectType, subjectId: r.subjectId, status: r.status, occurrenceDate: r.date,
       scheduledStart: at, recordedBy: who, recordedByRole: 'SCHOOL_MANAGER' as ActorRole, recordedAt: at, updatedBy: who, updatedByRole: 'SCHOOL_MANAGER' as ActorRole, updatedAt: at,
     });
   };
   /** Stores one memorization record straight in the in-memory store (the report only reads it; recording is Module 27's own, separately tested, workflow). `matches` is the stored fulfilment state. */
-  const recordMemorization = (r: { schoolId: string; groupId: string; studentId: string; matches: boolean | null; sessionStart: string }) => {
+  const recordMemorization = (r: { schoolId: string; groupId: string; studentId: string; matches: boolean | null; sessionStart: string; sessionId?: string }) => {
     const id = randomUUID();
     const at = new Date(r.sessionStart);
     const who = '00000000-0000-0000-0000-000000000001';
     memorizationRepo.records.set(id, {
-      id, sessionId: randomUUID(), schoolId: r.schoolId, groupId: r.groupId, studentId: r.studentId, assignmentId: r.matches === null ? null : randomUUID(),
+      id, sessionId: r.sessionId ?? randomUUID(), schoolId: r.schoolId, groupId: r.groupId, studentId: r.studentId, assignmentId: r.matches === null ? null : randomUUID(),
       range: { request: { start: { surah: 1, ayah: 1 }, unit: 'AYAHS', amount: 7, direction: 'FORWARD' }, first: { surah: 1, ayah: 1 }, last: { surah: 1, ayah: 7 }, segments: [{ surah: 1, firstAyah: 1, lastAyah: 7 }], ayahCount: 7 },
       matchesAssignment: r.matches, recordedBy: who, recordedAt: at, updatedBy: who, updatedAt: at, sessionScheduledStart: at,
     });
@@ -164,11 +210,11 @@ export async function createReportsApi() {
     });
   };
   /** Stores one evaluation straight in the in-memory store (the report only reads it; recording is Module 29's own, separately tested, workflow). `recordedBy` is the Teacher's user id. */
-  const recordEvaluation = (r: { schoolId: string; groupId: string; studentId: string; recordedBy: string; sessionStart: string; scores: Partial<Record<EvaluationCategory, number>> }) => {
+  const recordEvaluation = (r: { schoolId: string; groupId: string; studentId: string; recordedBy: string; sessionStart: string; scores: Partial<Record<EvaluationCategory, number>>; sessionId?: string; note?: string }) => {
     const id = randomUUID();
     const at = new Date(r.sessionStart);
     evaluationRepo.rows.set(id, {
-      id, sessionId: randomUUID(), schoolId: r.schoolId, groupId: r.groupId, studentId: r.studentId, occurrenceDate: r.sessionStart.slice(0, 10), scheduledStart: at, note: null,
+      id, sessionId: r.sessionId ?? randomUUID(), schoolId: r.schoolId, groupId: r.groupId, studentId: r.studentId, occurrenceDate: r.sessionStart.slice(0, 10), scheduledStart: at, note: r.note ?? null,
       scores: (Object.entries(r.scores) as Array<[EvaluationCategory, number]>).map(([category, score]) => ({ category, score, memorizationAssignmentId: null, revisionAssignmentId: null })),
       recordedBy: r.recordedBy, recordedAt: at, updatedBy: r.recordedBy, updatedAt: at,
     });

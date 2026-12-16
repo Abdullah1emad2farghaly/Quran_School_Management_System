@@ -30,6 +30,9 @@ import { buildParentReport } from './parent-report-builder';
 import { buildParentListReport } from './parent-list-report-builder';
 import type { ParentListReport, ParentListReportRequest } from '../dto/parent-list-report';
 import { buildStudentReport, type StudentReportPageMeta } from './student-report-builder';
+import { buildStudentSessionsReport } from './student-sessions-report-builder';
+import type { StudentSessionsReport, StudentSessionsReportRequest } from '../dto/student-sessions-report';
+import type { StudentSessionsReportSources } from '../ports/student-sessions-report-sources';
 
 export interface ReportServiceDeps {
   readonly scopes: ReportScopeResolver;
@@ -47,6 +50,8 @@ export interface ReportServiceDeps {
   readonly group?: GroupReportSources;
   /** Slice 8 (TEACHER report; it also needs `group`). Optional so the earlier reports can be composed without it; asking for the TEACHER report without it is a configuration error. */
   readonly teacher?: TeacherReportSources;
+  /** 0.91.0 (per-session STUDENT report). Optional so the other reports can be composed without it; asking for that report without it is a configuration error. */
+  readonly studentSessions?: StudentSessionsReportSources;
   readonly clock?: Clock;
 }
 
@@ -767,6 +772,31 @@ export class ReportService {
   /** The STUDENT report with the exam list cut to ONE page (standard pagination: default 20, maximum 100). Only `sections.examResults.rows` is paged; `counts` and every other section cover everything. */
   async studentReportPage(requester: ReportRequester, request: StudentReportRequest, page: PageRequest): Promise<{ report: StudentReport; meta: StudentReportPageMeta }> {
     return this.runStudentReport(requester, request, page);
+  }
+
+  /**
+   * 0.91.0: the per-session STUDENT report (owner decisions of 2026-12-16), COMPLETE (every session): the files use it. Authorized exactly like the STUDENT report.
+   * See `studentSessionsReportPage` for the JSON (one page of sessions, oldest first).
+   */
+  async studentSessionsReport(requester: ReportRequester, request: StudentSessionsReportRequest): Promise<StudentSessionsReport> {
+    return (await this.runStudentSessionsReport(requester, request)).report;
+  }
+
+  /** 0.91.0: the Arabic surah names (Module 21) the per-session report files use to write ranges. */
+  async quranSurahNames(): Promise<ReadonlyMap<number, string>> {
+    const sources = this.deps.studentSessions;
+    if (!sources) throw new Error('STUDENT_SESSIONS_REPORT_SOURCES_NOT_CONFIGURED');
+    return sources.surahNames();
+  }
+
+  async studentSessionsReportPage(requester: ReportRequester, request: StudentSessionsReportRequest, page: PageRequest): Promise<{ report: StudentSessionsReport; meta: StudentReportPageMeta }> {
+    return this.runStudentSessionsReport(requester, request, page);
+  }
+
+  private async runStudentSessionsReport(requester: ReportRequester, request: StudentSessionsReportRequest, page?: PageRequest): Promise<{ report: StudentSessionsReport; meta: StudentReportPageMeta }> {
+    const sources = this.deps.studentSessions;
+    if (!sources) throw new Error('STUDENT_SESSIONS_REPORT_SOURCES_NOT_CONFIGURED');
+    return buildStudentSessionsReport({ scopes: this.deps.scopes, periods: this.deps.periods, sources, clock: this.clock }, requester, request, page);
   }
 
   private async runStudentReport(requester: ReportRequester, request: StudentReportRequest, page?: PageRequest): Promise<{ report: StudentReport; meta: StudentReportPageMeta }> {

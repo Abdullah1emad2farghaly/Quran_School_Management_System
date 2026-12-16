@@ -1001,9 +1001,80 @@ describe('Module 38 endpoints conform to their OpenAPI documentation (real respo
     }
   });
 
+  it('0.91.0: per-session STUDENT report: JSON (one page of sessions), CSV and Excel, with their error responses', async () => {
+    const { app, t, login, firstLoginAndChange, recordAttendance, recordMemorization, recordEvaluation } = await createReportsApi();
+    const schoolA = await t.newSchool('مدرسة النور');
+    const schoolB = await t.newSchool('مدرسة الهدى');
+    const managerA = await t.newSchoolManager(schoolA.id);
+    const managerB = await t.newSchoolManager(schoolB.id);
+    const group = await t.newGroup(schoolA.id, managerA.id, 'حلقة الفجر');
+    const parent = await t.newParent(schoolA.id, managerA.id);
+    const student = await t.registerStudent(schoolA.id, parent.id, managerA.id, { joinDate: '2026-09-01' });
+    await t.groups.assignStudent(group.id, student.id, managerA.id);
+    const ids = { schoolId: schoolA.id, groupId: group.id };
+    const s1 = '11111111-1111-4111-8111-111111111111';
+    const s2 = '22222222-2222-4222-8222-222222222222';
+    // session 1: present, memorized as assigned, evaluated; session 2: absent, nothing else; a session before the join date is never listed
+    recordAttendance({ ...ids, subjectType: 'STUDENT', subjectId: student.id, status: 'PRESENT', date: '2026-10-05', sessionId: s1 });
+    recordMemorization({ ...ids, studentId: student.id, matches: true, sessionStart: '2026-10-05T09:00:00Z', sessionId: s1 });
+    recordEvaluation({ ...ids, studentId: student.id, recordedBy: '00000000-0000-0000-0000-0000000000aa', sessionStart: '2026-10-05T09:00:00Z', scores: { MEMORIZATION: 8.5, PERFORMANCE: 9, TAJWEED: 7 }, sessionId: s1, note: 'أداء ممتاز' });
+    recordAttendance({ ...ids, subjectType: 'STUDENT', subjectId: student.id, status: 'ABSENT', date: '2026-10-12', sessionId: s2 });
+    recordAttendance({ ...ids, subjectType: 'STUDENT', subjectId: student.id, status: 'PRESENT', date: '2026-08-20' }); // before the join date
+    const collector = await t.newCollector(schoolA.id, managerA.id);
+    const authA = await login(managerA);
+    const authB = await login(managerB);
+    const { auth: authC } = await firstLoginAndChange(collector);
+    const url = (suffix: string, query: string) => `${REPORTS}/student/sessions${suffix}?${query}`;
+
+    const all = api.conforms(await request(app).get(url('', `period=ACROSS_TIME&studentId=${student.id}`)).set(authA));
+    expect(all.status).toBe(200);
+    expect(all.body.data.type).toBe('STUDENT_SESSIONS');
+    expect(all.body.data.rows.map((r: { sessionId: string }) => r.sessionId)).toEqual([s1, s2]); // oldest first
+    expect(all.body.data.rows[0]).toMatchObject({
+      date: '2026-10-05', groupId: group.id, groupName: 'حلقة الفجر', attendance: 'PRESENT',
+      memorization: { assigned: [], recited: [{ matchesAssignment: true, range: { first: { surah: 1, ayah: 1 }, last: { surah: 1, ayah: 7 } } }] },
+      revision: { assigned: [], recited: [] },
+      evaluation: { scores: { MEMORIZATION: 8.5, REVISION: null, PERFORMANCE: 9, TAJWEED: 7 }, note: 'أداء ممتاز' },
+    });
+    expect(all.body.data.rows[1]).toMatchObject({ attendance: 'ABSENT', memorization: { recited: [] }, evaluation: null }); // a session with nothing else is still listed
+    expect(all.body.meta).toEqual({ page: 1, pageSize: 20, total: 2, totalPages: 1 });
+    const paged = api.conforms(await request(app).get(url('', `period=ACROSS_TIME&studentId=${student.id}&pageSize=1&page=2`)).set(authA));
+    expect(paged.body.data.rows.map((r: { sessionId: string }) => r.sessionId)).toEqual([s2]);
+    expect(paged.body.meta).toEqual({ page: 2, pageSize: 1, total: 2, totalPages: 2 });
+    const october = api.conforms(await request(app).get(url('', `period=CUSTOM&startDate=2026-10-01&endDate=2026-10-07&studentId=${student.id}`)).set(authA));
+    expect(october.body.data.rows.map((r: { sessionId: string }) => r.sessionId)).toEqual([s1]);
+
+    // errors
+    api.conforms(await request(app).get(url('', 'period=ACROSS_TIME')).set(authA)); // 400 studentId missing
+    api.conforms(await request(app).get(url('', `period=FOREVER&studentId=${student.id}`)).set(authA)); // 400 INVALID_REPORT_PERIOD
+    api.conforms(await request(app).get(url('', `period=ACROSS_TIME&studentId=${student.id}&page=0`)).set(authA)); // 400 INVALID_PAGE
+    for (const studentId of [student.id, '3f1b2c4d-5e6a-4b7c-8d9e-0a1b2c3d4e5f']) {
+      const outside = api.conforms(await request(app).get(url('', `period=ACROSS_TIME&studentId=${studentId}`)).set(authB));
+      expect(outside.status).toBe(403);
+      expect(outside.body.error.code).toBe('REPORT_SCOPE_FORBIDDEN');
+    }
+    const noReport = api.conforms(await request(app).get(url('', `period=ACROSS_TIME&studentId=${student.id}`)).set(authC));
+    expect(noReport.body.error.code).toBe('REPORT_NOT_ALLOWED');
+    api.conforms(await request(app).get(url('', `period=ACROSS_TIME&studentId=${student.id}`))); // 401
+
+    // files: every session, one table
+    const csv = api.conforms(await request(app).get(url('/csv', `period=ACROSS_TIME&studentId=${student.id}`)).set(authA));
+    expect(csv.status).toBe(200);
+    const text = csv.text.replace(/^\uFEFF/, '');
+    expect(text.split(/\r?\n/).filter((l: string) => l.length > 0)).toHaveLength(3); // header + 2 sessions
+    expect(text).toContain('الفاتحة 1:1 → 1:7');
+    expect(text).toContain('أداء ممتاز');
+    for (const format of ['csv', 'xlsx']) {
+      expect(api.conforms(await request(app).get(url(`/${format}`, `period=ACROSS_TIME&studentId=${student.id}`)).set(authA)).status, format).toBe(200);
+      expect(api.conforms(await request(app).get(url(`/${format}`, `period=ACROSS_TIME&studentId=${student.id}`)).set(authB)).status, format).toBe(403);
+      api.conforms(await request(app).get(url(`/${format}`, 'period=ACROSS_TIME')).set(authA)); // 400
+      api.conforms(await request(app).get(url(`/${format}`, `period=ACROSS_TIME&studentId=${student.id}`))); // 401
+    }
+  });
+
   it('exercised every documented operation of Module 38', () => {
     // 27 report operations + the 2 report selectors (`/reports/schools/{schoolId}/groups|students`).
-    expect(api.operationCount('38')).toBe(32); // + GET /reports/parents, /parents/csv, /parents/xlsx (0.74.0)
+    expect(api.operationCount('38')).toBe(35); // + GET /reports/parents, /parents/csv, /parents/xlsx (0.74.0); + /student/sessions, /csv, /xlsx (0.91.0)
     api.assertAllExercised('38');
   });
 });

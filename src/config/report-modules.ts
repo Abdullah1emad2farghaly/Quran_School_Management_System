@@ -1,4 +1,4 @@
-import { PublicAttendanceReportSources, PublicMemorizationReportSources, PublicEvaluationReportSources, PublicPaymentReportSources, PublicRevisionReportSources, PublicGroupReportSources, PublicParentReportSources, PublicTeacherReportSources, PublicStudentReportSources, PublicReportSelectorSources, ReportSelectorService, ReportService } from '../modules/38-report-modules/public';
+import { PublicAttendanceReportSources, PublicMemorizationReportSources, PublicEvaluationReportSources, PublicPaymentReportSources, PublicRevisionReportSources, PublicGroupReportSources, PublicParentReportSources, PublicTeacherReportSources, PublicStudentReportSources, PublicStudentSessionsReportSources, PublicReportSelectorSources, ReportSelectorService, ReportService } from '../modules/38-report-modules/public';
 import { getAttendanceService } from './attendance';
 import { getEvaluationService } from './evaluations';
 import { getExamService } from './exams';
@@ -13,6 +13,7 @@ import { getSchoolService } from './schools';
 import { getStudentService } from './students';
 import { getSubscriptionService } from './subscriptions';
 import { getTeacherService } from './teachers';
+import { getQuranStructureService } from './quran';
 
 let reports: ReportService | undefined;
 let selectors: ReportSelectorService | undefined;
@@ -66,6 +67,19 @@ export function getReportService(): ReportService {
       teacher: new PublicTeacherReportSources({ schools: getSchoolService(), teachers: getTeacherService(), groups: getGroupService(), sessions: getClassSessionService() }),
       group: new PublicGroupReportSources({ schools: getSchoolService(), students: getStudentService(), groups: getGroupService(), exams: getExamService() }),
       parent: new PublicParentReportSources({ schools: getSchoolService(), parents: getParentService(), students: getStudentService() }),
+      // 0.91.0: the per-session STUDENT report.
+      studentSessions: new PublicStudentSessionsReportSources({
+        schools: getSchoolService(),
+        students: getStudentService(),
+        teachers: getTeacherService(),
+        groups: getGroupService(),
+        sessions: getClassSessionService(),
+        attendance: getAttendanceService(),
+        memorization: getMemorizationService(),
+        revision: getRevisionService(),
+        evaluation: getEvaluationService(),
+        quran: getQuranStructureService(),
+      }),
     });
   }
   return reports;

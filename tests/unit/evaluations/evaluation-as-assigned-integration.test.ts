@@ -93,7 +93,11 @@ describe('evaluation + recitation "as assigned" over the real Modules 27 and 28'
     const { results } = await record([{ studentId: s1.id, scores: ALL4(9), memorizationAsAssigned: true }]);
     expect(results[0]!.memorizationRecordOutcome).toBe('RECORDED');
     const stored = (await recordsOf(t, sessionId, teacher.userId)).memorization;
-    expect(stored.map((r) => r.matchesAssignment)).toEqual([false, true]);
+    // Both records share the same recordedAt (the test clock does not move), so their order is the id tie-break: compare by id, not by position.
+    expect(stored).toHaveLength(2);
+    const added = stored.find((r) => r.id === results[0]!.memorizationRecord!.id)!;
+    expect(added.matchesAssignment).toBe(true);
+    expect(stored.filter((r) => r.id !== added.id).map((r) => r.matchesAssignment)).toEqual([false]);
   });
 
   it('decision 1: no memorization assignment scheduled: EVALUATION_NO_ASSIGNMENT_TO_RECORD (kind MEMORIZATION) and no memorization record is written', async () => {

@@ -8,6 +8,7 @@ import type { ParentReport } from '../dto/parent-report';
 import type { ParentListReport } from '../dto/parent-list-report';
 import type { TeacherReport } from '../dto/teacher-report';
 import type { StudentReport } from '../dto/student-report';
+import type { ReportRange, SessionRecitation, StudentSessionsReport } from '../dto/student-sessions-report';
 
 export type ReportLanguage = 'ar' | 'en';
 
@@ -509,5 +510,55 @@ export function parentListReportTable(report: ParentListReport, language: Report
   ]);
   rows.push([t.total, '', '', '', report.totals.parents]);
   return { sheetName: t.sheet, headers: [t.parent, t.phone, t.schools, t.children, t.childrenCount], rows };
+}
+
+const SS = {
+  ar: {
+    sheet: 'تقرير الحصص', date: 'التاريخ', group: 'الحلقة', teacher: 'المعلم', attendance: 'الحضور', present: 'حاضر', absent: 'غائب',
+    memAssigned: 'الحفظ المطلوب', memRecited: 'الحفظ المسمَّع', memMatch: 'مطابق للحفظ المطلوب', revAssigned: 'المراجعة المطلوبة', revRecited: 'المراجعة المسمَّعة', revMatch: 'مطابق للمراجعة المطلوبة',
+    MEMORIZATION: 'درجة الحفظ', REVISION: 'درجة المراجعة', PERFORMANCE: 'درجة الأداء', TAJWEED: 'درجة التجويد', note: 'ملاحظة المعلم', yes: 'نعم', no: 'لا', student: 'الطالب',
+  },
+  en: {
+    sheet: 'Sessions report', date: 'Date', group: 'Group', teacher: 'Teacher', attendance: 'Attendance', present: 'Present', absent: 'Absent',
+    memAssigned: 'Memorization assigned', memRecited: 'Memorization recited', memMatch: 'Matched the memorization assignment', revAssigned: 'Revision assigned', revRecited: 'Revision recited', revMatch: 'Matched the revision assignment',
+    MEMORIZATION: 'Memorization score', REVISION: 'Revision score', PERFORMANCE: 'Performance score', TAJWEED: 'Tajweed score', note: "Teacher's note", yes: 'Yes', no: 'No', student: 'Student',
+  },
+} as const;
+
+/** `البقرة 2:1 → 2:5` (one surah) or `البقرة 2:280 → الفاتحة 1:3`: the stored first and last ayah, never recomputed. */
+export function rangeText(range: ReportRange, surahNames: ReadonlyMap<number, string>): string {
+  const name = (surah: number) => surahNames.get(surah) ?? String(surah);
+  const head = `${name(range.first.surah)} ${range.first.surah}:${range.first.ayah}`;
+  return range.first.surah === range.last.surah ? `${head} → ${range.last.surah}:${range.last.ayah}` : `${head} → ${name(range.last.surah)} ${range.last.surah}:${range.last.ayah}`;
+}
+
+/**
+ * 0.91.0: the per-session STUDENT report as ONE table (CSV and Excel alike): one line per session, oldest first; several records of one session are joined with " ؛ ".
+ * The matched column shows, per recited record, Yes / No (or nothing when nothing was assigned).
+ */
+export function studentSessionsReportTable(report: StudentSessionsReport, language: ReportLanguage, surahNames: ReadonlyMap<number, string>): ReportTable {
+  const t = SS[language];
+  const join = (values: readonly string[]) => values.join(' ؛ ');
+  const assigned = (r: SessionRecitation) => join(r.assigned.map((a) => rangeText(a.range, surahNames)));
+  const recited = (r: SessionRecitation) => join(r.recited.map((x) => rangeText(x.range, surahNames)));
+  const matched = (r: SessionRecitation) => join(r.recited.map((x) => (x.matchesAssignment === null ? '' : x.matchesAssignment ? t.yes : t.no)));
+  const score = (value: number | null | undefined) => (value === null || value === undefined ? '' : value);
+  const student = report.student.name ?? report.student.id;
+  const rows: Array<Array<string | number>> = report.rows.map((r) => [
+    student,
+    r.date,
+    r.groupName ?? r.groupId,
+    r.teacherName ?? r.teacherId,
+    r.attendance === 'PRESENT' ? t.present : r.attendance === 'ABSENT' ? t.absent : '',
+    assigned(r.memorization), recited(r.memorization), matched(r.memorization),
+    assigned(r.revision), recited(r.revision), matched(r.revision),
+    score(r.evaluation?.scores.MEMORIZATION), score(r.evaluation?.scores.REVISION), score(r.evaluation?.scores.PERFORMANCE), score(r.evaluation?.scores.TAJWEED),
+    r.evaluation?.note ?? '',
+  ]);
+  return {
+    sheetName: t.sheet,
+    headers: [t.student, t.date, t.group, t.teacher, t.attendance, t.memAssigned, t.memRecited, t.memMatch, t.revAssigned, t.revRecited, t.revMatch, t.MEMORIZATION, t.REVISION, t.PERFORMANCE, t.TAJWEED, t.note],
+    rows,
+  };
 }
 

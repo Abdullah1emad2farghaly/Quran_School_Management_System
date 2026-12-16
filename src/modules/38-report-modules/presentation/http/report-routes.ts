@@ -105,6 +105,7 @@ function sendFile(res: Response, file: { fileName: string; contentType: string; 
  *   GET /reports/payment/csv    the same report as a CSV file
  *   GET /reports/payment/xlsx   the same report as an Excel file
  *   GET /reports/attendance, /attendance/csv, /attendance/xlsx   the ATTENDANCE report, the same way (also `groupId`, `studentId`)
+ *   GET /reports/student/sessions, /student/sessions/csv, /student/sessions/xlsx   (0.91.0) the per-session STUDENT report: one row per session with memorization, revision, evaluation and attendance (`studentId` required; JSON one page of sessions)
  *   GET /reports/student, /student/csv, /student/xlsx   the STUDENT report of ONE student (`studentId` required): seven data-only sections; the JSON paginates only the exam list (`page`, `pageSize`), the files are complete (XLSX one worksheet per section, CSV one table with a `section` column)
  *   GET /reports/teacher, /teacher/csv, /teacher/xlsx   the TEACHER report of ONE teacher (`teacherId` required), limited to the requester's authorized schools: the groups the teacher taught (from the group history) with their own attendance and the group figures for exactly those dates; the JSON paginates the taught groups (`page`, `pageSize`), the files hold every one
  *   GET /reports/group, /group/csv, /group/xlsx   the GROUP report of ONE group (`groupId` required): the roster of every student assigned at any time in the period with counts, totals over the whole roster and (managers) the Teacher's attendance; the JSON paginates the STUDENTS (`page`, `pageSize`), the files hold every student
@@ -223,6 +224,25 @@ export function createReportRouter(deps: ReportRouterDeps): Router {
       sendSuccess(res, report, { meta });
     }),
   );
+
+  // 0.91.0: the per-session STUDENT report (registered before `/student/:format` would matter: distinct literal paths).
+  router.get(
+    '/student/sessions',
+    auth,
+    validate(...studentInputs, page, pageSize),
+    handle(async (req, res) => {
+      const { report, meta } = await h.studentSessions(reportRequesterOf(req), studentRequestOf(req), normalizePageRequest({ page: req.query.page, pageSize: req.query.pageSize }));
+      sendSuccess(res, report, { meta });
+    }),
+  );
+  for (const format of ['csv', 'xlsx'] as const satisfies readonly ReportFileFormat[]) {
+    router.get(
+      `/student/sessions/${format}`,
+      auth,
+      validate(...studentInputs),
+      handle(async (req, res) => sendFile(res, await h.studentSessionsFile(reportRequesterOf(req), studentRequestOf(req), format, languageOf(req)))),
+    );
+  }
 
   for (const format of ['csv', 'xlsx'] as const satisfies readonly ReportFileFormat[]) {
     router.get(

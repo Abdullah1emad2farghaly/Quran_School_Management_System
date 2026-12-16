@@ -579,6 +579,117 @@ const studentExample = {
   },
 };
 
+// ------------------------------------------------------------------------------------------------ 0.91.0: the per-session STUDENT report
+const SESSION_ID = '5e6f7081-92a3-4b4c-8d5e-6f708192a3b4';
+const MEMORIZATION_ASSIGNMENT_ID = '6f708192-a3b4-4c5d-9e6f-708192a3b4c5';
+const MEMORIZATION_RECORD_ID = '708192a3-b4c5-4d6e-8f70-8192a3b4c5d6';
+const ayahRef = s.object({ surah: s.integer({ minimum: 1, maximum: 114, example: 2 }), ayah: s.integer({ minimum: 1, example: 1 }) }, ['surah', 'ayah']);
+const reportRangeSchema = s.object(
+  {
+    unit: s.string({ enum: ['AYAHS', 'SURAHS', 'PAGES', 'QUARTERS', 'LINES'], description: 'The unit the Teacher defined the range in.', example: 'AYAHS' }),
+    first: ayahRef,
+    last: ayahRef,
+    segments: s.array(s.object({ surah: s.integer({ minimum: 1, maximum: 114, example: 2 }), firstAyah: s.integer({ minimum: 1, example: 1 }), lastAyah: s.integer({ minimum: 1, example: 5 }) }, ['surah', 'firstAyah', 'lastAyah'])),
+    ayahCount: s.integer({ minimum: 1, example: 5 }),
+  },
+  ['unit', 'first', 'last', 'segments', 'ayahCount'],
+);
+const recitationSchema = s.object(
+  {
+    assigned: s.array(s.object({ assignmentId: s.uuid({ example: MEMORIZATION_ASSIGNMENT_ID }), range: reportRangeSchema }, ['assignmentId', 'range']), { description: 'What was ASSIGNED for this session (the scheduled assignment, Modules 27 / 28 rule); empty when nothing was assigned.' }),
+    recited: s.array(
+      s.object(
+        {
+          recordId: s.uuid({ example: MEMORIZATION_RECORD_ID }),
+          assignmentId: s.uuid({ nullable: true, example: MEMORIZATION_ASSIGNMENT_ID }),
+          range: reportRangeSchema,
+          matchesAssignment: s.boolean({ nullable: true, description: 'true = exactly the assignment; false = a different range; null = nothing was assigned.', example: true }),
+        },
+        ['recordId', 'assignmentId', 'range', 'matchesAssignment'],
+      ),
+      { description: 'What the student RECITED in this session, one entry per record (several are possible); empty when nothing was recorded.' },
+    ),
+  },
+  ['assigned', 'recited'],
+);
+const sessionScore = (example: number | null) => s.number({ nullable: true, minimum: 0, maximum: 10, example });
+const studentSessionsSchema = s.object(
+  {
+    type: s.string({ enum: ['STUDENT_SESSIONS'] }),
+    period: periodSchema,
+    generatedAt: s.dateTime({ description: 'When the report was produced (UTC).', example: '2026-12-16T10:00:00.000Z' }),
+    student: s.object(
+      {
+        id: s.uuid({ example: STUDENT_ID }),
+        name: s.string({ nullable: true, example: 'أحمد محمد علي' }),
+        schoolId: s.uuid({ example: SCHOOL_ID }),
+        schoolName: s.string({ nullable: true, example: 'مدرسة النور' }),
+        joinDate: isoDate("The student's join date: nothing before it is ever reported.", '2026-09-15'),
+      },
+      ['id', 'name', 'schoolId', 'schoolName', 'joinDate'],
+    ),
+    effectiveStartDate: isoDate('MAX(join date, period start); null when the student joined after the period ended (no rows).', '2026-12-01', true),
+    rows: s.array(
+      s.object(
+        {
+          sessionId: s.uuid({ example: SESSION_ID }),
+          date: isoDate("The session's business date (Africa/Cairo).", '2026-12-14'),
+          scheduledStart: s.dateTime({ example: '2026-12-14T16:00:00.000Z' }),
+          scheduledEnd: s.dateTime({ example: '2026-12-14T17:00:00.000Z' }),
+          sessionStatus: s.string({ enum: ['COMPLETED', 'IN_PROGRESS'], example: 'COMPLETED' }),
+          groupId: s.uuid({ description: 'The group of the session.', example: GROUP_ID }),
+          groupName: s.string({ nullable: true, example: 'حلقة الفجر' }),
+          teacherId: s.uuid({ description: 'The Teacher who acted in the session (the substitute when one was assigned to it).', example: TEACHER_ID }),
+          teacherName: s.string({ nullable: true, description: 'The name only (never a phone number).', example: 'محمود علي حسن' }),
+          attendance: { type: 'string' as const, nullable: true, enum: ['PRESENT', 'ABSENT', null], description: 'null when no attendance was recorded for the student.', example: 'PRESENT' },
+          memorization: recitationSchema,
+          revision: recitationSchema,
+          evaluation: {
+            ...s.object(
+              {
+                scores: s.object(
+                  { MEMORIZATION: sessionScore(9), REVISION: sessionScore(8), PERFORMANCE: sessionScore(9), TAJWEED: sessionScore(7.5) },
+                  ['MEMORIZATION', 'REVISION', 'PERFORMANCE', 'TAJWEED'],
+                  { description: 'The stored scores (0-10, two decimals); a category the student did not have in this session is null.' },
+                ),
+                note: s.string({ nullable: true, description: "The Teacher's note of the evaluation.", example: 'أداء ممتاز' }),
+              },
+              ['scores', 'note'],
+            ),
+            nullable: true,
+            description: 'null when the student was not evaluated in the session; for a Teacher also when another Teacher recorded it (Module 29 decision 2).',
+          },
+        },
+        ['sessionId', 'date', 'scheduledStart', 'scheduledEnd', 'sessionStatus', 'groupId', 'groupName', 'teacherId', 'teacherName', 'attendance', 'memorization', 'revision', 'evaluation'],
+      ),
+      { description: 'One row per session, oldest first. The JSON holds ONE page (`meta`); the files hold every row.' },
+    ),
+  },
+  ['type', 'period', 'generatedAt', 'student', 'effectiveStartDate', 'rows'],
+);
+const exampleRange = { unit: 'AYAHS', first: { surah: 2, ayah: 1 }, last: { surah: 2, ayah: 5 }, segments: [{ surah: 2, firstAyah: 1, lastAyah: 5 }], ayahCount: 5 };
+const studentSessionsExample = {
+  type: 'STUDENT_SESSIONS',
+  period: { kind: 'THIS_MONTH', startDate: '2026-12-01', endDate: '2026-12-16' },
+  generatedAt: '2026-12-16T10:00:00.000Z',
+  student: { id: STUDENT_ID, name: 'أحمد محمد علي', schoolId: SCHOOL_ID, schoolName: 'مدرسة النور', joinDate: '2026-09-15' },
+  effectiveStartDate: '2026-12-01',
+  rows: [
+    {
+      sessionId: SESSION_ID, date: '2026-12-14', scheduledStart: '2026-12-14T16:00:00.000Z', scheduledEnd: '2026-12-14T17:00:00.000Z', sessionStatus: 'COMPLETED',
+      groupId: GROUP_ID, groupName: 'حلقة الفجر', teacherId: TEACHER_ID, teacherName: 'محمود علي حسن', attendance: 'PRESENT',
+      memorization: {
+        assigned: [{ assignmentId: MEMORIZATION_ASSIGNMENT_ID, range: exampleRange }],
+        recited: [{ recordId: MEMORIZATION_RECORD_ID, assignmentId: MEMORIZATION_ASSIGNMENT_ID, range: exampleRange, matchesAssignment: true }],
+      },
+      revision: { assigned: [], recited: [] },
+      evaluation: { scores: { MEMORIZATION: 9, REVISION: null, PERFORMANCE: 9, TAJWEED: 7.5 }, note: 'أداء ممتاز' },
+    },
+  ],
+};
+const STUDENT_SESSIONS_DESCRIPTION =
+  "0.91.0 (owner decisions of 2026-12-16): ONE student, ONE row per session with that session's memorization, revision, evaluation and attendance side by side, plus the group and the Teacher who acted in it. Data only: assigned ranges, recited ranges and whether each matched the assignment, the four stored scores and the Teacher's note, as Modules 24, 26-29 stored them; no score, sum, average, rate or ranking is created. Sessions: the COMPLETED and IN_PROGRESS sessions of every group the student belonged to while the session ran, plus any such session in which the student has attendance, a record or an evaluation, from MAX(join date, period start) to the period end (§67); a session with nothing recorded is still listed. CANCELLED and not-yet-started sessions are not listed. Authorized EXACTLY like the STUDENT report (Module 37 type STUDENT): a Teacher sees only the groups they currently teach, and an evaluation only when they recorded it (Module 29 decision 2). Oldest session first.";
+
 const STUDENT_DESCRIPTION =
   "The report of ONE student (Master Specification §67, §68), data only, in seven sections: attendance, memorization, revision, evaluations, exam results, subscriptions and group history. The first four are exactly the ATTENDANCE, MEMORIZATION, REVISION and EVALUATION reports for that student (same counts, same effective start, same Teacher restrictions). Exam results list one row per exam the student has a recorded outcome in (EXAMINED with the recorded per-question scores and total, or ABSENT with no score); an exam belongs to the period by its start date (Africa/Cairo); nothing is summed across exams. Subscriptions (Organization Manager and School Manager only) show the billing months inside the period that are not before the join month, with the status recorded NOW. Group history lists the student's group periods inside the effective window (MAX(join date, period start)). No score, grade, percentage, ranking or weight is created. Only the exam list is paginated.";
 
@@ -1153,6 +1264,43 @@ const operations: OperationDoc[] = [
   },
   {
     method: 'get',
+    path: '/student/sessions',
+    operationId: 'getStudentSessionsReport',
+    summary: 'The per-session STUDENT report: memorization, revision and evaluation of every session',
+    description: STUDENT_SESSIONS_DESCRIPTION,
+    authorization: studentReportAuthorization,
+    query: [
+      ...studentQuery,
+      { name: 'page', in: 'query', required: false, description: 'Page of SESSIONS, starting at 1 (default 1). Not a positive integer: 400 `INVALID_PAGE`.', schema: { type: 'string', pattern: '^[1-9]\\d*$', default: '1' }, example: '1' },
+      { name: 'pageSize', in: 'query', required: false, description: 'Sessions per page. Default 20. Values above 100 are capped at 100 (not rejected). Not a positive integer: 400 `INVALID_PAGE_SIZE`.', schema: { type: 'string', pattern: '^[1-9]\\d*$', default: '20' }, example: '20' },
+    ],
+    success: { status: 200, description: 'The report. Beside `data`, the standard envelope carries `meta`: `{ page, pageSize, total, totalPages }` where `total` is the number of sessions of the whole report.', data: ref('StudentSessionsReport'), example: studentSessionsExample, pageMeta: true },
+    errors: [PERIOD_ERRORS, FORBIDDEN],
+  },
+  {
+    method: 'get',
+    path: '/student/sessions/csv',
+    operationId: 'downloadStudentSessionsReportCsv',
+    summary: 'The per-session STUDENT report as a CSV file',
+    description: `${STUDENT_SESSIONS_DESCRIPTION} The file is ONE table, one line per session (every session, not a page): student, date, group, Teacher, attendance, memorization assigned / recited / matched, revision assigned / recited / matched, the four scores and the Teacher's note. Ranges are written with the Arabic surah names (\`البقرة 2:1 → 2:5\`); several records of one session are joined with " ؛ ". Headers are in the language of the request (Arabic by default); UTF-8 with a byte order mark so Excel reads Arabic correctly.`,
+    authorization: studentReportAuthorization,
+    query: studentQuery,
+    success: { status: 200, description: 'The CSV file (binary).', binary: { contentType: CSV_MIME } },
+    errors: [PERIOD_ERRORS, FORBIDDEN],
+  },
+  {
+    method: 'get',
+    path: '/student/sessions/xlsx',
+    operationId: 'downloadStudentSessionsReportXlsx',
+    summary: 'The per-session STUDENT report as an Excel file',
+    description: `${STUDENT_SESSIONS_DESCRIPTION} One worksheet with the same columns as the CSV file (every session). Headers are in the language of the request (Arabic by default; Arabic sheets read right to left).`,
+    authorization: studentReportAuthorization,
+    query: studentQuery,
+    success: { status: 200, description: 'The .xlsx file (binary).', binary: { contentType: XLSX_MIME } },
+    errors: [PERIOD_ERRORS, FORBIDDEN],
+  },
+  {
+    method: 'get',
     path: '/parent',
     operationId: 'getParentReport',
     summary: 'The PARENT report of one Parent and their children',
@@ -1295,5 +1443,5 @@ export const reportApiDoc: ModuleApiDoc = {
       'Read-only reports (Master Specification §66-§70). Every report is computed inside the caller\'s own reporting scope (Module 37), from the owning modules\' public contracts, with a mandatory period. JSON first; CSV and Excel files return the same report. Slices 1-8 provide the PAYMENT, ATTENDANCE, MEMORIZATION, REVISION, EVALUATION, STUDENT, PARENT, GROUP and TEACHER reports.',
   },
   operations: operations.map((op) => ({ ...op, description: `${op.description ?? ''}${SCOPE_NOTE}` })),
-  schemas: { PaymentReport: reportSchema, AttendanceReport: attendanceSchema, MemorizationReport: memorizationSchema, RevisionReport: revisionSchema, EvaluationReport: evaluationSchema, StudentReport: studentSchema, ParentReport: parentSchema, ParentListReport: parentListSchema, GroupReport: groupSchema, TeacherReport: teacherSchema },
+  schemas: { PaymentReport: reportSchema, AttendanceReport: attendanceSchema, MemorizationReport: memorizationSchema, RevisionReport: revisionSchema, EvaluationReport: evaluationSchema, StudentReport: studentSchema, StudentSessionsReport: studentSessionsSchema, ParentReport: parentSchema, ParentListReport: parentListSchema, GroupReport: groupSchema, TeacherReport: teacherSchema },
 };

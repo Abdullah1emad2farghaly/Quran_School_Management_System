@@ -50,6 +50,17 @@ export interface RecordEvaluationsInput {
   readonly records: unknown;
 }
 
+/** 0.91.0: one evaluation as the per-session STUDENT report reads it (Module 38). */
+export interface StudentEvaluationReportFact {
+  readonly evaluationId: string;
+  readonly sessionId: string;
+  readonly groupId: string;
+  readonly scores: ReadonlyArray<{ readonly category: EvaluationCategory; readonly score: number }>;
+  readonly note: string | null;
+  /** The account id of the Teacher who recorded it. */
+  readonly recordedBy: string;
+}
+
 export interface EvaluationListInput {
   readonly direction?: 'asc' | 'desc';
   readonly page: PageRequest;
@@ -281,6 +292,23 @@ export class EvaluationService {
   async listStudentEvaluations(studentId: string, input: EvaluationListInput, tx?: TransactionContext): Promise<PageResult<EvaluationDto>> {
     const { items, total } = await this.repo.listByStudent(studentId, input.direction ?? 'desc', input.page, tx);
     return buildPageResult(await this.withAssignmentObjects(items.map(toEvaluationDto), tx), total, input.page);
+  }
+
+  /**
+   * PUBLIC READ for the reports (Module 38, 0.91.0, additive, read-only): EVERY evaluation of one student, oldest first, with its stored scores, the Teacher's note and WHO recorded
+   * it (`recordedBy`, the account id: the report applies Module 29 decision 2, a Teacher sees only the evaluations they recorded). The caller has proven the student is in scope.
+   */
+  async listAllStudentEvaluationsForReport(studentId: string, tx?: TransactionContext): Promise<StudentEvaluationReportFact[]> {
+    const all: StudentEvaluationReportFact[] = [];
+    for (let page = 1; ; page += 1) {
+      const pageRequest = { page, pageSize: 100 };
+      const { items, total } = await this.repo.listByStudent(studentId, 'asc', pageRequest, tx);
+      for (const e of items) {
+        const s = e.snapshot;
+        all.push({ evaluationId: s.id, sessionId: s.sessionId, groupId: s.groupId, scores: s.scores.map((x) => ({ category: x.category, score: x.score })), note: s.note, recordedBy: s.recordedBy });
+      }
+      if (items.length === 0 || page * pageRequest.pageSize >= total) return all;
+    }
   }
 
   /**
