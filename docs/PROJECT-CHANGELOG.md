@@ -472,3 +472,17 @@ Owner-approved on 2026-12-16: a NEW report beside the existing ones; ONE student
 - **Cause (test only, no code defect):** both records of the session carry the same `recordedAt` (the test clock does not move), so `listRecordsBySession` orders them by the id tie-break, a random UUID. The test assumed insertion order. Both records were stored correctly (one matching, one not).
 - **Fix:** the test now finds the "as assigned" record by its id and checks the other one separately. No source file changed.
 - **Status:** all the other new tests of 0.90.0 and 0.91.0 passed in the owner's run (`student-sessions-report` 10, `student-sessions-sources` 3, `evaluation-as-assigned` 9, the other 6 of the integration file, boundaries). Still NOT reported: `npm run typecheck`, `npm run api:verify` (the new conformance cases), `npm run test:db`, `npm run build`.
+
+## 0.92.0 — A corrected Parent name is carried into the children's names (owner decision of 2026-12-16)
+Replaces the 0.81.0 rule "the children's names are not changed automatically".
+- **Behaviour:** `PATCH /parents/{id}` with a changed `name`: in the SAME transaction, every ACTIVE / INACTIVE child of the Parent whose name carries the previous Parent name keeps their first name and gets the new Parent name («أحمد محمد علي حسن» → «أحمد محمود علي حسن»). ARCHIVED children and a child whose name does not carry the previous name are left unchanged. Phone / locality corrections change no child; a refused correction renames nobody.
+- **API:** no endpoint, request or response changed (only the `PATCH /parents/{id}` description).
+- **Contracts:** Module 17 port `ParentStudentDependencies.renameChildrenAfterParentNameChange?` (optional); Module 19 `StudentService.renameChildrenAfterParentNameChange` and the domain rule `studentNameWithParent` (exported). Wired lazily in `src/config/parents.ts` (no new module dependency: Module 17 still never imports Module 19).
+- **Audit / history:** each renamed child gets a Student history row (reason «تصحيح اسم ولي الأمر», actor = the manager) and a `StudentUpdated` event; the Parent keeps `UserFullNameCorrected`.
+- **Database:** none.
+- **Tests:** NEW `tests/unit/students/parent-name-cascade.test.ts` (5); `tests/helpers/parents-harness.ts` forwards the new port method to the real Students module.
+- **What was run (no network, no MariaDB here):** TypeScript 6: no new error (one `string | null` found and fixed: an account without a stored name renames nobody). Stand-in runner (NOT Vitest): parents, students, teachers, groups, schedules, subscriptions, excel-import suites: 480 passed; the 5 failures are the faked Excel library of this environment (`excel-import-workbook.test.ts`, unchanged code). NOT run: `npm run typecheck`, `npm test`, `npm run api:verify`, `npm run test:db`, `npm run build`.
+- **VERIFICATION STATUS: IMPLEMENTED, UNVERIFIED.**
+- **Defaults to confirm:** ARCHIVED children are not renamed; a child whose name does not carry the previous Parent name is not renamed.
+- **On hold (owner, 2026-12-16):** the per-student repeat in collective groups (decisions taken: repeat + new assignment, absent students included, memorization and revision, Parent notification 30 minutes after the session); "as assigned" with two assignments, accumulation and scoring still open.
+

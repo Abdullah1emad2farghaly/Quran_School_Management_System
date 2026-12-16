@@ -110,3 +110,7 @@ The MANAGEMENT/`STUDENT` scope resolver is **role-aware** and answers `true` onl
 4. The Parent must not already have a child with the same first name, in any school and any status (`STUDENT_DUPLICATE_CHILD_NAME`, 409). The Parent row is locked first, so two requests cannot both pass.
 5. The Student is created. The response is the Student plus `parentAccountCreated` and `parentLinkedToSchool`.
 Unchanged: `PATCH /students/{id}` (name of at least three parts whose parts 2-3 are the Parent's first two names). 0.88.2: the Excel import follows the same four-part rule (see `EXCEL-IMPORT.md`).
+
+## Name carried from a corrected Parent name (0.92.0)
+`StudentService.renameChildrenAfterParentNameChange(parentId, previousParentName, newParentName, actorId, tx)` (public; called only by Module 17 inside `updateParent`): see `docs/PARENTS.md` "Children follow a corrected Parent name". Domain rule `studentNameWithParent` (exported).
+

@@ -14,7 +14,7 @@ export { StudentEventTypes, STUDENT_AGGREGATE_TYPE, type StudentEventType, type 
 export { STUDENT_STATUSES, LIFECYCLE as STUDENT_LIFECYCLE, isStudentStatus, type StudentStatus, type StudentLifecycleAction } from '../domain/value-objects/student-status';
 export { STUDENT_GENDERS, isStudentGender, normalizeStudentGender, type StudentGender } from '../domain/value-objects/student-gender';
 export { normalizeNationalId, NATIONAL_ID_LENGTH } from '../domain/value-objects/student-national-id';
-export { normalizeStudentName, studentNameMatchesParent, STUDENT_NAME_MIN_PARTS, parseStudentRegistrationName, sameStudentFirstName, STUDENT_REGISTRATION_NAME_PARTS } from '../domain/value-objects/student-name';
+export { normalizeStudentName, studentNameMatchesParent, STUDENT_NAME_MIN_PARTS, parseStudentRegistrationName, sameStudentFirstName, studentNameWithParent, STUDENT_REGISTRATION_NAME_PARTS } from '../domain/value-objects/student-name';
 export { InMemoryStudentRepository } from '../infrastructure/services/in-memory-student-repository';
 export { SequelizeStudentRepository } from '../infrastructure/persistence/sequelize/repositories/sequelize-student-repository';
 export { createStudentRouter, STUDENT_LIST_SPEC, type StudentRouterDeps } from '../presentation/http/student-routes';

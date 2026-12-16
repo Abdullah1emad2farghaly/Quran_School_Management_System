@@ -113,3 +113,6 @@ IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-16): `POST /evaluations/sess
 ## 0.91.0 addendum: per-session STUDENT report
 IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-16): `GET /reports/student/sessions` (+ `/csv`, `/xlsx`): one row per session with memorization (assigned / recited / matched), revision, evaluation (scores + note), attendance, group and acting Teacher; authorized like the STUDENT report. Module 38 (+ read-only contracts in Modules 27, 28, 29); no migration. Details: `docs/REPORT-MODULES.md` (0.91.0), `docs/PROJECT-CHANGELOG.md` 0.91.0.
 
+## 0.92.0 addendum: children follow a corrected Parent name
+IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-16): correcting a Parent's name renames their ACTIVE / INACTIVE children whose names carry it, in the same transaction (Modules 17, 19; no API or database change). Details: `docs/PARENTS.md`, `docs/PROJECT-CHANGELOG.md` 0.92.0.
+

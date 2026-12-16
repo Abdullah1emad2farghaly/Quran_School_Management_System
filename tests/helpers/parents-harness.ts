@@ -49,6 +49,9 @@ export async function createParentsHarness(options: { extraStores?: readonly Rol
     studentDependencies: {
       countStudentsOfParentInSchool: async (parentId, schoolId, tx) =>
         studentGuard ? studentGuard.countStudentsOfParentInSchool(parentId, schoolId, tx) : (studentCounts.get(`${parentId}:${schoolId}`) ?? 0),
+      // 0.92.0: the real Students module (once installed) gives the children the corrected Parent name.
+      renameChildrenAfterParentNameChange: async (parentId, previousName, newName, actorId, tx) =>
+        studentGuard?.renameChildrenAfterParentNameChange ? studentGuard.renameChildrenAfterParentNameChange(parentId, previousName, newName, actorId, tx) : undefined,
     },
     accountGuard,
     unitOfWork: t.unitOfWork,

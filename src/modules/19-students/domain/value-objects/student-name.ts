@@ -28,6 +28,18 @@ export function studentNameMatchesParent(studentName: string, parentName: string
   return personNameKey(student[1]!) === personNameKey(parent[0]!) && personNameKey(student[2]!) === personNameKey(parent[1]!);
 }
 
+/**
+ * 0.92.0 (owner decision of 2026-12-16): the Student's name after the Parent's name was corrected. The Student keeps their own first name (part 1); the parts that carried the
+ * Parent's name (parts 2.., as many as the Parent's name has, at most the Student's own count minus one) are replaced by the new Parent name's parts; any part after them is kept.
+ * So «أحمد محمد علي حسن» with the Parent corrected to «محمود علي حسن» becomes «أحمد محمود علي حسن» (an older three-part name keeps three parts). Compound names are one part.
+ */
+export function studentNameWithParent(studentName: string, newParentName: string): string {
+  const student = personNameParts(studentName);
+  const parent = personNameParts(newParentName);
+  const carried = Math.min(parent.length, student.length - 1);
+  return normalizeStudentName([student[0]!, ...parent.slice(0, carried), ...student.slice(1 + carried)].join(' '));
+}
+
 /** 0.88.0: the Student's name typed at registration is EXACTLY four parts (a compound name such as عبد الله is one part). */
 export const STUDENT_REGISTRATION_NAME_PARTS = 4;
 

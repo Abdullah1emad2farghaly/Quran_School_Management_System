@@ -307,7 +307,12 @@ export class ParentService {
         if (nameChanges || phoneChanges) {
           await this.requireEditableAccount(parent.userId, input.requester, 'NAME_PHONE', t);
           const identity = this.accountWriter();
-          if (nameChanges) await identity.correctFullName(parent.userId, name, t);
+          if (nameChanges) {
+            await identity.correctFullName(parent.userId, name, t);
+            // 0.92.0 (owner decision of 2026-12-16): the children carry the Parent's name in theirs: corrected with it, in this transaction (Module 19's rules).
+            // (an account without a stored name has no child carrying it: nothing to carry)
+            if (account.fullName) await this.studentDependencies.renameChildrenAfterParentNameChange?.(parent.id, account.fullName, name, actorId, t);
+          }
           if (phoneChanges) await identity.changePhone(parent.userId, phone, t);
         }
       }

@@ -32,7 +32,11 @@ export function getParentService(): ParentService {
       roles: getRoleService(),
       // Module 19 (Students): how many students of the Parent exist in the school (every status), counted inside the unlink transaction.
       // Reached lazily (inside the function): `students.ts` imports this file too, and neither touches the other at import time.
-      studentDependencies: { countStudentsOfParentInSchool: (parentId, schoolId, tx) => getStudentService().countStudentsOfParentInSchool(parentId, schoolId, tx) },
+      studentDependencies: {
+        countStudentsOfParentInSchool: (parentId, schoolId, tx) => getStudentService().countStudentsOfParentInSchool(parentId, schoolId, tx),
+        // 0.92.0: a corrected Parent name is carried into the children's names (same transaction).
+        renameChildrenAfterParentNameChange: (parentId, previousName, newName, actorId, tx) => getStudentService().renameChildrenAfterParentNameChange(parentId, previousName, newName, actorId, tx),
+      },
       // 0.81.0: may a manager change this account (name / phone / password)? Reached lazily: the guard reads Parents AND Teachers.
       accountGuard: { assess: (userId, requester, tx) => getPersonAccountEditGuard().assess(userId, requester, tx) },
       unitOfWork: getUnitOfWork(),

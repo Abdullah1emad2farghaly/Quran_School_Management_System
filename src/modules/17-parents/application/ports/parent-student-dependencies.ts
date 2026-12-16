@@ -8,6 +8,11 @@ import type { TransactionContext } from '../../../00-shared-kernel/public';
 export interface ParentStudentDependencies {
   /** How many students of `schoolId` currently depend on `parentId`. Any value above zero blocks the unlink. */
   countStudentsOfParentInSchool(parentId: string, schoolId: string, tx: TransactionContext): Promise<number>;
+  /**
+   * 0.92.0 (owner decision of 2026-12-16): after the Parent's name was corrected, give the children the new Parent name in their own names, INSIDE the same transaction
+   * (Module 19's rules). Optional so a composition without Module 19 still works; production wires it (`src/config/parents.ts`).
+   */
+  renameChildrenAfterParentNameChange?(parentId: string, previousParentName: string, newParentName: string, actorId: string, tx: TransactionContext): Promise<unknown>;
 }
 
 /**

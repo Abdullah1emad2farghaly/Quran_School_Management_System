@@ -3592,6 +3592,8 @@ Use serializers / DTO mapping.
 
 **Approved amendment (0.91.0, owner decision of 2026-12-16): the per-session student report (§68).** Beside the existing reports (which are unchanged), the student report has a per-session view: for ONE student, one line per session with, side by side, what was assigned and what was recited for memorization and for revision (and whether it matched), the evaluation scores and the Teacher's note, the attendance (present / absent), the group and the Teacher of the session. Sessions in which nothing was recorded are listed too. It follows the student report's access rules, the period and the student's join date (§66, §67), and it shows the data as recorded, with no added score or ranking.
 
+**Approved amendment (0.92.0, owner decision of 2026-12-16): a corrected Parent name reaches the children (§34, §37).** When the School Manager corrects a Parent's name, every child whose name carries the Parent's name is corrected with it at the same time: the child keeps their own first name and the rest follows the new Parent name. Archived students are not changed, and a child whose name does not carry the Parent's name is not changed. Each change is kept in the student's history.
+
 * * *
 
 # 89\. DATABASE RULES

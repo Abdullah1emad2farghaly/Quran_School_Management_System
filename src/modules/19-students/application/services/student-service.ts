@@ -16,7 +16,7 @@ import { Student } from '../../domain/entities/student';
 import { studentError } from '../../domain/errors/student-errors';
 import { normalizeStudentGender } from '../../domain/value-objects/student-gender';
 import { normalizeNationalId } from '../../domain/value-objects/student-national-id';
-import { normalizeReason, normalizeStudentName, parseStudentRegistrationName, sameStudentFirstName, studentNameMatchesParent } from '../../domain/value-objects/student-name';
+import { normalizeReason, normalizeStudentName, parseStudentRegistrationName, sameStudentFirstName, studentNameMatchesParent, studentNameWithParent } from '../../domain/value-objects/student-name';
 import { LIFECYCLE, type StudentLifecycleAction, type StudentStatus } from '../../domain/value-objects/student-status';
 import { toStudentDto, toStudentHistoryDto, type StudentDto, type StudentHistoryDto, type StudentScopeDto } from '../dto/student-dto';
 import type { StudentRepository, StudentSortKey } from '../ports/student-repository';
@@ -331,6 +331,40 @@ export class StudentService {
       }
       return this.toDto(student, t);
     });
+  }
+
+  /**
+   * 0.92.0 (owner decision of 2026-12-16): the Parent's name was corrected (Module 17 `updateParent`, inside ITS transaction): every child of that Parent whose name carries the
+   * PREVIOUS Parent name (the same rule as a registration / name edit: `studentNameMatchesParent`) gets the new Parent name in their own name (`studentNameWithParent`: their first
+   * name is kept). Each change is an ordinary name edit of the Student: history row (reason «تصحيح اسم ولي الأمر», the manager as actor) and the StudentUpdated event.
+   * ARCHIVED students are left as they are (an archived student is never edited, `updateStudent`); a child whose name does not carry the previous Parent name is left unchanged
+   * (it is never guessed). Returns the renamed children. Authorization: the caller (Module 17) already decided the manager may correct the Parent's account.
+   */
+  async renameChildrenAfterParentNameChange(
+    parentId: string, previousParentName: string, newParentName: string, actorId: string, tx: TransactionContext,
+  ): Promise<Array<{ readonly studentId: string; readonly previousFullName: string; readonly newFullName: string }>> {
+    const renamed: Array<{ studentId: string; previousFullName: string; newFullName: string }> = [];
+    const ids: string[] = [];
+    for (let page = 1; ; page += 1) {
+      const pageRequest = { page, pageSize: 100 };
+      const { items, total } = await this.students.listByParent(parentId, { sort: 'createdAt', direction: 'asc', status: ['ACTIVE', 'INACTIVE'], page: pageRequest }, tx);
+      ids.push(...items.map((s) => s.id));
+      if (items.length === 0 || page * pageRequest.pageSize >= total) break;
+    }
+    for (const id of ids) {
+      const student = await this.students.lockById(id, tx);
+      if (!student || student.status === 'ARCHIVED' || student.snapshot.parentId !== parentId) continue;
+      const previousFullName = student.snapshot.fullName;
+      if (!studentNameMatchesParent(previousFullName, previousParentName)) continue;
+      const newFullName = studentNameWithParent(previousFullName, newParentName);
+      if (newFullName === previousFullName) continue;
+      const changed = student.updateDetails({ fullName: newFullName, gender: undefined, joinDate: undefined, nationalId: undefined, reason: 'تصحيح اسم ولي الأمر', actorId, clock: this.clock });
+      if (changed.length === 0) continue;
+      await this.students.update(student, tx);
+      await this.persistChanges(student, tx);
+      renamed.push({ studentId: student.id, previousFullName, newFullName });
+    }
+    return renamed;
   }
 
   // ---------------------------------------------------------------------------------------------- lifecycle
