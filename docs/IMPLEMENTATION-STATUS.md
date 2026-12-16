@@ -106,3 +106,6 @@ IMPLEMENTED, UNVERIFIED: no Parent name column; four-part Student name (Parent =
 
 ## 0.89.0 addendum: BACKWARD = order of the surahs; direction from the group
 IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-15): Module 22 BACKWARD reads each surah forward and continues at the start of the previous surah; memorization / revision ranges take the group's progression. Modules 22, 27, 28, 32, 42 (docs); no migration. Details: `docs/PROJECT-CHANGELOG.md` 0.89.0.
+
+## 0.90.0 addendum: evaluation + recitation "as assigned" in one request
+IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-16): `POST /evaluations/sessions/{id}/records` accepts per-student `memorizationAsAssigned` / `revisionAsAssigned`; Modules 27 / 28 record the scheduled ACTIVE assignment's own range (`recordAsAssigned`, new public method) in the evaluation's transaction with the same GPS reading; no assignment = `EVALUATION_NO_ASSIGNMENT_TO_RECORD` (whole request), already fulfilled = `ALREADY_RECORDED`, allowed on create and modify. Modules 27, 28, 29; no migration. Details: `docs/PROJECT-CHANGELOG.md` 0.90.0, `docs/EVALUATIONS.md`.

@@ -52,11 +52,19 @@ CLOSED                 after                               every write refused (
 ## API (`/api/v1/evaluations`)
 | Method | Path | Permission | Who |
 |---|---|---|---|
-| POST | `/sessions/{id}/records` | `evaluation.record.record` | the session's Teacher, Smart Guard + GPS; one atomic batch (1-200 students) |
+| POST | `/sessions/{id}/records` | `evaluation.record.record` (+ `memorization.record.record` / `revision.record.record` when an "as assigned" flag is true, 0.90.0) | the session's Teacher, Smart Guard + GPS; one atomic batch (1-200 students) |
 | GET | `/sessions/{id}` | `evaluation.session.read` | School Manager; the session's Teacher |
 | GET | `/students/{id}` | `evaluation.student.read` | School Manager (own school); Parent (own linked children) |
 
 `POST` request: `{ gps, records: [{ studentId, scores: [{ category, score }], note? }] }`. Per student the outcome is `RECORDED` (created), `UPDATED` (a score changed, only while the session lasts) or `UNCHANGED`. **Creation** needs exactly the categories available to the student; a **modification** sends any subset of the categories the evaluation already has. Any invalid student rejects the whole request.
+
+## Recitation "as assigned" with the evaluation (0.90.0, owner decisions of 2026-12-16)
+- Each record may carry `memorizationAsAssigned` and/or `revisionAsAssigned` (optional booleans; absent / null / false = nothing recorded, the former behaviour; another type = `EVALUATION_INVALID_RECORD`).
+- `true` makes Module 27 / 28 (`recordAsAssigned`, public) record the student's ACTIVE assignment scheduled for the session (GROUP mode: the shared one; INDIVIDUAL: the student's own) with the assignment's OWN range, so `matchesAssignment = true`. The client never sends a range. Their rules, events (`MemorizationRecorded` / `RevisionRecorded`), audit and notifications are unchanged.
+- Order inside the ONE transaction: session lock → window → attendance (ABSENT refused) → evaluations written → records (memorization, then revision). Any refusal rolls everything back. Smart Guard is checked by Module 29 and again, with the SAME GPS reading, by each requested module.
+- No ACTIVE assignment of that kind for a flagged student → 422 `EVALUATION_NO_ASSIGNMENT_TO_RECORD` (`details.kind`, `details.studentIds`), the whole request refused. A record of the session already fulfilling the same assignment → nothing new, outcome `ALREADY_RECORDED` with that record. Allowed with a creation AND a modification (also UNCHANGED).
+- Response: every result carries `memorizationRecord` / `revisionRecord` (the Module 27 / 28 record JSON, or null) and `memorizationRecordOutcome` / `revisionRecordOutcome` (`RECORDED` | `ALREADY_RECORDED` | null).
+- Tests: `tests/unit/evaluations/evaluation-as-assigned.test.ts`, `evaluation-as-assigned-integration.test.ts`, conformance `tests/api-docs/conformance/evaluations.test.ts`.
 
 ## Events (outbox, same transaction)
 - `EvaluationRecorded` — `{ evaluationId, sessionId, schoolId, groupId, studentId, occurrenceDate, scores:[{category,score}], note|null, actorUserId }` (grades and note, for the Parent notification).

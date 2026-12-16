@@ -47,6 +47,20 @@ export interface RecordBatchResultDto {
   readonly results: ReadonlyArray<{ readonly studentId: string; readonly outcome: 'RECORDED'; readonly record: RecordDto }>;
 }
 
+/** 0.90.0: what recording a student "as assigned" (requested by Module 29's evaluation batch) did for that student. */
+export type AsAssignedOutcome = 'RECORDED' | 'ALREADY_RECORDED';
+
+/**
+ * 0.90.0: the result of `recordAsAssigned`. When `studentsWithoutAssignment` is NOT empty, NOTHING was written and `results` is empty (the caller decides how to refuse).
+ * Otherwise one result per requested student, in the order requested: RECORDED (a new record with the assignment's own range, `matchesAssignment = true`) or
+ * ALREADY_RECORDED (the student already has a record of the session that fulfils the same assignment: nothing new is written and that record is returned).
+ */
+export interface AsAssignedResultDto {
+  readonly sessionId: string;
+  readonly studentsWithoutAssignment: readonly string[];
+  readonly results: ReadonlyArray<{ readonly studentId: string; readonly outcome: AsAssignedOutcome; readonly record: RecordDto }>;
+}
+
 export interface RecordCorrectionResultDto {
   readonly outcome: 'CORRECTED' | 'UNCHANGED';
   readonly record: RecordDto;

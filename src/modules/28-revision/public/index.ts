@@ -6,10 +6,10 @@
 // Events: RevisionAssignmentDefined / Modified / Cancelled, RevisionRecorded, RevisionRecordCorrected. Permissions go through `registerRevisionAuthorization`.
 export {
   RevisionService,
-  type RevisionReportLookup, type RevisionServiceDeps, type GpsInput, type DefineAssignmentInput, type RecordRevisionInput, type CorrectRecordInput, type StudentRecordsInput,
+  type RevisionReportLookup, type RevisionServiceDeps, type GpsInput, type DefineAssignmentInput, type RecordRevisionInput, type RecordAsAssignedInput, type CorrectRecordInput, type StudentRecordsInput,
 } from '../application/services/revision-service';
 export type { RevisionRepository, RevisionReportQuery, RevisionReportRow } from '../application/ports/revision-repository';
-export type { AssignmentDto, RecordDto, SessionRevisionDto, RecordBatchResultDto, RecordCorrectionResultDto, ScheduledRevisionDto } from '../application/dto/revision-dto';
+export type { AsAssignedOutcome, AsAssignedResultDto, AssignmentDto, RecordDto, SessionRevisionDto, RecordBatchResultDto, RecordCorrectionResultDto, ScheduledRevisionDto } from '../application/dto/revision-dto';
 export { RevisionPermissions, registerRevisionAuthorization, type RevisionAuthorizationDeps } from '../application/services/revision-authorization';
 export { REVISION_ERROR_MESSAGES } from '../application/services/revision-error-messages';
 export { RevisionAssignment, subjectKeyOf, type RevisionAssignmentSnapshot, type AssignmentHistoryEntry } from '../domain/entities/revision-assignment';
@@ -28,4 +28,4 @@ export { SequelizeRevisionRepository } from '../infrastructure/persistence/seque
 export { createRevisionRouter, REVISION_LIST_SPEC, type RevisionRouterDeps } from '../presentation/http/revision-routes';
 export { revisionApiDoc } from '../presentation/http/revision.openapi';
 // 0.85.0: the response shapes of the session view, the assignment and the record batch, reused UNCHANGED by Module 42 (one endpoint for memorization and revision).
-export { serializeAssignment as serializeRevisionAssignment, serializeBatch as serializeRevisionBatch, serializeSession as serializeRevisionSession } from '../presentation/http/revision-serializer';
+export { serializeAssignment as serializeRevisionAssignment, serializeBatch as serializeRevisionBatch, serializeRecord as serializeRevisionRecord, serializeSession as serializeRevisionSession } from '../presentation/http/revision-serializer';

@@ -12,7 +12,7 @@ import { MemorizationRecord, type MemorizationCorrection } from '../../domain/en
 import { memorizationError } from '../../domain/errors/memorization-errors';
 import { MAX_BATCH_RECORDS, sameQuranRange, toMemorizationRange, type MemorizationRange } from '../../domain/value-objects/memorization-range';
 import {
-  toAssignmentDto, toRecordDto, type AssignmentDto, type RecordBatchResultDto, type RecordCorrectionResultDto, type RecordDto, type ScheduledMemorizationDto, type SessionMemorizationDto,
+  toAssignmentDto, toRecordDto, type AsAssignedResultDto, type AssignmentDto, type RecordBatchResultDto, type RecordCorrectionResultDto, type RecordDto, type ScheduledMemorizationDto, type SessionMemorizationDto,
 } from '../dto/memorization-dto';
 import type { MemorizationReportQuery, MemorizationReportRow, MemorizationRepository } from '../ports/memorization-repository';
 
@@ -41,6 +41,10 @@ export interface DefineAssignmentInput {
   readonly studentId?: unknown;
   /** `{ start: { surah, ayah? }, unit, amount, direction }` (Module 22). */
   readonly range: unknown;
+}
+/** 0.90.0 (owner decision of 2026-12-16): the students whose scheduled assignment is recorded exactly as assigned (the range comes from the assignment, never from a client). */
+export interface RecordAsAssignedInput extends GpsInput {
+  readonly studentIds: readonly string[];
 }
 export interface RecordMemorizationInput extends GpsInput {
   /** `[{ studentId, range }]`. */
@@ -202,6 +206,62 @@ export class MemorizationService {
       await this.repo.insertRecords(created, session.scheduledStart, tx);
       for (const record of created) await this.outbox.publishFrom(record, tx);
       return { sessionId: session.id, results: created.map((r) => ({ studentId: r.snapshot.studentId, outcome: 'RECORDED' as const, record: toRecordDto(r) })) };
+    });
+  }
+
+  /**
+   * 0.90.0 (owner decision of 2026-12-16): records, for each student, the memorization of the assignment SCHEDULED for the session (the shared one of a GROUP-mode group, the
+   * student's own in an INDIVIDUAL group) with EXACTLY that assignment's range, so `matchesAssignment` is true. Called by Module 29 inside its evaluation transaction (this
+   * Unit of Work run joins it). The rules are those of `recordMemorization` unchanged: the session's Teacher through Smart Guard (the same GPS reading), a non-cancelled session,
+   * students currently in the group, the conflicting-next-assignment rule of an INDIVIDUAL group, the MemorizationRecorded event (and so the same audit and notifications).
+   *  - A student without a scheduled assignment: NOTHING is written and the student is listed in `studentsWithoutAssignment` (the caller refuses the whole request).
+   *  - A student who already has a record of this session fulfilling the same assignment: nothing new is written (ALREADY_RECORDED, that record is returned).
+   */
+  async recordAsAssigned(sessionId: string, userId: string, input: RecordAsAssignedInput): Promise<AsAssignedResultDto> {
+    const studentIds = [...new Set(input.studentIds)];
+    if (studentIds.length === 0) return { sessionId, studentsWithoutAssignment: [], results: [] };
+    const session = await this.guard(sessionId, userId, input.gps);
+    if (session.status === 'CANCELLED') throw memorizationError('MEMORIZATION_SESSION_CANCELLED');
+    await this.assertCurrentlyAssigned(session.groupId, studentIds);
+    const group = await this.groups.getGroup(session.groupId);
+
+    return this.unitOfWork.run(async (tx) => {
+      const nextAssignments = await this.repo.lockAssignmentsDefinedInSession(session.id, tx);
+      const scheduled = await this.scheduledAssignments(session, group.learningMode, tx);
+      const assignmentOf = (studentId: string) =>
+        group.learningMode === 'INDIVIDUAL' ? scheduled.find((a) => a.snapshot.studentId === studentId) : scheduled.find((a) => a.snapshot.studentId === null);
+      const missing = studentIds.filter((id) => assignmentOf(id) === undefined);
+      if (missing.length > 0) return { sessionId: session.id, studentsWithoutAssignment: missing, results: [] };
+
+      const existing = await this.repo.listRecordsBySession(session.id, tx);
+      const summaries = new Map<string, RecordSummary[]>();
+      for (const r of existing) push(summaries, r.snapshot.studentId, { assignmentId: r.snapshot.assignmentId, matches: r.snapshot.matchesAssignment });
+
+      const results: Array<AsAssignedResultDto['results'][number]> = [];
+      const created: MemorizationRecord[] = [];
+      for (const studentId of studentIds) {
+        const assignment = assignmentOf(studentId)!;
+        const done = existing.find((r) => r.snapshot.studentId === studentId && r.snapshot.assignmentId === assignment.snapshot.id && r.snapshot.matchesAssignment === true);
+        if (done) {
+          results.push({ studentId, outcome: 'ALREADY_RECORDED', record: toRecordDto(done) });
+          continue;
+        }
+        const range = assignment.snapshot.range;
+        const matches = sameQuranRange(range, assignment.snapshot.range);
+        const record = MemorizationRecord.record({
+          sessionId: session.id, schoolId: session.schoolId, groupId: session.groupId, studentId, assignmentId: assignment.snapshot.id, range, matchesAssignment: matches,
+          actorUserId: userId, clock: this.clock,
+        });
+        created.push(record);
+        push(summaries, studentId, { assignmentId: assignment.snapshot.id, matches });
+        results.push({ studentId, outcome: 'RECORDED', record: toRecordDto(record) });
+      }
+      if (group.learningMode === 'INDIVIDUAL') {
+        for (const r of created) this.assertNoConflictingNext(r.snapshot.studentId, summaries.get(r.snapshot.studentId) ?? [], scheduled, nextAssignments);
+      }
+      if (created.length > 0) await this.repo.insertRecords(created, session.scheduledStart, tx);
+      for (const record of created) await this.outbox.publishFrom(record, tx);
+      return { sessionId: session.id, studentsWithoutAssignment: [], results };
     });
   }
 

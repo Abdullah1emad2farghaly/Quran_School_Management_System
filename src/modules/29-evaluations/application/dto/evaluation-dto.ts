@@ -1,5 +1,5 @@
-import type { AssignmentDto as MemorizationAssignmentDto } from '../../../27-memorization/public';
-import type { AssignmentDto as RevisionAssignmentDto } from '../../../28-revision/public';
+import type { AsAssignedOutcome as MemorizationAsAssignedOutcome, AssignmentDto as MemorizationAssignmentDto, RecordDto as MemorizationRecordDto } from '../../../27-memorization/public';
+import type { AsAssignedOutcome as RevisionAsAssignedOutcome, AssignmentDto as RevisionAssignmentDto, RecordDto as RevisionRecordDto } from '../../../28-revision/public';
 import type { Evaluation } from '../../domain/entities/evaluation';
 import type { EvaluationCategory } from '../../domain/value-objects/evaluation-rules';
 
@@ -61,6 +61,15 @@ export interface EvaluationChangeResultDto {
   readonly studentId: string;
   readonly outcome: EvaluationOutcome;
   readonly evaluation: EvaluationDto;
+  /**
+   * 0.90.0: the memorization record made "as assigned" for this student (`memorizationAsAssigned = true`), exactly Module 27's record; with ALREADY_RECORDED it is the
+   * existing record that already fulfils the assignment. null (outcome null) when the flag was absent or false.
+   */
+  readonly memorizationRecord: MemorizationRecordDto | null;
+  readonly memorizationRecordOutcome: MemorizationAsAssignedOutcome | null;
+  /** 0.90.0: the same for revision (`revisionAsAssigned = true`, Module 28's record). */
+  readonly revisionRecord: RevisionRecordDto | null;
+  readonly revisionRecordOutcome: RevisionAsAssignedOutcome | null;
 }
 
 /** One result per submitted student, in the order submitted. */

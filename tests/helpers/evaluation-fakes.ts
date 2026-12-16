@@ -38,10 +38,32 @@ export function createEvaluationFakes(opts: { session?: FakeSessionDto } = {}) {
     revision: [] as Assignment[],
     /** Is called inside the unit of work, right after the session lock (to simulate a concurrent change). */
     onLocked: undefined as (() => void) | undefined,
+    /** 0.90.0: the calls of Modules 27 / 28 `recordAsAssigned` (kind, studentIds, gps, inside the unit of work?). */
+    asAssignedCalls: [] as Array<{ kind: 'MEMORIZATION' | 'REVISION'; studentIds: string[]; gps: unknown; insideUnitOfWork: boolean }>,
+    /** 0.90.0: students whose assignment is already fulfilled by a record of the session (ALREADY_RECORDED). */
+    alreadyRecorded: new Set<string>(),
+    /** 0.90.0: makes `recordAsAssigned` throw (a Module 27 / 28 refusal). */
+    asAssignedRejects: undefined as Error | undefined,
   };
   const assigned = new Map<string, string[]>(STUDENTS.map((s) => [s, ['group-1']]));
   const managers = new Set([`${MANAGER}:school-1`]);
-  const unitOfWork: UnitOfWork = { run: (work) => work({} as TransactionContext) };
+  let depth = 0;
+  const unitOfWork: UnitOfWork = { run: async (work) => { depth += 1; try { return await work({} as TransactionContext); } finally { depth -= 1; } } };
+  /** 0.90.0: a stand-in for Modules 27 / 28 `recordAsAssigned` over the scheduled assignments of `state` (their real rules are tested in the integration test). */
+  const asAssigned = (kind: 'MEMORIZATION' | 'REVISION', list: () => Assignment[]) => async (sessionId: string, _userId: string, input: { gps: unknown; studentIds: readonly string[] }) => {
+    state.asAssignedCalls.push({ kind, studentIds: [...input.studentIds], gps: input.gps, insideUnitOfWork: depth > 0 });
+    if (state.asAssignedRejects) throw state.asAssignedRejects;
+    const assignmentOf = (id: string) => list().find((a) => a.studentId === id) ?? list().find((a) => a.studentId === null);
+    const missing = input.studentIds.filter((id) => !assignmentOf(id));
+    if (missing.length > 0) return { sessionId, studentsWithoutAssignment: missing, results: [] } as never;
+    return {
+      sessionId, studentsWithoutAssignment: [],
+      results: input.studentIds.map((studentId) => ({
+        studentId, outcome: state.alreadyRecorded.has(`${kind}:${studentId}`) ? 'ALREADY_RECORDED' : 'RECORDED',
+        record: { id: `${kind.toLowerCase()}-record-${studentId}`, sessionId, studentId, assignmentId: assignmentOf(studentId)!.id, matchesAssignment: true },
+      })),
+    } as never;
+  };
   const outbox = { publishFrom: async (aggregate: { pullDomainEvents(): DomainEvent[] }) => void events.push(...aggregate.pullDomainEvents()) };
   const getSession = async (id: string) => {
     if (id !== state.session.id) throw Object.assign(new Error('CLASS_SESSION_NOT_FOUND'), { code: 'CLASS_SESSION_NOT_FOUND' });
@@ -68,8 +90,14 @@ export function createEvaluationFakes(opts: { session?: FakeSessionDto } = {}) {
       lockStudentStatuses: async (_s: string, ids: readonly string[]) => new Map(ids.filter((id) => state.attendance.has(id)).map((id) => [id, state.attendance.get(id)!])) as never,
       listStudentStatuses: async () => new Map(state.attendance) as never,
     },
-    memorization: { getScheduledMemorization: async () => ({ assignments: state.memorization }) as never, findAssignmentsByIds: async (ids: readonly string[]) => (state.memorization as Array<{ id: string }>).filter((a) => ids.includes(a.id)) as never },
-    revision: { getScheduledRevision: async () => ({ assignments: state.revision }) as never, findAssignmentsByIds: async (ids: readonly string[]) => (state.revision as Array<{ id: string }>).filter((a) => ids.includes(a.id)) as never },
+    memorization: {
+      getScheduledMemorization: async () => ({ assignments: state.memorization }) as never, findAssignmentsByIds: async (ids: readonly string[]) => (state.memorization as Array<{ id: string }>).filter((a) => ids.includes(a.id)) as never,
+      recordAsAssigned: asAssigned('MEMORIZATION', () => state.memorization),
+    },
+    revision: {
+      getScheduledRevision: async () => ({ assignments: state.revision }) as never, findAssignmentsByIds: async (ids: readonly string[]) => (state.revision as Array<{ id: string }>).filter((a) => ids.includes(a.id)) as never,
+      recordAsAssigned: asAssigned('REVISION', () => state.revision),
+    },
     unitOfWork,
     outbox: outbox as never,
     clock,

@@ -94,7 +94,7 @@ describe('Memorization boundaries', () => {
   it('does no notification work (deferred to Modules 31-34) and never creates a record on its own', () => {
     for (const f of files) expect(strip(readFileSync(f, 'utf8')), f).not.toMatch(/notif|sendMessage|sendPush/i);
     const service = read('application/services/memorization-service.ts');
-    expect(service.match(/MemorizationRecord\.record\(/g)).toHaveLength(1); // only in recordMemorization, from the Teacher's request
+    expect(service.match(/MemorizationRecord\.record\(/g)).toHaveLength(2); // only in recordMemorization and (0.90.0) recordAsAssigned, both from the Teacher's request through Smart Guard
     const reads = service.slice(service.indexOf('async getScheduledMemorization'), service.indexOf('listCorrectionsOfSession'));
     expect(reads).not.toMatch(/insert|\.record\(|define\(|unitOfWork/);
   });
@@ -103,7 +103,7 @@ describe('Memorization boundaries', () => {
     const service = read('application/services/memorization-service.ts');
     expect(service).toMatch(/smartGuard\.check/);
     const rec = service.slice(service.indexOf('async recordMemorization'), service.indexOf('async getSessionMemorization'));
-    expect(rec.match(/this\.guard\(/g)).toHaveLength(2);
+    expect(rec.match(/this\.guard\(/g)).toHaveLength(3); // recordMemorization, recordAsAssigned (0.90.0) and correctRecord
     const assignments = service.slice(service.indexOf('async defineAssignment'), service.indexOf('async recordMemorization'));
     expect(assignments).not.toMatch(/smartGuard|this\.guard\(/);
   });

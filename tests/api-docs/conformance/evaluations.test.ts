@@ -94,13 +94,22 @@ describe('Module 29 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(absent);
 
     // ---- 200: create, modify, unchanged, note immutable
-    const created = api.conforms(await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: ALL4(8.555), note: 'أداء ممتاز' }])));
+    const created = api.conforms(await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: ALL4(8.555), note: 'أداء ممتاز', memorizationAsAssigned: true }])));
     expect(created.status).toBe(200);
     expect(created.body.data.results[0]).toMatchObject({ studentId: s1.id, outcome: 'RECORDED' });
+    // 0.90.0: the memorization recorded "as assigned" beside the evaluation (Module 27's record JSON); revision not requested = null
+    expect(created.body.data.results[0]).toMatchObject({ memorizationRecordOutcome: 'RECORDED', memorizationRecord: { studentId: s1.id, matchesAssignment: true }, revisionRecord: null, revisionRecordOutcome: null });
     expect(created.body.data.results[0].evaluation.scores.map((x: { score: number }) => x.score)).toEqual([8.56, 8.56, 8.56, 8.56]); // rounded, not rejected
     expect(created.body.data.results[0].evaluation).not.toHaveProperty('updatedAt'); // nothing about modifications is exposed
     const changed = api.conforms(await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: [{ category: 'TAJWEED', score: 4 }] }])));
     expect(changed.body.data.results[0].outcome).toBe('UPDATED');
+    expect(changed.body.data.results[0]).toMatchObject({ memorizationRecord: null, memorizationRecordOutcome: null }); // no flag: the former behaviour
+    const again = api.conforms(await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: [{ category: 'TAJWEED', score: 4 }], memorizationAsAssigned: true }])));
+    expect(again.body.data.results[0]).toMatchObject({ outcome: 'UNCHANGED', memorizationRecordOutcome: 'ALREADY_RECORDED' });
+    expect(again.body.data.results[0].memorizationRecord.id).toBe(created.body.data.results[0].memorizationRecord.id);
+    const badFlag = await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: [{ category: 'TAJWEED', score: 4 }], revisionAsAssigned: 'yes' }]));
+    expect(badFlag.body.error.code).toBe('EVALUATION_INVALID_RECORD');
+    api.conforms(badFlag);
     const same = api.conforms(await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: [{ category: 'TAJWEED', score: 4 }] }])));
     expect(same.body.data.results[0].outcome).toBe('UNCHANGED');
     const noteChange = await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: [{ category: 'TAJWEED', score: 5 }], note: 'تغيير' }]));
@@ -138,6 +147,38 @@ describe('Module 29 endpoints conform to their OpenAPI documentation (real respo
     const closed = await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: ALL4(1) }]));
     expect(closed.body.error.code).toBe('SMART_GUARD_OUTSIDE_SESSION_WINDOW');
     api.conforms(closed);
+  });
+
+  it('0.90.0: revisionAsAssigned for a student without a revision assignment refuses the whole request (EVALUATION_NO_ASSIGNMENT_TO_RECORD)', async () => {
+    const { app, t, loginInitial } = await createEvaluationApi();
+    const school = await t.newSchool('مدرسة ج');
+    const manager = await t.newSchoolManager(school.id);
+    const teacher = await t.newTeacher(school.id, manager.id);
+    const parent = await t.newParent(school.id, manager.id);
+    const group = await t.newGroup(school.id, manager.id, { teacherId: teacher.id });
+    const s1 = await t.registerStudent(school.id, parent.id, manager.id);
+    await t.groups.assignStudent(group.id, s1.id, manager.id);
+    await t.schedules.addSlot(group.id, { dayOfWeek: 'MONDAY', startTime: '18:00', endTime: '19:00' }, manager.id);
+    const tAuth = await loginInitial((await t.h.identity.findById(teacher.userId))!.phone);
+    t.sessionClock.set(at('2026-11-02T15:45:00Z'));
+    await t.classSessions.generateDueSessions();
+    const first = [...t.sessionRepo.rows.keys()][0]!;
+    t.sessionClock.set(at('2026-11-02T16:10:00Z'));
+    await t.classSessions.advanceDueSessions();
+    await t.memorization.defineAssignment(first, teacher.userId, { range: MEM_RANGE }); // memorization only
+    t.sessionClock.set(at('2026-11-02T17:30:00Z'));
+    await t.classSessions.advanceDueSessions();
+    t.sessionClock.set(at('2026-11-09T15:45:00Z'));
+    await t.classSessions.generateDueSessions();
+    const sessionId = [...t.sessionRepo.rows.keys()].find((id) => id !== first)!;
+    t.sessionClock.set(at('2026-11-09T16:10:00Z'));
+    await t.classSessions.advanceDueSessions();
+    const MEM3 = [{ category: 'MEMORIZATION', score: 8 }, { category: 'PERFORMANCE', score: 8 }, { category: 'TAJWEED', score: 8 }];
+    const res = await request(app).post(`${EVALUATIONS}/sessions/${sessionId}/records`).set(tAuth).send({ gps: GPS, records: [{ studentId: s1.id, scores: MEM3, memorizationAsAssigned: true, revisionAsAssigned: true }] });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('EVALUATION_NO_ASSIGNMENT_TO_RECORD');
+    expect(res.body.error.details).toMatchObject({ kind: 'REVISION', studentIds: [s1.id] });
+    api.conforms(res);
   });
 
   it('exercised every documented operation of Module 29', () => {

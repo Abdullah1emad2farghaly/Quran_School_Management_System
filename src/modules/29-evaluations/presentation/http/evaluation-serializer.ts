@@ -1,5 +1,5 @@
-import type { AssignmentDto as MemorizationAssignmentDto } from '../../../27-memorization/public';
-import type { AssignmentDto as RevisionAssignmentDto } from '../../../28-revision/public';
+import { serializeMemorizationRecord, type AssignmentDto as MemorizationAssignmentDto } from '../../../27-memorization/public';
+import { serializeRevisionRecord, type AssignmentDto as RevisionAssignmentDto } from '../../../28-revision/public';
 import type { EvaluationBatchResultDto, EvaluationDto, SessionEvaluationsDto } from '../../application/dto/evaluation-dto';
 
 const iso = (d: Date): string => d.toISOString();
@@ -36,7 +36,16 @@ export const serializeEvaluation = (e: EvaluationDto) => ({
 
 export const serializeBatch = (b: EvaluationBatchResultDto) => ({
   sessionId: b.sessionId,
-  results: b.results.map((r) => ({ studentId: r.studentId, outcome: r.outcome, evaluation: serializeEvaluation(r.evaluation) })),
+  results: b.results.map((r) => ({
+    studentId: r.studentId,
+    outcome: r.outcome,
+    evaluation: serializeEvaluation(r.evaluation),
+    // 0.90.0: the "as assigned" records, in the same JSON as Modules 27 / 28 give them (null when not requested).
+    memorizationRecord: r.memorizationRecord ? serializeMemorizationRecord(r.memorizationRecord) : null,
+    memorizationRecordOutcome: r.memorizationRecordOutcome,
+    revisionRecord: r.revisionRecord ? serializeRevisionRecord(r.revisionRecord) : null,
+    revisionRecordOutcome: r.revisionRecordOutcome,
+  })),
 });
 
 export const serializeSessionEvaluations = (s: SessionEvaluationsDto) => ({ sessionId: s.sessionId, evaluations: s.evaluations.map(serializeEvaluation) });

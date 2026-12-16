@@ -32,9 +32,12 @@ export interface EvaluationServiceDeps {
   readonly schools: Pick<SchoolLookup, 'isSchoolManager'>;
   /** Module 26: attendance statuses (ABSENT forbids an evaluation; UNMARKED is never ABSENT). */
   readonly attendance: Pick<AttendanceService, 'lockStudentStatuses' | 'listStudentStatuses'>;
-  /** Module 27 / 28: the assignments scheduled for the session. Only their existence matters here; no execution record is needed. */
-  readonly memorization: Pick<MemorizationService, 'getScheduledMemorization' | 'findAssignmentsByIds'>;
-  readonly revision: Pick<RevisionService, 'getScheduledRevision' | 'findAssignmentsByIds'>;
+  /**
+   * Module 27 / 28: the assignments scheduled for the session (only their existence matters for an evaluation; no execution record is needed) and, 0.90.0, the record
+   * "as assigned" a Teacher may request with the evaluation (`recordAsAssigned`: the owning module's rules, unchanged, inside this module's transaction).
+   */
+  readonly memorization: Pick<MemorizationService, 'getScheduledMemorization' | 'findAssignmentsByIds' | 'recordAsAssigned'>;
+  readonly revision: Pick<RevisionService, 'getScheduledRevision' | 'findAssignmentsByIds' | 'recordAsAssigned'>;
   readonly unitOfWork: UnitOfWork;
   readonly outbox: OutboxService;
   readonly clock?: Clock;
@@ -43,7 +46,7 @@ export interface EvaluationServiceDeps {
 export interface RecordEvaluationsInput {
   /** `{ latitude, longitude, accuracyMeters }`: validated by Smart Guard. */
   readonly gps: unknown;
-  /** `[{ studentId, scores: [{ category, score }], note? }]`. */
+  /** `[{ studentId, scores: [{ category, score }], note?, memorizationAsAssigned?, revisionAsAssigned? }]`. */
   readonly records: unknown;
 }
 
@@ -56,7 +59,15 @@ interface Entry {
   readonly studentId: string;
   readonly scores: ReadonlyArray<{ category: EvaluationCategory; score: number }>;
   readonly note: string | null;
+  /** 0.90.0: also record the student's memorization exactly as the scheduled assignment (Module 27). Absent / null / false = no record (the former behaviour). */
+  readonly memorizationAsAssigned: boolean;
+  /** 0.90.0: the same for revision (Module 28). */
+  readonly revisionAsAssigned: boolean;
 }
+
+/** The per-student "as assigned" records of the request (Modules 27 / 28), merged into the evaluation results. */
+type AsAssignedParts = Pick<EvaluationChangeResultDto, 'memorizationRecord' | 'memorizationRecordOutcome' | 'revisionRecord' | 'revisionRecordOutcome'>;
+const NO_RECORDS: AsAssignedParts = { memorizationRecord: null, memorizationRecordOutcome: null, revisionRecord: null, revisionRecordOutcome: null };
 
 /** Internal signal: another request inserted the same (session, student) first. The whole transaction rolls back and the operation is retried. */
 class ConcurrentInsert extends Error {}
@@ -140,7 +151,10 @@ export class EvaluationService {
           // 4. The current state.
           const existing = new Map((await this.repo.lockBySessionAndStudents(session.id, studentIds, tx)).map((e) => [e.snapshot.studentId, e]));
           const contexts = await this.assignmentContexts(session.id, studentIds, tx);
-          return this.applyEntries(locked, userId, entries, existing, contexts, tx);
+          const evaluated = await this.applyEntries(locked, userId, entries, existing, contexts, tx);
+          // 5. 0.90.0: the records "as assigned" (Modules 27 / 28, their rules unchanged, the same GPS reading), in THIS transaction: a refusal rolls everything back.
+          const records = await this.recordAsAssigned(session.id, userId, input.gps, entries);
+          return evaluated.map((r) => ({ ...r, ...(records.get(r.studentId) ?? NO_RECORDS) }));
         });
         return { sessionId: session.id, results };
       } catch (error) {
@@ -194,19 +208,43 @@ export class EvaluationService {
       if (p.isNew) {
         if (!(await this.repo.insertIfAbsent(p.evaluation, tx))) throw new ConcurrentInsert();
         await this.outbox.publishFrom(p.evaluation, tx);
-        out.push({ studentId: p.entry.studentId, outcome: 'RECORDED', evaluation: toEvaluationDto(p.evaluation) });
+        out.push({ studentId: p.entry.studentId, outcome: 'RECORDED', evaluation: toEvaluationDto(p.evaluation), ...NO_RECORDS });
         continue;
       }
       const changed = p.evaluation.changeScores({ scores: p.entry.scores, actorUserId: userId, clock: this.clock });
       if (changed.length > 0) {
         await this.repo.saveScores(p.evaluation, tx);
         await this.outbox.publishFrom(p.evaluation, tx);
-        out.push({ studentId: p.entry.studentId, outcome: 'UPDATED', evaluation: toEvaluationDto(p.evaluation) });
+        out.push({ studentId: p.entry.studentId, outcome: 'UPDATED', evaluation: toEvaluationDto(p.evaluation), ...NO_RECORDS });
       } else {
-        out.push({ studentId: p.entry.studentId, outcome: 'UNCHANGED', evaluation: toEvaluationDto(p.evaluation) });
+        out.push({ studentId: p.entry.studentId, outcome: 'UNCHANGED', evaluation: toEvaluationDto(p.evaluation), ...NO_RECORDS });
       }
     }
     return out;
+  }
+
+  /**
+   * 0.90.0 (owner decision of 2026-12-16): the memorization / revision records "as assigned" requested with the evaluations. Each kind goes to its owning module in ONE call
+   * (`recordAsAssigned`: the scheduled ACTIVE assignment's own range, `matchesAssignment = true`, Smart Guard with the same GPS reading, its events and audit). Allowed with
+   * a creation AND a modification of the evaluation. A student without such an assignment refuses the WHOLE request (EVALUATION_NO_ASSIGNMENT_TO_RECORD); a record that
+   * already fulfils the assignment in this session is returned as ALREADY_RECORDED (nothing new is written).
+   */
+  private async recordAsAssigned(sessionId: string, userId: string, gps: unknown, entries: readonly Entry[]): Promise<Map<string, AsAssignedParts>> {
+    const parts = new Map<string, AsAssignedParts>();
+    const merge = (studentId: string, part: Partial<AsAssignedParts>) => parts.set(studentId, { ...(parts.get(studentId) ?? NO_RECORDS), ...part });
+    const memorizationIds = entries.filter((e) => e.memorizationAsAssigned).map((e) => e.studentId);
+    if (memorizationIds.length > 0) {
+      const done = await this.memorization.recordAsAssigned(sessionId, userId, { gps, studentIds: memorizationIds });
+      if (done.studentsWithoutAssignment.length > 0) throw evaluationError('EVALUATION_NO_ASSIGNMENT_TO_RECORD', { kind: 'MEMORIZATION', studentIds: [...done.studentsWithoutAssignment] });
+      for (const r of done.results) merge(r.studentId, { memorizationRecord: r.record, memorizationRecordOutcome: r.outcome });
+    }
+    const revisionIds = entries.filter((e) => e.revisionAsAssigned).map((e) => e.studentId);
+    if (revisionIds.length > 0) {
+      const done = await this.revision.recordAsAssigned(sessionId, userId, { gps, studentIds: revisionIds });
+      if (done.studentsWithoutAssignment.length > 0) throw evaluationError('EVALUATION_NO_ASSIGNMENT_TO_RECORD', { kind: 'REVISION', studentIds: [...done.studentsWithoutAssignment] });
+      for (const r of done.results) merge(r.studentId, { revisionRecord: r.record, revisionRecordOutcome: r.outcome });
+    }
+    return parts;
   }
 
   // ------------------------------------------------------------------------------------------ the Module 26 veto (an evaluation blocks marking ABSENT)
@@ -318,7 +356,7 @@ export class EvaluationService {
 
 const NO_CONTEXT: AssignmentContext = { memorizationAssignmentId: null, revisionAssignmentId: null };
 
-/** Validates the request before anything else: 1..200 students, each `{ studentId, scores: [{ category, score }], note? }`, no student or category twice. Scores are rounded to 2 decimals here. */
+/** Validates the request before anything else: 1..200 students, each `{ studentId, scores: [{ category, score }], note?, memorizationAsAssigned?, revisionAsAssigned? }`, no student or category twice. Scores are rounded to 2 decimals here. */
 function parseEntries(records: unknown): Entry[] {
   if (!Array.isArray(records) || records.length === 0) throw evaluationError('EVALUATION_RECORDS_REQUIRED');
   if (records.length > MAX_BATCH_STUDENTS) throw evaluationError('EVALUATION_TOO_MANY_RECORDS', { max: MAX_BATCH_STUDENTS }, { max: MAX_BATCH_STUDENTS });
@@ -337,8 +375,15 @@ function parseEntries(records: unknown): Entry[] {
       if (!isAcceptableScore(s.score)) throw evaluationError('EVALUATION_INVALID_SCORE', { category: s.category });
       return { category: s.category, score: roundScore(s.score) };
     });
-    return { studentId: rec.studentId, scores, note: normalizeNote(rec.note) };
+    return { studentId: rec.studentId, scores, note: normalizeNote(rec.note), memorizationAsAssigned: asAssignedFlag(rec.memorizationAsAssigned), revisionAsAssigned: asAssignedFlag(rec.revisionAsAssigned) };
   });
+}
+
+/** 0.90.0: an optional boolean; absent or null = false. Anything else is an invalid record. */
+function asAssignedFlag(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value !== 'boolean') throw evaluationError('EVALUATION_INVALID_RECORD');
+  return value;
 }
 
 /** The read-only aggregate Module 38 (Reports) depends on. */

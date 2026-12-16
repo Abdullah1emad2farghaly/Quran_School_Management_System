@@ -16,6 +16,11 @@ export const EvaluationErrorCodes = {
   EVALUATION_CATEGORIES_MISMATCH: 'EVALUATION_CATEGORIES_MISMATCH',
   /** The student has neither a Memorization nor a Revision assignment for the session: there is nothing to evaluate. */
   EVALUATION_NO_APPLICABLE_ASSIGNMENT: 'EVALUATION_NO_APPLICABLE_ASSIGNMENT',
+  /**
+   * 0.90.0: `memorizationAsAssigned` / `revisionAsAssigned` was sent for a student who has no ACTIVE assignment of that kind scheduled for the session: the whole request is
+   * refused (`details.kind` = MEMORIZATION | REVISION, `details.studentIds`).
+   */
+  EVALUATION_NO_ASSIGNMENT_TO_RECORD: 'EVALUATION_NO_ASSIGNMENT_TO_RECORD',
   /** A student marked ABSENT cannot receive an evaluation for the session. */
   EVALUATION_STUDENT_ABSENT: 'EVALUATION_STUDENT_ABSENT',
   /** A student who is not currently assigned to the session's group is outside the eligible roster. */
@@ -45,6 +50,7 @@ const KIND: Record<EvaluationErrorCode, ErrorKind> = {
   EVALUATION_NOTE_IMMUTABLE: 'BUSINESS_RULE',
   EVALUATION_CATEGORIES_MISMATCH: 'BUSINESS_RULE',
   EVALUATION_NO_APPLICABLE_ASSIGNMENT: 'BUSINESS_RULE',
+  EVALUATION_NO_ASSIGNMENT_TO_RECORD: 'BUSINESS_RULE',
   EVALUATION_STUDENT_ABSENT: 'BUSINESS_RULE',
   EVALUATION_STUDENT_NOT_IN_GROUP: 'BUSINESS_RULE',
   EVALUATION_WRITE_WINDOW_CLOSED: 'BUSINESS_RULE',

@@ -6,10 +6,10 @@
 // Events: MemorizationAssignmentDefined / Modified / Cancelled, MemorizationRecorded, MemorizationRecordCorrected. Permissions go through `registerMemorizationAuthorization`.
 export {
   MemorizationService,
-  type MemorizationReportLookup, type MemorizationServiceDeps, type GpsInput, type DefineAssignmentInput, type RecordMemorizationInput, type CorrectRecordInput, type StudentRecordsInput,
+  type MemorizationReportLookup, type MemorizationServiceDeps, type GpsInput, type DefineAssignmentInput, type RecordMemorizationInput, type RecordAsAssignedInput, type CorrectRecordInput, type StudentRecordsInput,
 } from '../application/services/memorization-service';
 export type { MemorizationRepository, MemorizationReportQuery, MemorizationReportRow } from '../application/ports/memorization-repository';
-export type { AssignmentDto, RecordDto, SessionMemorizationDto, RecordBatchResultDto, RecordCorrectionResultDto, ScheduledMemorizationDto } from '../application/dto/memorization-dto';
+export type { AsAssignedOutcome, AsAssignedResultDto, AssignmentDto, RecordDto, SessionMemorizationDto, RecordBatchResultDto, RecordCorrectionResultDto, ScheduledMemorizationDto } from '../application/dto/memorization-dto';
 export { MemorizationPermissions, registerMemorizationAuthorization, type MemorizationAuthorizationDeps } from '../application/services/memorization-authorization';
 export { MEMORIZATION_ERROR_MESSAGES } from '../application/services/memorization-error-messages';
 export { MemorizationAssignment, subjectKeyOf, type MemorizationAssignmentSnapshot, type AssignmentHistoryEntry } from '../domain/entities/memorization-assignment';
@@ -27,4 +27,4 @@ export { SequelizeMemorizationRepository } from '../infrastructure/persistence/s
 export { createMemorizationRouter, MEMORIZATION_LIST_SPEC, type MemorizationRouterDeps } from '../presentation/http/memorization-routes';
 export { memorizationApiDoc } from '../presentation/http/memorization.openapi';
 // 0.85.0: the response shapes of the session view, the assignment and the record batch, reused UNCHANGED by Module 42 (one endpoint for memorization and revision).
-export { serializeAssignment as serializeMemorizationAssignment, serializeBatch as serializeMemorizationBatch, serializeSession as serializeMemorizationSession } from '../presentation/http/memorization-serializer';
+export { serializeAssignment as serializeMemorizationAssignment, serializeBatch as serializeMemorizationBatch, serializeRecord as serializeMemorizationRecord, serializeSession as serializeMemorizationSession } from '../presentation/http/memorization-serializer';
