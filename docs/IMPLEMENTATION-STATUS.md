@@ -125,3 +125,6 @@ IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-21): Smart Guard GPS only fo
 
 ## 0.94.1 addendum
 Fix: the evaluations' embedded assignments use Modules 27 / 28's own serializers (adds `origin` / `syllabusId`); see `docs/PROJECT-CHANGELOG.md` 0.94.1.
+
+## 0.95.0 addendum
+Module 10: no device (session) limit per account; migration `20261222100000-auth-sessions-unlimited`. IMPLEMENTED, UNVERIFIED. See `docs/PROJECT-CHANGELOG.md` 0.95.0 and `docs/SESSIONS.md`.

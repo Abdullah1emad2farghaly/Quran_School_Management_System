@@ -16,6 +16,6 @@ export interface DeviceSessionDto {
 
 export interface DeviceSessionListDto {
   readonly items: readonly DeviceSessionDto[];
-  /** The account limit (3), so a client can say "2 of 3 devices". */
-  readonly maxActiveSessions: number;
+  /** The account limit; always null since 0.95.0 (no limit). Kept for client compatibility. */
+  readonly maxActiveSessions: number | null;
 }

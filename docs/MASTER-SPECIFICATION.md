@@ -1057,6 +1057,10 @@ Support:
 
 -   **My Devices:** the authenticated user can list their own active sessions with safe device information (a coarse "browser on system" label derived from the User-Agent at login, creation time, last token issue time, expiry, and whether it is the current one) and revoke one selected session (`DEVICE_REVOKED`); the others stay active. No token or secret is ever exposed.
 
+**Approved amendment (Module 10, owner decision of 2026-12-22, 0.95.0, supersedes the THREE-session limit above; the text above is kept as the historical record):**
+
+-   The number of concurrent active sessions (devices) per account is **NOT limited**, for every role. A login never revokes another session and is never refused for the number of devices; `SESSION_LIMIT_REACHED` no longer exists. "My Devices" keeps listing the sessions (its `maxActiveSessions` is `null`) and revoking one. Every other rule of the amendment above is unchanged (independent session lifecycles, 30-day expiry, logout / logout all, password change and reset, deactivation). Simultaneous logins stay safe in the database (one active session per slot).
+
 * * *
 
 # 26\. FORGOT PASSWORD / OTP

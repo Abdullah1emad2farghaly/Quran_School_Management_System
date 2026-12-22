@@ -202,12 +202,13 @@ describe('session-level active role (MariaDB)', () => {
     expect((await sessionsOf(u.id)).filter((r) => r.active === 1)).toHaveLength(2);
   });
 
-  it('the three-session limit is unchanged: switching roles never consumes a slot', async () => {
+  it('switching roles never consumes a slot (no device limit since 0.95.0)', async () => {
     const u = await newUser('TEACHER', 'PARENT');
     const logins = [await service.login({ phone: u.phone, password: u.password }), await service.login({ phone: u.phone, password: u.password }), await service.login({ phone: u.phone, password: u.password })];
     for (const l of logins) await service.switchRole(u.id, await sessionIdOf(l.accessToken), 'PARENT');
-    expect(await codeOf(service.login({ phone: u.phone, password: u.password }))).toBe('SESSION_LIMIT_REACHED');
     expect((await sessionsOf(u.id)).filter((r) => r.active === 1)).toHaveLength(3);
+    await service.login({ phone: u.phone, password: u.password });
+    expect((await sessionsOf(u.id)).filter((r) => r.active === 1)).toHaveLength(4);
   });
 
   it('a session created before the column existed (NULL) keeps working for a single-role account and must choose for a multi-role one', async () => {

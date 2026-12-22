@@ -1,19 +1,21 @@
 /**
- * Three-session model (Master Specification §25, approved amendment): an account may have up to THREE concurrent active sessions,
- * for every role. Each active session occupies one slot (1..MAX_ACTIVE_SESSIONS); a revoked session gives its slot back.
- * The same limit is enforced by the database (CHECK on `auth_sessions.slot` and the unique index `(user_id, slot)`), so changing it
- * needs a migration as well as this constant.
+ * Session model (Master Specification §25, approved amendments): an account may have ANY number of concurrent active sessions, for every
+ * role (owner decision of 2026-12-22, 0.95.0, which removed the earlier limit of three). Each active session still occupies its own slot
+ * (1, 2, 3, ...); a revoked session gives its slot back. The slot is no longer a limit: it only keeps two simultaneous logins of the same
+ * account from colliding (unique index `(user_id, slot)` in the database), and "My devices" stays ordered.
  */
-export const MAX_ACTIVE_SESSIONS = 3;
 
-/** The slot numbers a session can occupy. */
-export const SESSION_SLOTS: readonly number[] = Array.from({ length: MAX_ACTIVE_SESSIONS }, (_, i) => i + 1);
+/** The largest slot number the database column holds (INT UNSIGNED, migration 20261222100000). Never a practical limit. */
+export const MAX_SESSION_SLOT = 4_294_967_295;
 
 export function isValidSessionSlot(slot: unknown): slot is number {
-  return typeof slot === 'number' && Number.isInteger(slot) && slot >= 1 && slot <= MAX_ACTIVE_SESSIONS;
+  return typeof slot === 'number' && Number.isInteger(slot) && slot >= 1 && slot <= MAX_SESSION_SLOT;
 }
 
-/** The lowest slot not used by the given active sessions, or undefined when the account is at the limit. */
-export function firstFreeSlot(usedSlots: readonly number[]): number | undefined {
-  return SESSION_SLOTS.find((slot) => !usedSlots.includes(slot));
+/** The lowest slot (1, 2, 3, ...) not used by the given active sessions. There is always one: the number of sessions is not limited. */
+export function firstFreeSlot(usedSlots: readonly number[]): number {
+  const used = new Set(usedSlots);
+  let slot = 1;
+  while (used.has(slot)) slot += 1;
+  return slot;
 }

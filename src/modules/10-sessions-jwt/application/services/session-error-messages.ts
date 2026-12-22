@@ -46,13 +46,6 @@ export const SESSION_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
     message: { ar: 'تعذّر إكمال تسجيل الدخول. أعد المحاولة.', en: 'Sign-in could not be completed. Please try again.' },
   },
   {
-    code: SessionErrorCodes.SESSION_LIMIT_REACHED,
-    message: {
-      ar: 'أنت مسجّل الدخول بالفعل على 3 أجهزة، وهو الحد الأقصى. سجّل الخروج من أحد أجهزتك الحالية ثم حاول مرة أخرى.',
-      en: 'You are already signed in on 3 devices, which is the maximum. Sign out from one of your existing devices, then try again.',
-    },
-  },
-  {
     code: SessionErrorCodes.SESSION_NOT_FOUND,
     message: { ar: 'لا توجد جلسة نشطة بهذا المعرّف في حسابك.', en: 'There is no active session with this id in your account.' },
   },

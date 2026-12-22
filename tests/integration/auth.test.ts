@@ -203,36 +203,23 @@ describe('logout', () => {
   });
 });
 
-describe('three-session limit (POST /auth/login)', () => {
+describe('no device limit (POST /auth/login, 0.95.0)', () => {
   const login = (app: express.Express, u: { phone: string; password: string }, password = u.password) =>
     request(app).post('/api/v1/auth/login').send({ phone: u.phone, password });
 
-  it('answers the fourth login with a localized 422 SESSION_LIMIT_REACHED and revokes nothing', async () => {
+  it('accepts any number of devices: a fourth, fifth ... login succeeds and revokes nothing', async () => {
     const { app, h } = build();
     const u = await h.createUser();
-    const sessions = [await login(app, u), await login(app, u), await login(app, u)];
-    const fourth = await login(app, u);
-
-    expect(fourth.status).toBe(422);
-    expect(fourth.body.success).toBe(false);
-    expect(fourth.body.error.code).toBe('SESSION_LIMIT_REACHED');
-    expect(fourth.body.error.details).toEqual({ maxActiveSessions: 3 });
-    expect(typeof fourth.body.error.message).toBe('string');
-    expect(fourth.body.error.message.length).toBeGreaterThan(10);
-    expect(fourth.body.data).toBeUndefined();
+    const sessions = [];
+    for (let i = 0; i < 6; i += 1) sessions.push(await login(app, u));
+    for (const s of sessions) expect(s.status).toBe(200);
     for (const s of sessions) expect((await request(app).get('/api/v1/whoami').set(bearer(s.body.data.accessToken))).status).toBe(200);
+    const list = await request(app).get('/api/v1/auth/sessions').set(bearer(sessions[0]!.body.data.accessToken));
+    expect(list.body.data.items).toHaveLength(6);
+    expect(list.body.data.maxActiveSessions).toBeNull();
   });
 
-  it('gives the Arabic message when Arabic is requested', async () => {
-    const { app, h } = build();
-    const u = await h.createUser();
-    for (let i = 0; i < 3; i += 1) await login(app, u);
-    const res = await request(app).post('/api/v1/auth/login').set('Accept-Language', 'ar').send({ phone: u.phone, password: u.password });
-    expect(res.status).toBe(422);
-    expect(res.body.error.message).toMatch(/أجهزة/);
-  });
-
-  it('does not reveal the limit to someone who does not know the password', async () => {
+  it('still refuses a wrong password with INVALID_CREDENTIALS', async () => {
     const { app, h } = build();
     const u = await h.createUser();
     for (let i = 0; i < 3; i += 1) await login(app, u);
@@ -266,7 +253,7 @@ describe('My devices (GET /auth/sessions, DELETE /auth/sessions/:sessionId)', ()
     const res = await request(app).get('/api/v1/auth/sessions').set(bearer(b.body.data.accessToken));
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
-    expect(res.body.data.maxActiveSessions).toBe(3);
+    expect(res.body.data.maxActiveSessions).toBeNull(); // 0.95.0: no limit
     expect(res.body.data.items.map((d: { deviceLabel: string }) => d.deviceLabel)).toEqual(['Chrome on Android', 'Safari on iOS']);
     expect(res.body.data.items.map((d: { isCurrent: boolean }) => d.isCurrent)).toEqual([false, true]);
     for (const item of res.body.data.items) {

@@ -5,7 +5,7 @@ import { isAssignableRole, type RoleCode, type RoleService } from '../../../09-r
 import { AuthSession } from '../../domain/entities/auth-session';
 import { RefreshTokenRecord } from '../../domain/entities/refresh-token-record';
 import { sessionError } from '../../domain/errors/session-errors';
-import { MAX_ACTIVE_SESSIONS, firstFreeSlot } from '../../domain/value-objects/session-policy';
+import { firstFreeSlot } from '../../domain/value-objects/session-policy';
 import type { SessionRevokeReason } from '../../domain/value-objects/session-revoke-reason';
 import type { ActiveRoleResult, AuthPrincipal, AuthResult } from '../dto/auth-result';
 import type { DeviceSessionListDto } from '../dto/device-session-dto';
@@ -38,7 +38,7 @@ export interface SessionServiceDeps {
 }
 
 /** Racing logins of one account (unique-slot violations and InnoDB deadlocks) are retried this many times before a retryable 409 is returned. */
-const MAX_LOGIN_ATTEMPTS = 5;
+const MAX_LOGIN_ATTEMPTS = 10;
 const DEFAULT_EXPIRY_BATCH = 100;
 const DEFAULT_EXPIRY_MAX_BATCHES = 10;
 const MAX_REFRESH_TOKEN_LENGTH = 200;
@@ -55,8 +55,8 @@ type RefreshOutcome =
  *  - access token 15 minutes; refresh token 30 days, opaque, stored only as a keyed hash;
  *  - refresh tokens are rotated on every refresh; reusing a rotated token is rejected AND revokes the
  *    session (the user must log in again);
- *  - up to THREE active sessions per account (approved amendment, every role), each with its own slot, tokens and refresh lifecycle;
- *    a new login NEVER revokes another session, and a 4th login is refused (SESSION_LIMIT_REACHED) after the password was verified;
+ *  - ANY number of active sessions per account (0.95.0 owner decision, every role; the earlier limit of three was removed), each with its own
+ *    slot, tokens and refresh lifecycle; a new login NEVER revokes another session;
  *  - a session whose refresh token expired no longer counts: it is revoked (SESSION_EXPIRED) at login and by a periodic job;
  *  - logout revokes only the current session; logout-all, deactivation and password reset revoke all sessions; changing the password
  *    revokes every OTHER session; "My devices" lists the sessions and revokes one selected session;
@@ -95,8 +95,7 @@ export class SessionService {
   /**
    * Phone + password -> new session. Unknown phone, malformed phone and wrong password all give the same
    * INVALID_CREDENTIALS (no account enumeration). The inactive-account error is only shown after the
-   * password was verified, so SESSION_LIMIT_REACHED is only ever shown to someone who knows the password. No existing session is revoked
-   * to make room (expired ones are cleaned up first). `deviceLabel` is the safe device description for "My devices".
+   * password was verified. No existing session is revoked (expired ones are cleaned up first); the number of sessions is not limited (0.95.0). `deviceLabel` is the safe device description for "My devices".
    */
   async login(input: { phone: unknown; password: unknown; deviceLabel?: string | null }): Promise<AuthResult> {
     const phone = typeof input.phone === 'string' ? tryNormalizePhone(input.phone) : undefined;
@@ -287,7 +286,7 @@ export class SessionService {
     });
   }
 
-  /** Logout of ALL the user's sessions (up to three). Idempotent. */
+  /** Logout of ALL the user's sessions. Idempotent. */
   async logoutAll(userId: string): Promise<void> {
     await this.revokeAllForUser(userId, 'LOGOUT_ALL');
   }
@@ -304,7 +303,7 @@ export class SessionService {
   async listDevices(userId: string, currentSessionId: string): Promise<DeviceSessionListDto> {
     const views = await this.repository.listActiveSessionViews(userId, this.clock.now());
     return {
-      maxActiveSessions: MAX_ACTIVE_SESSIONS,
+      maxActiveSessions: null, // 0.95.0: no limit
       items: views.map((v) => ({
         id: v.session.id,
         deviceLabel: v.session.deviceLabel,
@@ -363,9 +362,8 @@ export class SessionService {
 
   /**
    * Starts a NEW session in the lowest free slot. One transaction: lock the account's active sessions, release the expired ones, pick a free
-   * slot, insert. Nothing existing is revoked to make room. Two simultaneous logins are made safe by the database: the unique
-   * `(user_id, slot)` index (and the 1..3 CHECK) lets only one of them take a slot, the loser gets a retryable error and is retried here,
-   * then either takes another free slot or is refused with SESSION_LIMIT_REACHED. The account can never exceed three active sessions.
+   * slot, insert. Nothing existing is revoked. Two simultaneous logins are made safe by the database: the unique `(user_id, slot)` index lets
+   * only one of them take a slot, the loser gets a retryable error and is retried here and takes the next free slot. No limit (0.95.0).
    */
   private async startSession(userId: string, deviceLabel: string | null, activeRole: string | null) {
     for (let attempt = 1; ; attempt += 1) {
@@ -381,7 +379,6 @@ export class SessionService {
             else live.push(existing);
           }
           const slot = firstFreeSlot(live.flatMap((s) => (s.slot === null ? [] : [s.slot])));
-          if (slot === undefined) throw sessionError('SESSION_LIMIT_REACHED', { maxActiveSessions: MAX_ACTIVE_SESSIONS });
 
           const session = AuthSession.start({ userId, slot, deviceLabel, activeRole, clock: this.clock });
           await this.repository.insertSession(session, tx);
@@ -398,7 +395,7 @@ export class SessionService {
           return { session, rawToken, token };
         });
       } catch (error) {
-        // Two logins of the same account raced (unique slot or deadlock). Retry: the loser sees the winner and takes another slot or is refused.
+        // Two logins of the same account raced (unique slot or deadlock). Retry: the loser sees the winner and takes the next free slot.
         const raced = error instanceof AppError && error.code === 'SESSION_CONCURRENT_MODIFICATION';
         if (!raced || attempt >= MAX_LOGIN_ATTEMPTS) throw error;
       }

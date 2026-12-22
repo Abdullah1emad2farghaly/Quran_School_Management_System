@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AppError } from '../../../src/modules/00-shared-kernel/public';
 import { ASSIGNABLE_ROLE_CODES } from '../../../src/modules/09-roles-permissions/public';
 import {
-  MAX_ACTIVE_SESSIONS,
+  MAX_SESSION_SLOT,
   REFRESH_TOKEN_TTL_SECONDS,
   SessionExpiryScheduler,
   UNKNOWN_DEVICE_LABEL,
@@ -22,15 +22,6 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
   }
   return 'OK';
 }
-async function errorOf(p: Promise<unknown>): Promise<AppError | undefined> {
-  try {
-    await p;
-  } catch (e) {
-    if (e instanceof AppError) return e;
-    throw e;
-  }
-  return undefined;
-}
 const DAY = 24 * 3600 * 1000;
 type Harness = ReturnType<typeof createSessionHarness>;
 
@@ -44,83 +35,59 @@ async function loginN(h: Harness, user: { phone: string; password: string }, n: 
 }
 const active = (h: Harness) => [...h.repository.sessions.values()].filter((s) => s.revokedAt === null);
 
-describe('session policy', () => {
-  it('allows exactly three sessions and finds the lowest free slot', () => {
-    expect(MAX_ACTIVE_SESSIONS).toBe(3);
+describe('session policy (0.95.0: no device limit)', () => {
+  it('always finds the lowest free slot, with no upper limit', () => {
     expect(firstFreeSlot([])).toBe(1);
     expect(firstFreeSlot([1, 3])).toBe(2);
     expect(firstFreeSlot([2])).toBe(1);
-    expect(firstFreeSlot([1, 2, 3])).toBeUndefined();
+    expect(firstFreeSlot([1, 2, 3])).toBe(4);
+    expect(firstFreeSlot(Array.from({ length: 50 }, (_, i) => i + 1))).toBe(51);
+    expect(MAX_SESSION_SLOT).toBe(4_294_967_295); // the INT UNSIGNED column, never a practical limit
   });
 });
 
-describe('up to three concurrent sessions', () => {
-  it('lets one account hold three sessions at once, each in its own slot, with its own tokens', async () => {
+describe('any number of concurrent sessions', () => {
+  it('lets one account hold many sessions at once, each in its own slot, with its own tokens', async () => {
     const h = createSessionHarness();
     const u = await h.createUser({ role: 'TEACHER' });
-    const [a, b, c] = await loginN(h, u, 3);
+    const results = await loginN(h, u, 5);
 
-    expect(active(h).map((s) => s.slot).sort()).toEqual([1, 2, 3]);
-    expect([...h.repository.tokens.values()].filter((t) => t.revokedAt === null)).toHaveLength(3);
-    for (const r of [a!, b!, c!]) expect(await h.service.authenticate(r.accessToken)).toMatchObject({ userId: u.id });
-    expect(new Set([a!.refreshToken, b!.refreshToken, c!.refreshToken]).size).toBe(3);
-    expect(h.sessionEvents().map((e) => e.type)).toEqual(['AuthSessionStarted', 'AuthSessionStarted', 'AuthSessionStarted']);
+    expect(active(h).map((s) => s.slot).sort()).toEqual([1, 2, 3, 4, 5]);
+    expect([...h.repository.tokens.values()].filter((t) => t.revokedAt === null)).toHaveLength(5);
+    for (const r of results) expect(await h.service.authenticate(r.accessToken)).toMatchObject({ userId: u.id });
+    expect(new Set(results.map((r) => r.refreshToken)).size).toBe(5);
+    expect(h.sessionEvents().map((e) => e.type)).toEqual(Array(5).fill('AuthSessionStarted'));
   });
 
-  it('applies to every role', async () => {
+  it('applies to every role: a fourth login is accepted', async () => {
     for (const role of ASSIGNABLE_ROLE_CODES) {
       const h = createSessionHarness();
       const u = await h.createUser({ role });
-      await loginN(h, u, 3);
-      expect(active(h)).toHaveLength(3);
-      expect(await codeOf(h.service.login({ phone: u.phone, password: u.password }))).toBe('SESSION_LIMIT_REACHED');
+      await loginN(h, u, 4);
+      expect(active(h)).toHaveLength(4);
     }
   });
 
-  it('rejects the fourth login with SESSION_LIMIT_REACHED and revokes nothing', async () => {
+  it('a new login never revokes another session', async () => {
     const h = createSessionHarness();
     const u = await h.createUser();
-    const sessions = await loginN(h, u, 3);
-    const eventsBefore = h.sessionEvents().length;
-
-    const error = await errorOf(h.service.login({ phone: u.phone, password: u.password }));
-    expect(error?.code).toBe('SESSION_LIMIT_REACHED');
-    expect(error?.kind).toBe('BUSINESS_RULE');
-    expect(error?.details).toEqual({ maxActiveSessions: 3 });
-
-    expect(active(h)).toHaveLength(3);
-    expect(h.repository.sessions.size).toBe(3); // no history row was added either
-    expect(h.sessionEvents()).toHaveLength(eventsBefore);
+    const sessions = await loginN(h, u, 4);
+    expect(h.sessionEvents().filter((e) => e.type === 'AuthSessionRevoked')).toHaveLength(0);
     for (const r of sessions) expect(await h.service.authenticate(r.accessToken)).toMatchObject({ userId: u.id });
   });
 
-  it('verifies the password BEFORE revealing the limit (no session information for someone without the password)', async () => {
+  it('still checks the password and the account state first', async () => {
     const h = createSessionHarness();
     const u = await h.createUser();
     await loginN(h, u, 3);
     expect(await codeOf(h.service.login({ phone: u.phone, password: 'wrong-pass' }))).toBe('INVALID_CREDENTIALS');
     expect(await codeOf(h.service.login({ phone: u.phone, password: undefined }))).toBe('INVALID_CREDENTIALS');
     expect(await codeOf(h.service.login({ phone: '01099999999', password: 'secret1' }))).toBe('INVALID_CREDENTIALS');
-    expect(await codeOf(h.service.login({ phone: u.phone, password: u.password }))).toBe('SESSION_LIMIT_REACHED');
-  });
-
-  it('reports an inactive account before the limit', async () => {
-    const h = createSessionHarness();
-    const u = await h.createUser();
-    await loginN(h, u, 3);
     await h.identity.deactivateUser(u.id);
     expect(await codeOf(h.service.login({ phone: u.phone, password: u.password }))).toBe('ACCOUNT_INACTIVE');
   });
 
-  it('the limit is per account: another account is not affected', async () => {
-    const h = createSessionHarness();
-    const u1 = await h.createUser();
-    const u2 = await h.createUser();
-    await loginN(h, u1, 3);
-    await expect(h.service.login({ phone: u2.phone, password: u2.password })).resolves.toBeDefined();
-  });
-
-  it('logging out one device frees exactly one slot and the freed slot is reused; the others stay valid', async () => {
+  it('logging out one device frees its slot, which the next login reuses; the others stay valid', async () => {
     const h = createSessionHarness();
     const u = await h.createUser();
     const [a, b, c] = await loginN(h, u, 3);
@@ -132,24 +99,19 @@ describe('up to three concurrent sessions', () => {
     expect(await h.service.authenticate(c!.accessToken)).toMatchObject({ userId: u.id });
     expect(h.sessionEvents().filter((e) => e.type === 'AuthSessionRevoked').map((e) => e.payload.reason)).toEqual(['LOGOUT']);
 
-    const d = await h.service.login({ phone: u.phone, password: u.password });
-    expect(await h.service.authenticate(d.accessToken)).toMatchObject({ userId: u.id });
+    await h.service.login({ phone: u.phone, password: u.password });
     expect(active(h).map((s) => s.slot).sort()).toEqual([1, 2, 3]);
-    expect(await codeOf(h.service.login({ phone: u.phone, password: u.password }))).toBe('SESSION_LIMIT_REACHED');
+    await h.service.login({ phone: u.phone, password: u.password });
+    expect(active(h).map((s) => s.slot).sort()).toEqual([1, 2, 3, 4]);
   });
 
-  it('simultaneous logins can never exceed three sessions', async () => {
+  it('simultaneous logins all succeed, each in its own slot', async () => {
     const h = createSessionHarness();
     const u = await h.createUser();
     const settled = await Promise.allSettled(Array.from({ length: 6 }, () => h.service.login({ phone: u.phone, password: u.password })));
-
-    const ok = settled.filter((r) => r.status === 'fulfilled');
-    const refused = settled.filter((r) => r.status === 'rejected');
-    expect(ok).toHaveLength(3);
-    expect(refused).toHaveLength(3);
-    for (const r of refused) expect(((r as PromiseRejectedResult).reason as AppError).code).toBe('SESSION_LIMIT_REACHED');
-    expect(active(h)).toHaveLength(3);
-    expect(active(h).map((s) => s.slot).sort()).toEqual([1, 2, 3]);
+    expect(settled.filter((r) => r.status === 'rejected').map((r) => String((r as PromiseRejectedResult).reason))).toEqual([]);
+    expect(active(h)).toHaveLength(6);
+    expect(new Set(active(h).map((s) => s.slot)).size).toBe(6);
   });
 });
 
@@ -348,7 +310,7 @@ describe('My devices', () => {
     const principalB = await h.service.authenticate(b!.accessToken);
 
     const list = await h.service.listDevices(u.id, principalB.sessionId);
-    expect(list.maxActiveSessions).toBe(3);
+    expect(list.maxActiveSessions).toBeNull(); // 0.95.0: no limit
     expect(list.items).toHaveLength(3);
     expect(list.items.map((d) => d.deviceLabel)).toEqual(['Device 1', 'Device 2', 'Device 3']);
     expect(list.items.filter((d) => d.isCurrent).map((d) => d.id)).toEqual([principalB.sessionId]);

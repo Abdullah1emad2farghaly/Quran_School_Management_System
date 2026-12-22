@@ -5,13 +5,13 @@ import { RefreshTokenRecord, type RefreshTokenSnapshot } from '../../domain/enti
 import { sessionError } from '../../domain/errors/session-errors';
 import { isValidSessionSlot } from '../../domain/value-objects/session-policy';
 
-/** In-memory SessionRepository with the same uniqueness (one active session per slot, slots 1..3) and optimistic-lock behavior. For tests. */
+/** In-memory SessionRepository with the same uniqueness (one active session per slot; any number of slots) and optimistic-lock behavior. For tests. */
 export class InMemorySessionRepository implements SessionRepository {
   readonly sessions = new Map<string, AuthSessionSnapshot>();
   readonly tokens = new Map<string, RefreshTokenSnapshot>();
 
   async insertSession(s: AuthSession, _tx: TransactionContext): Promise<void> {
-    if (!isValidSessionSlot(s.slot)) throw new RangeError('A session slot must be 1..3 (database CHECK).');
+    if (!isValidSessionSlot(s.slot)) throw new RangeError('A session slot must be a positive integer (database CHECK).');
     for (const row of this.sessions.values()) {
       if (row.userId === s.userId && row.revokedAt === null && row.slot === s.slot) throw sessionError('SESSION_CONCURRENT_MODIFICATION');
     }

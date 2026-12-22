@@ -7,7 +7,7 @@ Owned by Module 10 (`src/modules/10-sessions-jwt`). It answers **"who is calling
 |---|---|
 | Access token | JWT (HS256), **15 minutes** |
 | Refresh token | opaque random 256-bit token, **30 days**, **rotated on every refresh** |
-| Active sessions | up to **three per account, every role** (approved amendment 2026-11-04); a new login never revokes another session; a fourth login is refused (`SESSION_LIMIT_REACHED`) |
+| Active sessions | **no limit** per account, every role (approved amendment 2026-12-22, 0.95.0; it was three since 2026-11-04); a new login never revokes another session; `SESSION_LIMIT_REACHED` no longer exists |
 | Reuse of a rotated refresh token | rejected **and the session is revoked** (`REFRESH_TOKEN_REUSE`); the user must log in again |
 | Logout | the current session only, or all of the user's sessions |
 | Session end | logout, revocation, or the 30-day refresh token expiring (`SESSION_EXPIRED`); expired sessions stop counting |
@@ -41,7 +41,7 @@ Lifetimes are constants in code (`token-policy.ts`), **not** environment setting
 The endpoints (`POST /login`, `/refresh`, `/logout`, `/logout-all`, `/change-password`, `GET /sessions`, `DELETE /sessions/:sessionId`) are documented in the OpenAPI document served at `/api-docs` (`docs/API-DOCUMENTATION.md`; contract in `src/modules/10-sessions-jwt/presentation/http/auth.openapi.ts`).
 
 Token responses carry `Cache-Control: no-store`. The access token is accepted **only** from `Authorization: Bearer <token>` (never from the URL or body). `roles` in the response is informational for the UI; the backend never trusts it.
-Errors (Arabic + English): `SESSION_LIMIT_REACHED` (422), `SESSION_NOT_FOUND` (404), `AUTHENTICATION_REQUIRED`, `INVALID_CREDENTIALS`, `ACCESS_TOKEN_INVALID`, `ACCESS_TOKEN_EXPIRED` (the client should refresh), `SESSION_REVOKED`, `REFRESH_TOKEN_INVALID`, `REFRESH_TOKEN_EXPIRED`, `REFRESH_TOKEN_REUSED` (all 401), `ACCOUNT_INACTIVE` (403), `SESSION_CONCURRENT_MODIFICATION` (409).
+Errors (Arabic + English): `SESSION_NOT_FOUND` (404), `AUTHENTICATION_REQUIRED`, `INVALID_CREDENTIALS`, `ACCESS_TOKEN_INVALID`, `ACCESS_TOKEN_EXPIRED` (the client should refresh), `SESSION_REVOKED`, `REFRESH_TOKEN_INVALID`, `REFRESH_TOKEN_EXPIRED`, `REFRESH_TOKEN_REUSED` (all 401), `ACCOUNT_INACTIVE` (403), `SESSION_CONCURRENT_MODIFICATION` (409).
 
 ## Active role (per session)
 An account may hold several roles; the **active role belongs to the session (device)**, in `auth_sessions.active_role`, never to the user. Three devices can act as three different roles at once; changing one never touches another.
@@ -56,8 +56,9 @@ Role and entity are separate levels (`docs/REGION-MANAGER.md`). `auth_sessions.a
 ## For other modules
 Protect a route with `requireAuthentication` (`src/config/sessions.ts`); the caller is then in `req.auth` (`userId`, `sessionId`) and in the request log context. Authorization is a separate step (Module 12). Use `getSessionService()` for `revokeAllForUser`.
 
-## Database (migrations `create-auth-sessions`, `auth-sessions-three-session-model`)
+## Database (migrations `create-auth-sessions`, `auth-sessions-three-session-model`, `auth-sessions-unlimited`)
 - `auth_sessions`: one row per login, never deleted. `active` is `1` while current and `NULL` once revoked. Since migration `20261105100000`: `slot` (1..3, `NULL` once revoked) with CHECK `slot IS NULL OR slot BETWEEN 1 AND 3`, **unique `(user_id, slot)`** (the database itself allows at most three active sessions per user and lets only one of two racing logins take a slot), `device_label` (VARCHAR 100, `NULL` for older sessions), plain index `(user_id, active)`; the one-active-session unique index was dropped. Revoke reasons added: `SESSION_EXPIRED`, `DEVICE_REVOKED`, `PASSWORD_CHANGED` (`LOGIN_REPLACED` stays valid for history and is no longer produced). Existing active sessions got slot 1. `down` refuses (changing nothing) when a user has several active sessions or rows use the new reasons. CHECKs keep `active`, `revoked_at` and `revoked_reason` consistent and limit the reason list.
+- **0.95.0, migration `20261222100000-auth-sessions-unlimited`:** the slot CHECK becomes `slot IS NULL OR slot >= 1` and the column `INT UNSIGNED`, so an account may have any number of active sessions. The unique `(user_id, slot)` index and the state CHECK stay: each active session still has its own slot (the lowest free one), and two racing logins never take the same slot (the loser is retried, up to 10 attempts). No row is changed. `down` refuses (changing nothing) while any active session holds a slot above 3. `GET /auth/sessions` keeps `maxActiveSessions`, now always `null`.
 - `refresh_tokens`: one row per issued token (hash only). `active` is `1` for the session's current token; unique `(session_id, active)` and unique `token_hash`; rotated tokens stay (`replaced_by_id`) so reuse can be detected. CHECK `expires_at > issued_at`.
 - Lock order is always session, then token (no deadlocks); refresh decides on the **locked** rows, so two simultaneous refreshes with the same token cannot both succeed.
 - No foreign keys to other modules' tables (§14).
@@ -76,3 +77,6 @@ Every `AvailableEntity` (in `availableEntities` and `activeEntity`) carries `nam
 
 ## Revocation on a manager's correction (0.81.0)
 `createRevokeSessionsOnCredentialsResetHandler` revokes every session of an account on `UserPasswordReset` (reason `PASSWORD_RESET`) and `UserPhoneChanged` (new reason `PHONE_CHANGED`, migration `20261209100000-auth-sessions-phone-changed-reason`). Delivery is through the outbox (a few seconds); meanwhile a reset account is already limited to the password change and logout because `mustChangePassword` is read on every request.
+
+## No device limit (0.95.0)
+Owner decision of 2026-12-22: an account may be signed in on any number of devices. Login never answers `SESSION_LIMIT_REACHED` any more (the code was removed); `GET /auth/sessions` returns `maxActiveSessions: null`. Everything else is unchanged: 30-day refresh expiry, rotation and reuse detection per session, logout / logout-all, password change and reset, deactivation, and revoking one device from "My devices". Push subscriptions (Module 31) keep their own cap of 10 per account.

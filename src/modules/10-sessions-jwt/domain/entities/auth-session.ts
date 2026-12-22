@@ -32,7 +32,7 @@ export interface AuthSessionSnapshot {
 }
 
 /**
- * One login session of a User (Master Specification §25, three-session amendment). A user has up to THREE active sessions, each in its own
+ * One login session of a User (Master Specification §25 amendments). A user has any number of active sessions (0.95.0), each in its own
  * slot; a new login never revokes another session. Sessions are never deleted, so the history is preserved.
  */
 export class AuthSession extends AggregateRoot<string> {
@@ -41,7 +41,7 @@ export class AuthSession extends AggregateRoot<string> {
   }
 
   static start(input: { userId: string; slot: number; deviceLabel?: string | null; activeRole?: string | null; activeEntityId?: string | null; clock: Clock; id?: string }): AuthSession {
-    if (!isValidSessionSlot(input.slot)) throw new RangeError('A session slot must be an integer from 1 to the maximum number of active sessions.');
+    if (!isValidSessionSlot(input.slot)) throw new RangeError('A session slot must be a positive integer.');
     const session = new AuthSession({
       id: input.id ?? newUuid(),
       userId: input.userId,

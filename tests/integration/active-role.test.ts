@@ -216,15 +216,16 @@ describe('the active role belongs to the SESSION (three devices)', () => {
     expect([await status(laptop, 'TEACHER'), await status(laptop, 'PARENT')]).toEqual([200, 403]);
   });
 
-  it('the three-session limit is unchanged: switching roles is not a new session', async () => {
+  it('switching roles is not a new session (no device limit since 0.95.0)', async () => {
     const { app, h, login, switchRole } = build();
     const user = await h.createUser('TEACHER', 'PARENT');
     const sessions = [await login(user), await login(user), await login(user)];
     for (const s of sessions) await switchRole(s.auth, 'PARENT');
     for (const s of sessions) await switchRole(s.auth, 'TEACHER');
-    const fourth = await request(app).post(`${AUTH}/login`).send({ phone: user.phone, password: user.password });
-    expect([fourth.status, fourth.body.error.code]).toEqual([422, 'SESSION_LIMIT_REACHED']);
     expect((await request(app).get(`${AUTH}/sessions`).set(sessions[0]!.auth)).body.data.items).toHaveLength(3);
+    const fourth = await request(app).post(`${AUTH}/login`).send({ phone: user.phone, password: user.password });
+    expect(fourth.status).toBe(200);
+    expect((await request(app).get(`${AUTH}/sessions`).set(sessions[0]!.auth)).body.data.items).toHaveLength(4);
   });
 });
 

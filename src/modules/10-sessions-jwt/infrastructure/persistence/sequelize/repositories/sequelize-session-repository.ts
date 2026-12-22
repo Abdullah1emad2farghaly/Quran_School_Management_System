@@ -90,7 +90,7 @@ export class SequelizeSessionRepository implements SessionRepository {
         { replacements: { id: s.id, userId: s.userId, slot: s.slot, deviceLabel: s.deviceLabel, activeRole: s.activeRole, activeEntityId: s.activeEntityId, createdAt: s.createdAt }, transaction: sequelizeTransactionOf(tx) ?? null },
       );
     } catch (error) {
-      // The unique (user_id, slot) index is the final guard of the three-session limit: two racing logins can never take the same slot.
+      // The unique (user_id, slot) index keeps two racing logins from taking the same slot (no session limit since 0.95.0); the loser is retried.
       if (error instanceof UniqueConstraintError || isDeadlockError(error)) throw sessionError('SESSION_CONCURRENT_MODIFICATION');
       throw error;
     }

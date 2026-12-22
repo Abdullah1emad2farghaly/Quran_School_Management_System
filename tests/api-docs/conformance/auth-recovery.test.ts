@@ -64,21 +64,21 @@ describe('Modules 10 and 11 endpoints conform to their OpenAPI documentation (re
     api.conforms(await request(app).post(`${base}/logout-all`).set({ Authorization: 'Bearer not-a-token' })); // 401 invalid token
   });
 
-  it('three-session limit and My devices: success and error responses', async () => {
+  it('no device limit (0.95.0) and My devices: success and error responses', async () => {
     const { app, h } = build();
     const u = await h.createUser();
     const login = () => request(app).post(`${base}/login`).send({ phone: u.phone, password: u.password });
     const first = api.conforms(await login());
     const second = api.conforms(await login());
     api.conforms(await login());
-    const limit = api.conforms(await login()); // the fourth device
-    expect(limit.status).toBe(422);
-    expect(limit.body.error.code).toBe('SESSION_LIMIT_REACHED');
+    const fourth = api.conforms(await login()); // a fourth device is accepted: there is no limit any more
+    expect(fourth.status).toBe(200);
 
     const bearer = { Authorization: `Bearer ${first.body.data.accessToken}` };
     const list = api.conforms(await request(app).get(`${base}/sessions`).set(bearer));
     expect(list.status).toBe(200);
-    expect(list.body.data.items).toHaveLength(3);
+    expect(list.body.data.items).toHaveLength(4);
+    expect(list.body.data.maxActiveSessions).toBeNull();
     api.conforms(await request(app).get(`${base}/sessions`)); // 401 without a token
 
     const principal = await h.service.authenticate(second.body.data.accessToken);
@@ -86,7 +86,7 @@ describe('Modules 10 and 11 endpoints conform to their OpenAPI documentation (re
     expect(api.conforms(await request(app).delete(`${base}/sessions/${principal.sessionId}`).set(bearer)).status).toBe(404); // already ended
     api.conforms(await request(app).delete(`${base}/sessions/not-a-uuid`).set(bearer)); // 400
     api.conforms(await request(app).delete(`${base}/sessions/${principal.sessionId}`)); // 401 without a token
-    expect(api.conforms(await login()).status).toBe(200); // the freed slot can be used again
+    expect(api.conforms(await login()).status).toBe(200); // the freed slot is used again
   });
 
   it('change-password: success and error responses, and the mandatory first-login change', async () => {

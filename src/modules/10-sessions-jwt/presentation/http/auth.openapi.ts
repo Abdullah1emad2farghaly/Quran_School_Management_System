@@ -66,13 +66,13 @@ const deviceSession = s.object(
 );
 const deviceSessionList = s.object(
   {
-    maxActiveSessions: s.integer({ description: 'The limit of active sessions per account (3, every role).', example: 3 }),
+    maxActiveSessions: s.integer({ nullable: true, description: 'The limit of active sessions per account. Always null since 0.95.0: the number of devices is not limited (it was 3 before). Kept so existing clients keep parsing the answer.', example: null }),
     items: s.array(ref('DeviceSession'), { description: 'The caller\'s active sessions, oldest first.' }),
   },
   ['maxActiveSessions', 'items'],
 );
 const devicesExample = {
-  maxActiveSessions: 3,
+  maxActiveSessions: null,
   items: [
     { id: '8c1f3d2e-5b6a-4f7c-9d10-3e4a5b6c7d81', deviceLabel: 'Chrome on Android', createdAt: '2026-10-15T09:30:00.000Z', lastActiveAt: '2026-10-20T07:12:00.000Z', expiresAt: '2026-11-19T07:12:00.000Z', isCurrent: true },
     { id: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', deviceLabel: 'Safari on iOS', createdAt: '2026-10-18T18:02:00.000Z', lastActiveAt: '2026-10-18T18:02:00.000Z', expiresAt: '2026-11-17T18:02:00.000Z', isCurrent: false },
@@ -131,7 +131,7 @@ export const authApiDoc: ModuleApiDoc = {
       operationId: 'login',
       summary: 'Log in with phone and password',
       description:
-        'Authenticates a user by phone number and password and starts a NEW session in its own slot; no existing session is ever revoked or replaced. An account may have up to 3 active sessions (every role): when all 3 are in use the login is refused with `SESSION_LIMIT_REACHED` and the user must log out of one device first. That answer is given only AFTER the password was verified, so it discloses nothing to someone who does not know the password. Sessions whose refresh token expired no longer count. The answer is the same `INVALID_CREDENTIALS` whether the phone is unknown, malformed or the password is wrong (no account enumeration). Token answers are sent with `Cache-Control: no-store`.',
+        'Authenticates a user by phone number and password and starts a NEW session in its own slot; no existing session is ever revoked or replaced. The number of active sessions (devices) per account is NOT limited (0.95.0 owner decision, every role; the earlier limit of 3 and its `SESSION_LIMIT_REACHED` answer were removed). Sessions whose refresh token expired are released at login. The answer is the same `INVALID_CREDENTIALS` whether the phone is unknown, malformed or the password is wrong (no account enumeration). Token answers are sent with `Cache-Control: no-store`.',
       authorization: publicEndpoint('Public endpoint: this IS the authentication.'),
       request: {
         description: 'The phone number (any accepted format) and the password.',
@@ -149,7 +149,6 @@ export const authApiDoc: ModuleApiDoc = {
         { status: 401, codes: ['INVALID_CREDENTIALS'], description: 'Wrong phone or password.' },
         { status: 403, codes: ['ACCOUNT_INACTIVE'], description: 'The credentials are right but the account is deactivated.' },
         { status: 409, codes: ['SESSION_CONCURRENT_MODIFICATION'], description: 'A concurrent session update could not be resolved; retry.' },
-        { status: 422, codes: ['SESSION_LIMIT_REACHED'], description: 'The credentials are right but the account already has 3 active sessions. `details.maxActiveSessions` is 3. Nothing was revoked: the user must log out of one existing device (or revoke one from "My devices") and log in again.' },
       ],
     },
     {
@@ -251,7 +250,7 @@ export const authApiDoc: ModuleApiDoc = {
       path: '/logout-all',
       operationId: 'logoutAll',
       summary: 'Log out every session of the current user',
-      description: 'Revokes all sessions (up to 3) of the user the access token belongs to, including the current one (reason `LOGOUT_ALL`).',
+      description: 'Revokes all sessions of the user the access token belongs to, including the current one (reason `LOGOUT_ALL`).',
       authorization: authenticatedOnly('All sessions of the caller.', 'Authentication only: the user comes from the verified access token.'),
       success: { status: 204, description: 'All sessions were revoked. No content.' },
     },

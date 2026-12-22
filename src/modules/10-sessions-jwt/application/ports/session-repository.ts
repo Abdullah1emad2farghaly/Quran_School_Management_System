@@ -17,12 +17,12 @@ export interface ActiveSessionView {
 export interface SessionRepository {
   /**
    * Throws SESSION_CONCURRENT_MODIFICATION when the session's slot is already taken by another active session of the user (the unique
-   * `(user_id, slot)` index is the final guard of the three-session limit) or on a deadlock.
+   * `(user_id, slot)` index; racing logins) or on a deadlock.
    */
   insertSession(session: AuthSession, tx: TransactionContext): Promise<void>;
   /** Optimistic lock on `session.version`. Throws SESSION_CONCURRENT_MODIFICATION when stale. */
   updateSession(session: AuthSession, tx: TransactionContext): Promise<void>;
-  /** ALL the user's active sessions (at most three), ordered by slot, locked for the rest of the transaction. */
+  /** ALL the user's active sessions (any number), ordered by slot, locked for the rest of the transaction. */
   lockActiveSessionsByUser(userId: string, tx: TransactionContext): Promise<AuthSession[]>;
   /** The user's active sessions whose current refresh token has not expired at `now`, oldest first. A plain read (no lock). */
   listActiveSessionViews(userId: string, now: Date, tx?: TransactionContext): Promise<ActiveSessionView[]>;

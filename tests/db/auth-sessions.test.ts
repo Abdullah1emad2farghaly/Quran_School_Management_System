@@ -135,18 +135,18 @@ describe('auth sessions (MariaDB)', () => {
     for (const r of [a, b, c]) expect(await service.authenticate(r.accessToken)).toMatchObject({ userId: u.id });
   });
 
-  it('refuses the fourth login with SESSION_LIMIT_REACHED, after the password check, and revokes nothing', async () => {
+  it('0.95.0: accepts a fourth, fifth ... login (no device limit) and revokes nothing; a wrong password is still refused', async () => {
     const u = await newUser();
-    for (let i = 0; i < 3; i += 1) await service.login({ phone: u.phone, password: u.password });
+    for (let i = 0; i < 5; i += 1) await service.login({ phone: u.phone, password: u.password });
     expect(await codeOf(service.login({ phone: u.phone, password: 'wrong-pass' }))).toBe('INVALID_CREDENTIALS');
-    expect(await codeOf(service.login({ phone: u.phone, password: u.password }))).toBe('SESSION_LIMIT_REACHED');
 
     const sessions = await sessionsOf(u.id);
-    expect(sessions).toHaveLength(3);
-    expect(sessions.filter((s) => s.active === 1)).toHaveLength(3);
+    expect(sessions).toHaveLength(5);
+    expect(sessions.filter((s) => s.active === 1)).toHaveLength(5);
+    expect(sessions.map((s) => s.slot).sort()).toEqual([1, 2, 3, 4, 5]);
   });
 
-  it('enforces the three-session limit in the database itself (unique slot, slot range, state CHECK)', async () => {
+  it('the database keeps one active session per slot (unique slot, slot >= 1, state CHECK) and accepts slots above 3 (0.95.0)', async () => {
     const u = await newUser();
     await service.login({ phone: u.phone, password: u.password }); // takes slot 1
     const intruder = AuthSession.start({ userId: u.id, slot: 1, clock: new SystemClock() });
@@ -158,11 +158,12 @@ describe('auth sessions (MariaDB)', () => {
          VALUES (UUID(), :user, :revokedAt, :reason, :active, :slot, 1, NOW(3), NOW(3))`,
         { replacements: { user: u.id, slot, active, revokedAt, reason } },
       );
-    await expect(raw(4, 1, null, null)).rejects.toThrow(); // slot above the maximum
     await expect(raw(0, 1, null, null)).rejects.toThrow(); // slot below 1
     await expect(raw(null, 1, null, null)).rejects.toThrow(); // active without a slot
     await expect(raw(2, null, '2026-01-01 00:00:00', 'LOGOUT')).rejects.toThrow(); // revoked but still holding a slot
     expect((await sessionsOf(u.id)).filter((s) => s.active === 1)).toHaveLength(1);
+    await raw(300, 1, null, null); // above 3 and above the old TINYINT range: accepted since 0.95.0
+    expect((await sessionsOf(u.id)).filter((s) => s.active === 1)).toHaveLength(2);
   });
 
   it('accepts the new revoke reasons and any number of revoked sessions (slot NULL never collides)', async () => {
@@ -177,15 +178,15 @@ describe('auth sessions (MariaDB)', () => {
     expect(await sessionsOf(u.id)).toHaveLength(5);
   });
 
-  it('survives many simultaneous logins of the same user: never more than three sessions, the rest are refused', async () => {
+  it('survives many simultaneous logins of the same user: each success has its own slot, never two sessions in one slot', async () => {
     const u = await newUser();
     const results = await Promise.allSettled(Array.from({ length: 6 }, () => service.login({ phone: u.phone, password: u.password })));
     const fulfilled = results.filter((r) => r.status === 'fulfilled');
     const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
-    for (const r of rejected) expect(['SESSION_LIMIT_REACHED', 'SESSION_CONCURRENT_MODIFICATION']).toContain((r.reason as AppError).code);
+    for (const r of rejected) expect((r.reason as AppError).code).toBe('SESSION_CONCURRENT_MODIFICATION'); // only an unresolvable race, never a limit
+    expect(fulfilled.length).toBeGreaterThanOrEqual(1);
 
     const active = (await sessionsOf(u.id)).filter((s) => s.active === 1);
-    expect(active.length).toBeLessThanOrEqual(3);
     expect(active).toHaveLength(fulfilled.length);
     expect(new Set(active.map((s) => s.slot)).size).toBe(active.length);
     expect((await tokensOf(u.id)).filter((t) => t.active === 1)).toHaveLength(active.length);
