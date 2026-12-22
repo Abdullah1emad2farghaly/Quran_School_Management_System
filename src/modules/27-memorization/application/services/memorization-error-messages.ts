@@ -21,5 +21,7 @@ export const MEMORIZATION_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
   { code: C.MEMORIZATION_RECORD_CONFLICTS_WITH_NEXT_ASSIGNMENT, message: { ar: 'هذا التسجيل لا يُكمل التكليف، ويوجد تكليف قادم مختلف للطالب؛ عدّل التكليف القادم ليطابق التكليف الأصلي أو ألغِه أولًا.', en: 'This record does not fulfil the assignment while a different next assignment exists for the student; change it to the original assignment or cancel it first.' } },
   { code: C.MEMORIZATION_STUDENT_NOT_IN_GROUP, message: { ar: 'بعض الطلاب غير مسجلين حاليًا في مجموعة هذه الجلسة.', en: 'Some students are not currently assigned to the group of this session.' } },
   { code: C.MEMORIZATION_CORRECTION_WINDOW_CLOSED, message: { ar: 'لا يمكن تصحيح سجل الحفظ إلا حتى 30 دقيقة بعد نهاية الجلسة؛ وبعدها يصبح السجل نهائيًا.', en: 'A memorization record can be corrected only until 30 minutes after its session ends; after that the record is final.' } },
+  { code: C.MEMORIZATION_REPEAT_NOTHING_SCHEDULED, message: { ar: 'لم يكن هناك تكليف حفظ لهذه الحصة، فلا يوجد ما يُعاد.', en: 'No memorization was assigned for this session, so there is nothing to repeat.' } },
+  { code: C.MEMORIZATION_STUDENT_IDS_INVALID, message: { ar: 'قائمة الطلاب غير صالحة.', en: 'The list of students is not valid.' } },
   { code: C.MEMORIZATION_CONCURRENT_CHANGE, message: { ar: 'تم تعديل البيانات نفسها في الوقت ذاته. أعد المحاولة.', en: 'The same data was changed at the same time. Please try again.' } },
 ];

@@ -1,7 +1,7 @@
 import type { PageRequest, PageResult } from '../../../00-shared-kernel/public';
 import type { RoleCode } from '../../../09-roles-permissions/public';
 import type { GroupSortKey } from '../../application/ports/group-repository';
-import type { GroupSessionState, GroupSessionStateLookup } from '../../application/ports/group-session-state';
+import type { GroupCurrentSurah, GroupCurrentSurahLookup, GroupSessionState, GroupSessionStateLookup } from '../../application/ports/group-session-state';
 import type { GroupDto } from '../../application/dto/group-dto';
 import type { GroupService } from '../../application/services/group-service';
 import { isGroupStatus, type GroupStatus } from '../../domain/value-objects/group-settings';
@@ -32,14 +32,17 @@ const statuses = (value: readonly string[] | undefined): GroupStatus[] | undefin
  * Framework-free handlers behind the group routes: they map an already validated request to the application service and the response data.
  * The actor / user id and the authorized `role` always come from the verified token and the Authorization Engine, never from the body.
  */
-export function createGroupHandlers(getService: () => GroupHandlerService, getSessionState?: () => GroupSessionStateLookup) {
+export function createGroupHandlers(getService: () => GroupHandlerService, getSessionState?: () => GroupSessionStateLookup, getCurrentSurah?: () => GroupCurrentSurahLookup) {
   /**
    * 0.77.0: the full group view of the READ endpoints (`GET /groups/{id}`, `/schools/{schoolId}`, `/teacher/{id}`, `/mine`) carries `sessionState`: OPEN when the group has a
    * session whose status is OPEN or IN_PROGRESS now, CLOSED otherwise. ONE read for the whole page (no N+1). Without a lookup (a router built without Module 24) every group is CLOSED.
    */
-  const withSessionState = async (groups: readonly GroupDto[]): Promise<Array<ReturnType<typeof serializeGroup> & { sessionState: GroupSessionState }>> => {
+  const withSessionState = async (groups: readonly GroupDto[]): Promise<Array<ReturnType<typeof serializeGroup> & { sessionState: GroupSessionState; currentSurah: GroupCurrentSurah | null }>> => {
     const open = groups.length > 0 && getSessionState ? new Set(await getSessionState().listGroupIdsWithOpenSession(groups.map((g) => g.id))) : new Set<string>();
-    return groups.map((g) => ({ ...serializeGroup(g), sessionState: open.has(g.id) ? 'OPEN' : 'CLOSED' }));
+    // 0.94.0: the current surah of each GROUP-mode group (null for an INDIVIDUAL group, where each student has their own, or a group with no memorization assignment yet). ONE read.
+    const collective = groups.filter((g) => g.learningMode === 'GROUP').map((g) => g.id);
+    const surahs = collective.length > 0 && getCurrentSurah ? await getCurrentSurah().currentSurahOfGroups(collective) : new Map<string, GroupCurrentSurah>();
+    return groups.map((g) => ({ ...serializeGroup(g), sessionState: open.has(g.id) ? 'OPEN' : 'CLOSED', currentSurah: surahs.get(g.id) ?? null }));
   };
   return {
     createGroup: async (actorId: string, body: unknown) => {
@@ -53,13 +56,13 @@ export function createGroupHandlers(getService: () => GroupHandlerService, getSe
       return role === 'PARENT' ? serializeGroupForParent(group) : (await withSessionState([group]))[0]!;
     },
 
-    listGroupsOfSchool: async (schoolId: string, input: GroupListRequest): Promise<PageResult<ReturnType<typeof serializeGroup> & { sessionState: GroupSessionState }>> => {
+    listGroupsOfSchool: async (schoolId: string, input: GroupListRequest): Promise<PageResult<ReturnType<typeof serializeGroup> & { sessionState: GroupSessionState; currentSurah: GroupCurrentSurah | null }>> => {
       const page = await getService().listGroupsOfSchool(schoolId, { sort: input.sort.key as GroupSortKey, direction: input.sort.direction, ...(input.status ? { status: statuses(input.status)! } : {}), page: input.page });
       return { ...page, items: await withSessionState(page.items) };
     },
 
     /** The groups of one Teacher, narrowed by the service to the schools the viewer (role from the Authorization Engine decision) manages. */
-    listGroupsOfTeacher: async (teacherId: string, viewer: { userId: string; role: string | undefined; activeEntityId?: string | null }, input: GroupListRequest): Promise<PageResult<ReturnType<typeof serializeGroup> & { sessionState: GroupSessionState }>> => {
+    listGroupsOfTeacher: async (teacherId: string, viewer: { userId: string; role: string | undefined; activeEntityId?: string | null }, input: GroupListRequest): Promise<PageResult<ReturnType<typeof serializeGroup> & { sessionState: GroupSessionState; currentSurah: GroupCurrentSurah | null }>> => {
       const page = await getService().listGroupsOfTeacher(
         teacherId,
         { sort: input.sort.key as GroupSortKey, direction: input.sort.direction, ...(input.status ? { status: statuses(input.status)! } : {}), page: input.page },
@@ -68,7 +71,7 @@ export function createGroupHandlers(getService: () => GroupHandlerService, getSe
       return { ...page, items: await withSessionState(page.items) };
     },
 
-    listOwnGroups: async (userId: string, input: PagedRequest, activeEntityId?: string | null): Promise<PageResult<ReturnType<typeof serializeGroup> & { sessionState: GroupSessionState }>> => {
+    listOwnGroups: async (userId: string, input: PagedRequest, activeEntityId?: string | null): Promise<PageResult<ReturnType<typeof serializeGroup> & { sessionState: GroupSessionState; currentSurah: GroupCurrentSurah | null }>> => {
       const page = await getService().listOwnGroups(userId, input.page, input.sort.direction, undefined, activeEntityId);
       return { ...page, items: await withSessionState(page.items) };
     },

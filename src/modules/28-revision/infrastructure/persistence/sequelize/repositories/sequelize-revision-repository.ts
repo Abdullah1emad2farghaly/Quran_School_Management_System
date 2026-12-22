@@ -4,14 +4,14 @@ import { sequelizeTransactionOf } from '../../../../../02-database/public';
 import type { RevisionReportQuery, RevisionReportRow, RevisionRepository } from '../../../../application/ports/revision-repository';
 import { RevisionAssignment, subjectKeyOf, type AssignmentHistoryEntry } from '../../../../domain/entities/revision-assignment';
 import { RevisionRecord, type RevisionCorrection } from '../../../../domain/entities/revision-record';
-import type { AssignmentAction, AssignmentStatus, RevisionRange } from '../../../../domain/value-objects/revision-range';
+import type { AssignmentAction, AssignmentOrigin, AssignmentStatus, RevisionRange } from '../../../../domain/value-objects/revision-range';
 
 type Queryable = Pick<Sequelize, 'query'>;
 type D = Date | string;
 
 interface AssignmentRow {
   id: string; schoolId: string; groupId: string; studentId: string | null; definedInSessionId: string; definedByTeacherId: string; definedByUserId: string; rangeJson: string;
-  status: AssignmentStatus; createdAt: D; updatedAt: D;
+  status: AssignmentStatus; origin: AssignmentOrigin | null; syllabusId: string | null; createdAt: D; updatedAt: D;
 }
 interface RecordRow {
   id: string; sessionId: string; schoolId: string; groupId: string; studentId: string; assignmentId: string | null; rangeJson: string; matches: number | null;
@@ -30,7 +30,7 @@ interface HistoryRow {
 
 const ASSIGNMENT_SELECT = `
   SELECT id, school_id AS schoolId, group_id AS groupId, student_id AS studentId, defined_in_session_id AS definedInSessionId, defined_by_teacher_id AS definedByTeacherId,
-         defined_by_user_id AS definedByUserId, range_json AS rangeJson, status, created_at AS createdAt, updated_at AS updatedAt
+         defined_by_user_id AS definedByUserId, range_json AS rangeJson, status, origin, syllabus_id AS syllabusId, created_at AS createdAt, updated_at AS updatedAt
     FROM revision_assignments`;
 const RECORD_SELECT = `
   SELECT id, session_id AS sessionId, school_id AS schoolId, group_id AS groupId, student_id AS studentId, assignment_id AS assignmentId, range_json AS rangeJson,
@@ -46,7 +46,7 @@ const tiny = (v: boolean | null): number | null => (v === null ? null : v ? 1 : 
 const toAssignment = (r: AssignmentRow): RevisionAssignment =>
   RevisionAssignment.rehydrate({
     id: r.id, schoolId: r.schoolId, groupId: r.groupId, studentId: r.studentId, definedInSessionId: r.definedInSessionId, definedByTeacherId: r.definedByTeacherId, definedByUserId: r.definedByUserId,
-    range: parse(r.rangeJson) as RevisionRange, status: r.status, createdAt: asDate(r.createdAt), updatedAt: asDate(r.updatedAt),
+    range: parse(r.rangeJson) as RevisionRange, status: r.status, origin: r.origin ?? 'MANUAL', syllabusId: r.syllabusId ?? null, createdAt: asDate(r.createdAt), updatedAt: asDate(r.updatedAt),
   });
 const toRecord = (r: RecordRow): RevisionRecord =>
   RevisionRecord.rehydrate({
@@ -70,8 +70,8 @@ export class SequelizeRevisionRepository implements RevisionRepository {
     const s = assignment.snapshot;
     try {
       await this.db.query(
-        `INSERT INTO revision_assignments (id, school_id, group_id, student_id, subject_key, defined_in_session_id, defined_by_teacher_id, defined_by_user_id, range_json, status, active_slot, created_at, updated_at)
-         VALUES (:id, :schoolId, :groupId, :studentId, :subjectKey, :definedInSessionId, :definedByTeacherId, :definedByUserId, :rangeJson, 'ACTIVE', 1, :createdAt, :updatedAt)`,
+        `INSERT INTO revision_assignments (id, school_id, group_id, student_id, subject_key, defined_in_session_id, defined_by_teacher_id, defined_by_user_id, range_json, status, origin, syllabus_id, active_slot, created_at, updated_at)
+         VALUES (:id, :schoolId, :groupId, :studentId, :subjectKey, :definedInSessionId, :definedByTeacherId, :definedByUserId, :rangeJson, 'ACTIVE', :origin, :syllabusId, 1, :createdAt, :updatedAt)`,
         { replacements: { ...s, subjectKey: subjectKeyOf(s.studentId), rangeJson: json(s.range) }, transaction: this.t(tx) },
       );
     } catch (error) {

@@ -27,18 +27,22 @@ export interface PublicStudentSessionsReportSourcesDeps {
 const PAGE_SIZE = 100;
 
 /** The stored Range Engine result (Modules 27 / 28), in the report's compact form. */
-const rangeOf = (range: {
+interface StoredRange {
   readonly request: { readonly unit: string };
   readonly first: { readonly surah: number; readonly ayah: number };
   readonly last: { readonly surah: number; readonly ayah: number };
   readonly segments: ReadonlyArray<{ readonly surah: number; readonly firstAyah: number; readonly lastAyah: number }>;
   readonly ayahCount: number;
-}): ReportRange => ({
+  /** 0.93.0: Module 28's range of several parts. */
+  readonly parts?: readonly StoredRange[];
+}
+const rangeOf = (range: StoredRange): ReportRange => ({
   unit: range.request.unit,
   first: { surah: range.first.surah, ayah: range.first.ayah },
   last: { surah: range.last.surah, ayah: range.last.ayah },
   segments: range.segments.map((s) => ({ surah: s.surah, firstAyah: s.firstAyah, lastAyah: s.lastAyah })),
   ayahCount: range.ayahCount,
+  ...(range.parts && range.parts.length > 1 ? { parts: range.parts.map(rangeOf) } : {}),
 });
 
 const sessionFact = (s: ClassSessionDto): ReportSessionFact => ({
@@ -125,12 +129,14 @@ export class PublicStudentSessionsReportSources implements StudentSessionsReport
 
   async scheduledMemorization(studentId: string, sessionIds: readonly string[]) {
     const found = await this.deps.memorization.listScheduledForStudentSessions(studentId, sessionIds);
-    return new Map([...found].map(([id, list]) => [id, list.map((a) => ({ assignmentId: a.id, range: rangeOf(a.range) }))] as const));
+    // 0.94.0: a memorization «إعادة» is flagged too.
+    return new Map([...found].map(([id, list]) => [id, list.map((a) => ({ assignmentId: a.id, range: rangeOf(a.range), isRepeat: a.origin === 'REPEAT' }))] as const));
   }
 
   async scheduledRevision(studentId: string, sessionIds: readonly string[]) {
     const found = await this.deps.revision.listScheduledForStudentSessions(studentId, sessionIds);
-    return new Map([...found].map(([id, list]) => [id, list.map((a) => ({ assignmentId: a.id, range: rangeOf(a.range) }))] as const));
+    // 0.93.0: a repeat given by the revision syllabus (the Teacher marked it) is flagged, so the report shows «إعادة».
+    return new Map([...found].map(([id, list]) => [id, list.map((a) => ({ assignmentId: a.id, range: rangeOf(a.range), isRepeat: a.origin === 'SYLLABUS_REPEAT' }))] as const));
   }
 
   private surahs: ReadonlyMap<number, string> | undefined;

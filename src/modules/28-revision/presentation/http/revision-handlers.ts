@@ -1,11 +1,12 @@
 import type { PageRequest, PageResult } from '../../../00-shared-kernel/public';
 import type { QuranStructureLookup } from '../../../21-quran-structure/public';
 import type { RevisionService } from '../../application/services/revision-service';
-import { serializeAssignment, serializeCorrection, serializeRecord } from './revision-serializer';
+import { serializeAssignment, serializeCorrection, serializeRecord, serializeSetSyllabus, serializeSyllabus } from './revision-serializer';
 
 export type RevisionHandlerService = Pick<
   RevisionService,
   | 'modifyAssignment' | 'cancelAssignment' | 'correctRecord' | 'listStudentRecords' | 'findGroupIdOfAssignment' | 'findGroupIdOfRecord'
+  | 'listSyllabi' | 'setSyllabus' | 'stopSyllabus'
 >;
 
 export interface StudentRecordsRequest {
@@ -28,6 +29,13 @@ export function createRevisionHandlers(getService: () => RevisionHandlerService,
       const page = await getService().listStudentRecords(studentId, input);
       return { ...page, items: page.items.map(serializeRecord) };
     },
+    // 0.93.0: the revision syllabus (School Manager).
+    listSyllabi: async (groupId: string) => (await getService().listSyllabi(groupId)).map(serializeSyllabus),
+    setSyllabus: async (groupId: string, userId: string, body: unknown) => {
+      const b = obj(body);
+      return serializeSetSyllabus(await getService().setSyllabus(groupId, userId, { studentId: b.studentId, range: b.range, unit: b.unit, amount: b.amount }));
+    },
+    stopSyllabus: async (groupId: string, userId: string, body: unknown) => serializeSyllabus(await getService().stopSyllabus(groupId, userId, { studentId: obj(body).studentId })),
     groupIdOfAssignment: (assignmentId: string) => getService().findGroupIdOfAssignment(assignmentId),
     groupIdOfRecord: (recordId: string) => getService().findGroupIdOfRecord(recordId),
   };

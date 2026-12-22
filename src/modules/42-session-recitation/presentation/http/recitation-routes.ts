@@ -34,6 +34,10 @@ const callerUserId = (req: Request): string => {
  *   GET  /recitation/sessions/:id               memorization.session.read + revision.session.read             SCHOOL_MANAGER | the session's TEACHER
  *   POST /recitation/sessions/:id/assignments   memorization.assignment.manage + revision.assignment.manage   the session's TEACHER, while the session is IN_PROGRESS
  *   POST /recitation/sessions/:id/records       memorization.record.record + revision.record.record           the session's TEACHER, through Smart Guard (one GPS reading)
+ *   POST /recitation/sessions/:id/memorization-repeats     memorization.assignment.manage the session's TEACHER, while IN_PROGRESS: memorization «إعادة» (0.94.0)
+ *   POST /recitation/sessions/:id/revision-repeats         revision.assignment.manage   the session's TEACHER, while IN_PROGRESS: mark a revision repeat (0.93.0)
+ *   POST /recitation/sessions/:id/revision-repeats/cancel  revision.assignment.manage   the session's TEACHER, while IN_PROGRESS: withdraw it (0.93.0)
+ * (The two repeat routes are revision-only, so they pass the revision permission only; Module 28 applies its own rules.)
  * Both POST routes save everything of the request or nothing. They replace the six former `/memorization|revision/sessions/:id[/assignments|/records]` endpoints;
  * modifying / cancelling an assignment, correcting a record and the student reads stay on `/memorization` and `/revision`.
  */
@@ -54,5 +58,13 @@ export function createRecitationRouter(deps: RecitationRouterDeps): Router {
   router.post('/sessions/:id/records', auth, validate(id, list('memorization'), list('revision')),
     guard(MemorizationPermissions.RECORD, onSessionGroup), guard(RevisionPermissions.RECORD, onSessionGroup),
     handle(async (req, res) => sendSuccess(res, await h.recordSession(req.params.id as string, callerUserId(req), req.body))));
+  // 0.94.0: the memorization «إعادة» (the body's `studentIds` is validated by Module 27).
+  router.post('/sessions/:id/memorization-repeats', auth, validate(id), guard(MemorizationPermissions.MANAGE_ASSIGNMENT, onSessionGroup),
+    handle(async (req, res) => sendSuccess(res, await h.repeatMemorization(req.params.id as string, callerUserId(req), req.body))));
+  // 0.93.0: the revision REPEAT marks (the body's `studentIds` is validated by Module 28: its own error codes).
+  router.post('/sessions/:id/revision-repeats', auth, validate(id), guard(RevisionPermissions.MANAGE_ASSIGNMENT, onSessionGroup),
+    handle(async (req, res) => sendSuccess(res, await h.markRevisionRepeat(req.params.id as string, callerUserId(req), req.body))));
+  router.post('/sessions/:id/revision-repeats/cancel', auth, validate(id), guard(RevisionPermissions.MANAGE_ASSIGNMENT, onSessionGroup),
+    handle(async (req, res) => sendSuccess(res, await h.unmarkRevisionRepeat(req.params.id as string, callerUserId(req), req.body))));
   return router;
 }

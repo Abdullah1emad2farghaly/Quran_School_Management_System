@@ -1,4 +1,5 @@
-import type { AssignmentDto, RecordBatchResultDto, RecordCorrectionResultDto, RecordDto, SessionRevisionDto } from '../../application/dto/revision-dto';
+import type { AssignmentDto, RecordBatchResultDto, RecordCorrectionResultDto, RecordDto, RepeatMarkDto, SessionRevisionDto, SetSyllabusResultDto, SyllabusDto } from '../../application/dto/revision-dto';
+import type { SessionRepeatsDto } from '../../application/services/revision-service';
 
 const iso = (d: Date): string => d.toISOString();
 
@@ -11,9 +12,33 @@ export const serializeAssignment = (a: AssignmentDto) => ({
   definedByUserId: a.definedByUserId,
   range: a.range,
   status: a.status,
+  origin: a.origin,
+  syllabusId: a.syllabusId,
   createdAt: iso(a.createdAt),
   updatedAt: iso(a.updatedAt),
 });
+
+/** 0.93.0. */
+export const serializeSyllabus = (x: SyllabusDto) => ({
+  id: x.id,
+  schoolId: x.schoolId,
+  groupId: x.groupId,
+  studentId: x.studentId,
+  range: x.range,
+  unit: x.unit,
+  amount: x.amount,
+  position: x.position,
+  totalAyahs: x.totalAyahs,
+  cycle: x.cycle,
+  status: x.status,
+  createdBy: x.createdBy,
+  createdAt: iso(x.createdAt),
+  updatedBy: x.updatedBy,
+  updatedAt: iso(x.updatedAt),
+});
+export const serializeSetSyllabus = (r: SetSyllabusResultDto) => ({ outcome: r.outcome, syllabus: serializeSyllabus(r.syllabus) });
+export const serializeRepeat = (m: RepeatMarkDto) => ({ studentId: m.studentId, markedBy: m.markedBy, markedAt: iso(m.markedAt) });
+export const serializeRepeats = (r: SessionRepeatsDto) => ({ sessionId: r.sessionId, repeats: r.repeats.map(serializeRepeat) });
 
 export const serializeRecord = (r: RecordDto) => ({
   id: r.id,
@@ -35,6 +60,8 @@ export const serializeSession = (s: SessionRevisionDto) => ({
   scheduled: s.scheduled.map(serializeAssignment),
   defined: s.defined.map(serializeAssignment),
   records: s.records.map(serializeRecord),
+  syllabi: s.syllabi.map(serializeSyllabus),
+  repeats: s.repeats.map(serializeRepeat),
 });
 
 export const serializeBatch = (b: RecordBatchResultDto) => ({

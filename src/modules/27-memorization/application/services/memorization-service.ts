@@ -130,6 +130,42 @@ export class MemorizationService {
     });
   }
 
+  /**
+   * 0.94.0 (owner decision of 2026-12-21): «إعادة» for memorization. The session's Teacher, while the session is IN_PROGRESS, gives the SAME range as this session's own
+   * (scheduled) assignment as the assignment of the next session: the whole group (GROUP mode, no students) or the given students (INDIVIDUAL group). It is an ordinary
+   * assignment with `origin = REPEAT` (Parents told as usual, «إعادة» in the reports); the Teacher may modify or cancel it like any other while the session lasts. Refused when
+   * nothing was assigned for the session (MEMORIZATION_REPEAT_NOTHING_SCHEDULED) or when the next assignment of that subject was already defined in this session
+   * (MEMORIZATION_ASSIGNMENT_ALREADY_DEFINED: cancel it first). All or nothing.
+   */
+  async repeatAssignment(sessionId: string, userId: string, input: { readonly studentIds?: unknown }): Promise<AssignmentDto[]> {
+    const session = await this.sessions.getSession(sessionId);
+    const teacherId = await this.requireSessionTeacher(userId, session);
+    this.assertInProgress(session, 'MEMORIZATION_ASSIGNMENT_WINDOW_CLOSED');
+    const group = await this.groups.getGroup(session.groupId);
+    const subjects = parseRepeatSubjects(group.learningMode, input.studentIds);
+    const students = subjects.filter((x): x is string => x !== null);
+    if (students.length > 0) await this.assertCurrentlyAssigned(session.groupId, students);
+    return this.unitOfWork.run(async (tx) => {
+      const locked = await this.repo.lockAssignmentsDefinedInSession(session.id, tx);
+      const scheduled = await this.scheduledAssignments(session, group.learningMode, tx);
+      const nothing = subjects.filter((subject) => !scheduled.some((a) => a.snapshot.studentId === subject));
+      if (nothing.length > 0) throw memorizationError('MEMORIZATION_REPEAT_NOTHING_SCHEDULED', { studentIds: nothing.filter((x) => x !== null) });
+      if (subjects.some((subject) => locked.some((a) => a.snapshot.status === 'ACTIVE' && a.snapshot.studentId === subject))) throw memorizationError('MEMORIZATION_ASSIGNMENT_ALREADY_DEFINED');
+      const out: AssignmentDto[] = [];
+      for (const subject of subjects) {
+        const current = scheduled.find((a) => a.snapshot.studentId === subject)!;
+        const { assignment, history } = MemorizationAssignment.define({
+          schoolId: session.schoolId, groupId: session.groupId, studentId: subject, definedInSessionId: session.id, teacherId, actorUserId: userId, range: current.snapshot.range,
+          origin: 'REPEAT', clock: this.clock,
+        });
+        if (!(await this.repo.insertAssignment(assignment, history, tx))) throw memorizationError('MEMORIZATION_ASSIGNMENT_ALREADY_DEFINED');
+        await this.outbox.publishFrom(assignment, tx);
+        out.push(toAssignmentDto(assignment));
+      }
+      return out;
+    });
+  }
+
   /** Changes the range of an assignment, while its defining session is still in progress. */
   async modifyAssignment(assignmentId: string, userId: string, input: { readonly range: unknown }): Promise<AssignmentDto> {
     // 0.89.0: the range takes the direction of the assignment's group.
@@ -408,6 +444,19 @@ export class MemorizationService {
    * One assignment by id, in its CURRENT state (a modified assignment shows its current range, a cancelled one keeps the range that was cancelled); undefined when it does not exist.
    * A read-only lookup for the Notification Rules module (32), which needs the actual range to tell the parents; it authorizes nothing, so it is never exposed on an endpoint.
    */
+  /**
+   * 0.94.0 (owner decision of 2026-12-21): the CURRENT SURAH of each GROUP-mode group: the surah of the last ayah of the group's newest ACTIVE shared memorization assignment
+   * (by creation time). Groups without one are absent. Read-only, one query for all the groups (used by `GET /groups...`).
+   */
+  async currentSurahOfGroups(groupIds: readonly string[], tx?: TransactionContext): Promise<Map<string, number>> {
+    const newest = new Map<string, MemorizationAssignment>();
+    for (const a of await this.repo.listActiveGroupAssignmentsOfGroups(groupIds, tx)) {
+      const seen = newest.get(a.snapshot.groupId);
+      if (!seen || a.snapshot.createdAt.getTime() >= seen.snapshot.createdAt.getTime()) newest.set(a.snapshot.groupId, a);
+    }
+    return new Map([...newest].map(([groupId, a]) => [groupId, a.snapshot.range.last.surah]));
+  }
+
   async findAssignmentById(assignmentId: string, tx?: TransactionContext): Promise<AssignmentDto | undefined> {
     const a = await this.repo.findAssignment(assignmentId, tx);
     return a ? toAssignmentDto(a) : undefined;
@@ -528,7 +577,7 @@ export class MemorizationService {
   private async guard(sessionId: string, userId: string, gps: unknown): Promise<ClassSessionDto> {
     const teacher = await this.teachers.findByUserId(userId);
     if (!teacher) throw smartGuardError('SMART_GUARD_NOT_SESSION_TEACHER');
-    await this.smartGuard.check({ teacherId: teacher.id, sessionId, gps });
+    await this.smartGuard.check({ teacherId: teacher.id, sessionId, gps, requireGps: false }); // 0.94.0: no GPS (only the Teacher's check-in needs it)
     return this.sessions.getSession(sessionId);
   }
 
@@ -568,3 +617,16 @@ function parseRecordItems(records: unknown): Array<{ studentId: string; range: u
 
 /** The read-only aggregate Module 38 (Reports) depends on. */
 export type MemorizationReportLookup = Pick<MemorizationService, 'summarizeForReport'>;
+
+/** 0.94.0: whose repeat: [null] for a GROUP-mode group (no students may be sent), the distinct students for an INDIVIDUAL group (at least one). */
+function parseRepeatSubjects(mode: string, raw: unknown): Array<string | null> {
+  if (raw !== undefined && raw !== null && !Array.isArray(raw)) throw memorizationError('MEMORIZATION_STUDENT_IDS_INVALID');
+  const list = (raw ?? []) as unknown[];
+  if (list.some((x) => typeof x !== 'string' || x.trim() === '') || list.length > MAX_BATCH_RECORDS) throw memorizationError('MEMORIZATION_STUDENT_IDS_INVALID');
+  if (mode === 'GROUP') {
+    if (list.length > 0) throw memorizationError('MEMORIZATION_GROUP_ASSIGNMENT_NO_STUDENT');
+    return [null];
+  }
+  if (list.length === 0) throw memorizationError('MEMORIZATION_STUDENT_REQUIRED');
+  return [...new Set(list as string[])];
+}

@@ -181,7 +181,7 @@ describe('Recording memorization (assigned Teacher, Smart Guard)', () => {
   it('goes through Smart Guard with the GPS; a refusal records nothing', async () => {
     const f = createMemorizationFakes();
     await f.service.recordMemorization(S1, TEACHER.userId, { gps: GPS, records: [{ studentId: 'student-1', range: R_A }] });
-    expect(f.state.guardCalls).toEqual([{ teacherId: 'teacher-1', sessionId: S1, gps: GPS }]);
+    expect(f.state.guardCalls).toEqual([{ teacherId: 'teacher-1', sessionId: S1, gps: GPS, requireGps: false }]); // 0.94.0: no GPS
     f.state.guardRejects = Object.assign(new Error('SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE'), { code: 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE' });
     await reject(f.service.recordMemorization(S1, TEACHER.userId, { gps: GPS, records: [{ studentId: 'student-2', range: R_A }] }), 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE');
     expect(f.repo.records.size).toBe(1);
@@ -307,7 +307,7 @@ describe('Correcting a record (assigned Teacher, same session only; the original
     expect(history[0]).toMatchObject({ recordId: id, previousMatches: false, newMatches: true, reason: 'سبق قلم', changedBy: TEACHER.userId });
     expect(history[0]!.previousRange.ayahCount).toBe(3); // the ORIGINAL is preserved
     expect(history[0]!.newRange.ayahCount).toBe(5);
-    expect(f.state.guardCalls.at(-1)).toEqual({ teacherId: 'teacher-1', sessionId: S2, gps: GPS });
+    expect(f.state.guardCalls.at(-1)).toEqual({ teacherId: 'teacher-1', sessionId: S2, gps: GPS, requireGps: false }); // 0.94.0: no GPS
     expect(f.types()).toContain('MemorizationRecordCorrected');
     expect(f.repo.records.size).toBe(1); // never deleted or duplicated
   });

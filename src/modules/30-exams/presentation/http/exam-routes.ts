@@ -47,12 +47,18 @@ export function createExamRouter(deps: ExamRouterDeps): Router {
   const uuid = (name: string) => param(name).isUUID().withMessage('INVALID_VALUE');
   const iso = (name: string) => body(name).isISO8601({ strict: true }).withMessage('INVALID_VALUE');
   const optionalIso = (name: string) => body(name).optional({ values: 'null' }).isISO8601({ strict: true }).withMessage('INVALID_VALUE');
+  /** 0.94.0: errorDeductions.hiddenError / clearError / prompt: numbers from 0 to 1000 (required when creating). */
+  const deductionFields = (optional: boolean) => (['hiddenError', 'clearError', 'prompt'] as const).map((f) =>
+    (optional ? body(`errorDeductions.${f}`).optional() : body(`errorDeductions.${f}`)).isFloat({ min: 0, max: 1000 }).withMessage('INVALID_VALUE'));
   const configRules = [
     body('questionCount').optional().isInt({ min: 1, max: 200 }).withMessage('INVALID_VALUE').bail().toInt(),
     body('maxScore').optional().isFloat({ gt: 0, max: 1000 }).withMessage('INVALID_VALUE'),
     body('wholeSchool').optional().isBoolean({ strict: true }).withMessage('INVALID_VALUE'),
     body('groupIds').optional().isArray({ max: 200 }).withMessage('INVALID_VALUE'),
     body('groupIds.*').optional().isUUID().withMessage('INVALID_VALUE'),
+    // 0.94.0: the points of each error (optional on update; the service checks each against the maximum score)
+    body('errorDeductions').optional().isObject().withMessage('INVALID_VALUE'),
+    ...deductionFields(true),
   ];
   const page = (req: Request) => parseListQuery(req.query as Record<string, unknown>, EXAM_LIST_SPEC).page;
   const send = async (res: Response, data: unknown) => sendSuccess(res, data as never);
@@ -62,7 +68,7 @@ export function createExamRouter(deps: ExamRouterDeps): Router {
   router.get('/assigned', auth, guard(ExamPermissions.LIST_ASSIGNED), handle(async (req, res) => sendPaginated(res, await h.listAssigned(callerUserId(req), page(req)))));
   router.get('/schools/:schoolId', auth, validate(uuid('schoolId')), guard(ExamPermissions.LIST, onSchoolParam), handle(async (req, res) => sendPaginated(res, await h.listSchool(req.params.schoolId as string, h.parseStatuses(req.query.status), page(req)))));
   router.get('/students/:id', auth, validate(uuid('id')), guard(ExamPermissions.READ_STUDENT, onStudent), handle(async (req, res) => sendPaginated(res, await h.listStudent(req.params.id as string, page(req), req.authorization?.role))));
-  router.post('/', auth, validate(body('schoolId').isUUID().withMessage('INVALID_VALUE'), iso('startAt'), optionalIso('endAt'), body('questionCount').isInt({ min: 1, max: 200 }).withMessage('INVALID_VALUE').bail().toInt(), body('maxScore').isFloat({ gt: 0, max: 1000 }).withMessage('INVALID_VALUE'), body('wholeSchool').optional().isBoolean({ strict: true }).withMessage('INVALID_VALUE'), body('groupIds').optional().isArray({ max: 200 }).withMessage('INVALID_VALUE'), body('groupIds.*').optional().isUUID().withMessage('INVALID_VALUE'), body('examinerTeacherIds').optional().isArray({ max: 50 }).withMessage('INVALID_VALUE'), body('examinerTeacherIds.*').optional().isUUID().withMessage('INVALID_VALUE')), guard(ExamPermissions.CREATE, onSchoolBody), handle(async (req, res) => sendSuccess(res, await h.create(callerUserId(req), req.body), { status: 201 })));
+  router.post('/', auth, validate(body('schoolId').isUUID().withMessage('INVALID_VALUE'), iso('startAt'), optionalIso('endAt'), body('questionCount').isInt({ min: 1, max: 200 }).withMessage('INVALID_VALUE').bail().toInt(), body('maxScore').isFloat({ gt: 0, max: 1000 }).withMessage('INVALID_VALUE'), body('errorDeductions').isObject().withMessage('INVALID_VALUE'), ...deductionFields(false), body('wholeSchool').optional().isBoolean({ strict: true }).withMessage('INVALID_VALUE'), body('groupIds').optional().isArray({ max: 200 }).withMessage('INVALID_VALUE'), body('groupIds.*').optional().isUUID().withMessage('INVALID_VALUE'), body('examinerTeacherIds').optional().isArray({ max: 50 }).withMessage('INVALID_VALUE'), body('examinerTeacherIds.*').optional().isUUID().withMessage('INVALID_VALUE')), guard(ExamPermissions.CREATE, onSchoolBody), handle(async (req, res) => sendSuccess(res, await h.create(callerUserId(req), req.body), { status: 201 })));
 
   // ---- one exam
   router.get('/:id', auth, validate(uuid('id')), guard(ExamPermissions.READ, onExam), handle(async (req, res) => send(res, await h.get(req.params.id as string))));
@@ -78,7 +84,7 @@ export function createExamRouter(deps: ExamRouterDeps): Router {
   router.get('/:id/results', auth, validate(uuid('id')), guard(ExamPermissions.READ_RESULTS, onExam), handle(async (req, res) => send(res, await h.results(req.params.id as string))));
   router.get('/:id/groups', auth, validate(uuid('id')), guard(ExamPermissions.READ, onExam), handle(async (req, res) => send(res, await h.pendingGroups(req.params.id as string))));
   router.get('/:id/groups/:groupId/students', auth, validate(uuid('id'), uuid('groupId')), guard(ExamPermissions.READ, onExam), handle(async (req, res) => sendPaginated(res, await h.pendingStudents(req.params.id as string, req.params.groupId as string, page(req)))));
-  router.post('/:id/results', auth, validate(uuid('id'), body('studentId').isUUID().withMessage('INVALID_VALUE'), body('scores').isArray({ min: 1, max: 200 }).withMessage('INVALID_VALUE'), body('errors').isArray({ min: 1, max: 200 }).withMessage('INVALID_VALUE')), guard(ExamPermissions.RECORD_RESULT, onExam), handle(async (req, res) => sendSuccess(res, await h.submitResult(req.params.id as string, callerUserId(req), req.body), { status: 201 })));
+  router.post('/:id/results', auth, validate(uuid('id'), body('studentId').isUUID().withMessage('INVALID_VALUE'), body('scores').optional().isArray({ min: 1, max: 200 }).withMessage('INVALID_VALUE'), body('errors').isArray({ min: 1, max: 200 }).withMessage('INVALID_VALUE')), guard(ExamPermissions.RECORD_RESULT, onExam), handle(async (req, res) => sendSuccess(res, await h.submitResult(req.params.id as string, callerUserId(req), req.body), { status: 201 })));
   void query;
   return router;
 }

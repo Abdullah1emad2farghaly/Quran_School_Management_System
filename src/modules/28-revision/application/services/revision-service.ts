@@ -8,13 +8,18 @@ import { POST_SESSION_WINDOW_MINUTES, smartGuardError, type SmartGuard } from '.
 import { RevisionAssignment, subjectKeyOf } from '../../domain/entities/revision-assignment';
 import type { AssignmentHistoryEntry } from '../../domain/entities/revision-assignment';
 import { RevisionRecord, type RevisionCorrection } from '../../domain/entities/revision-record';
+import { RevisionRepeatMark } from '../../domain/entities/revision-repeat-mark';
+import { MAX_SYLLABUS_AMOUNT, RevisionSyllabus, type SyllabusHistoryEntry } from '../../domain/entities/revision-syllabus';
 import { revisionError } from '../../domain/errors/revision-errors';
-import { MAX_BATCH_RECORDS, sameQuranRange, type RevisionRange } from '../../domain/value-objects/revision-range';
+import { MAX_BATCH_RECORDS, REVISION_UNITS, sameQuranRange, type RevisionRange, type RevisionUnit } from '../../domain/value-objects/revision-range';
 import {
-  toAssignmentDto, toRecordDto, type AsAssignedResultDto, type AssignmentDto, type RecordBatchResultDto, type RecordCorrectionResultDto, type RecordDto, type ScheduledRevisionDto, type SessionRevisionDto,
+  toAssignmentDto, toRecordDto, toRepeatMarkDto, toSyllabusDto, type AsAssignedResultDto, type AssignmentDto, type RecordBatchResultDto, type RecordCorrectionResultDto, type RecordDto,
+  type RepeatMarkDto, type ScheduledRevisionDto, type SessionRevisionDto, type SetSyllabusResultDto, type SyllabusDto,
 } from '../dto/revision-dto';
 import type { RevisionReportQuery, RevisionReportRow, RevisionRepository } from '../ports/revision-repository';
+import type { RevisionSyllabusRepository } from '../ports/revision-syllabus-repository';
 import type { RevisionRangeResolver } from './revision-range-resolver';
+import type { RevisionSyllabusPlanner } from './revision-syllabus-planner';
 import type { RangeDirection } from '../../../22-quran-range-engine/public';
 
 export interface RevisionServiceDeps {
@@ -32,6 +37,30 @@ export interface RevisionServiceDeps {
   readonly unitOfWork: UnitOfWork;
   readonly outbox: OutboxService;
   readonly clock?: Clock;
+  /** 0.93.0: the revision syllabi and the repeat marks. Without it there is no syllabus (the Teacher defines every assignment, as before 0.93.0). */
+  readonly syllabi?: RevisionSyllabusRepository;
+  /** 0.93.0: the next portion of a syllabus (required with `syllabi` for the automatic assignments). */
+  readonly planner?: Pick<RevisionSyllabusPlanner, 'next'>;
+}
+
+/** 0.93.0: what the School Manager sends to set (define or change) a syllabus. */
+export interface SetSyllabusInput {
+  /** INDIVIDUAL group: the student. GROUP-mode group: must be absent. */
+  readonly studentId?: unknown;
+  /** The whole syllabus: one range of form A or B, or `{ parts: [...] }` (several parts). */
+  readonly range: unknown;
+  /** The portion of each session: `amount` units of `unit` (AYAHS, PAGES, QUARTERS, SURAHS). */
+  readonly unit: unknown;
+  readonly amount: unknown;
+}
+/** 0.93.0: whose repeat the Teacher marks or withdraws. GROUP-mode group: no students (the whole group). INDIVIDUAL group: the students. */
+export interface RepeatInput {
+  readonly studentIds?: unknown;
+}
+/** 0.93.0: the repeats of a session after a mark / withdrawal. */
+export interface SessionRepeatsDto {
+  readonly sessionId: string;
+  readonly repeats: readonly RepeatMarkDto[];
 }
 
 export interface GpsInput {
@@ -93,6 +122,8 @@ export class RevisionService {
   private readonly unitOfWork: UnitOfWork;
   private readonly outbox: OutboxService;
   private readonly clock: Clock;
+  private readonly syllabi: RevisionSyllabusRepository | undefined;
+  private readonly planner: Pick<RevisionSyllabusPlanner, 'next'> | undefined;
 
   constructor(deps: RevisionServiceDeps) {
     this.repo = deps.revision;
@@ -105,6 +136,8 @@ export class RevisionService {
     this.unitOfWork = deps.unitOfWork;
     this.outbox = deps.outbox;
     this.clock = deps.clock ?? new SystemClock();
+    this.syllabi = deps.syllabi;
+    this.planner = deps.planner;
   }
 
   // ------------------------------------------------------------------------------------------ assignments (the session's Teacher, during the session)
@@ -117,6 +150,7 @@ export class RevisionService {
     const group = await this.groups.getGroup(session.groupId);
     const studentId = this.parseSubject(group.learningMode, input.studentId);
     if (studentId !== null) await this.assertCurrentlyAssigned(session.groupId, [studentId]);
+    await this.assertNoActiveSyllabus(session.groupId, studentId);
     const range = await this.calculate(input.range, group.progression);
     return this.unitOfWork.run(async (tx) => {
       const locked = await this.repo.lockAssignmentsDefinedInSession(session.id, tx);
@@ -136,6 +170,8 @@ export class RevisionService {
     // 0.89.0: the range takes the direction of the assignment's group.
     const found = await this.repo.findAssignment(assignmentId);
     if (!found) throw revisionError('REVISION_ASSIGNMENT_NOT_FOUND');
+    // 0.93.0: while a syllabus is active the next assignment comes from it (cancelling the Teacher's own is still possible).
+    await this.assertNoActiveSyllabus(found.snapshot.groupId, found.snapshot.studentId);
     const range = await this.calculate(input.range, (await this.groups.getGroup(found.snapshot.groupId)).progression);
     return this.changeAssignment(assignmentId, userId, async (assignment, session, tx) => {
       if (assignment.snapshot.studentId !== null) await this.assertRepeatRespected(session.id, assignment.snapshot.studentId, range, tx);
@@ -295,6 +331,172 @@ export class RevisionService {
     });
   }
 
+  // ------------------------------------------------------------------------------------------ 0.93.0: revision syllabus (the School Manager) and repeats (the Teacher)
+
+  /** The ACTIVE revision syllabi of a group (the shared one of a GROUP-mode group and/or the students' own), oldest first. The route guard checked role and scope. */
+  async listSyllabi(groupId: string, tx?: TransactionContext): Promise<SyllabusDto[]> {
+    if (!this.syllabi) return [];
+    return (await this.syllabi.listActiveSyllabiOfGroup(groupId, tx)).map(toSyllabusDto);
+  }
+
+  /**
+   * The School Manager of the group's school sets the syllabus of the group (GROUP mode) or of one of its students (INDIVIDUAL group): defines it when there is none, otherwise
+   * changes it (from the next portion on; the position is kept when the same ayahs come in the same order, otherwise it starts from the beginning). The range takes the group's
+   * progression like any revision range. The same range, unit and amount again change nothing (UNCHANGED).
+   */
+  async setSyllabus(groupId: string, userId: string, input: SetSyllabusInput): Promise<SetSyllabusResultDto> {
+    const repo = this.requireSyllabi();
+    const group = await this.groups.getGroup(groupId);
+    if (!(await this.schools.isSchoolManager(userId, group.schoolId))) throw revisionError('REVISION_SYLLABUS_NOT_ALLOWED');
+    if (group.status !== 'ACTIVE') throw revisionError('REVISION_SYLLABUS_GROUP_NOT_ACTIVE');
+    const studentId = this.parseSubject(group.learningMode, input.studentId);
+    const unit = parseSyllabusUnit(input.unit);
+    const amount = parseSyllabusAmount(input.amount);
+    if (studentId !== null) await this.assertCurrentlyAssigned(groupId, [studentId]);
+    const range = await this.calculate(input.range, group.progression);
+    return this.unitOfWork.run(async (tx) => {
+      const existing = await repo.lockActiveSyllabus(groupId, studentId, tx);
+      if (existing) {
+        const entry = existing.change({ range, unit, amount, actorUserId: userId, clock: this.clock });
+        if (!entry) return { outcome: 'UNCHANGED' as const, syllabus: toSyllabusDto(existing) };
+        await repo.applySyllabusChange(existing, entry, tx);
+        await this.outbox.publishFrom(existing, tx);
+        return { outcome: 'CHANGED' as const, syllabus: toSyllabusDto(existing) };
+      }
+      const { syllabus, history } = RevisionSyllabus.define({ schoolId: group.schoolId, groupId, studentId, range, unit, amount, actorUserId: userId, clock: this.clock });
+      if (!(await repo.insertSyllabus(syllabus, history, tx))) throw revisionError('REVISION_CONCURRENT_CHANGE');
+      await this.outbox.publishFrom(syllabus, tx);
+      return { outcome: 'CREATED' as const, syllabus: toSyllabusDto(syllabus) };
+    });
+  }
+
+  /** The School Manager stops the syllabus of the group or of a student: from then on the Teacher defines the revision assignments again. Kept (STOPPED) with its history. */
+  async stopSyllabus(groupId: string, userId: string, input: { readonly studentId?: unknown }): Promise<SyllabusDto> {
+    const repo = this.requireSyllabi();
+    const group = await this.groups.getGroup(groupId);
+    if (!(await this.schools.isSchoolManager(userId, group.schoolId))) throw revisionError('REVISION_SYLLABUS_NOT_ALLOWED');
+    const studentId = this.parseSubject(group.learningMode, input.studentId);
+    return this.unitOfWork.run(async (tx) => {
+      const syllabus = await repo.lockActiveSyllabus(groupId, studentId, tx);
+      if (!syllabus) throw revisionError('REVISION_SYLLABUS_NOT_FOUND');
+      const entry = syllabus.stop({ actorUserId: userId, clock: this.clock });
+      await repo.applySyllabusChange(syllabus, entry, tx);
+      await this.outbox.publishFrom(syllabus, tx);
+      return toSyllabusDto(syllabus);
+    });
+  }
+
+  /** The append-only history of a syllabus (tests now, History & Audit (35) later; no endpoint yet). */
+  listSyllabusHistory(syllabusId: string, tx?: TransactionContext): Promise<SyllabusHistoryEntry[]> {
+    return this.syllabi ? this.syllabi.listSyllabusHistory(syllabusId, tx) : Promise.resolve([]);
+  }
+
+  /**
+   * The session's Teacher marks, while the session is IN_PROGRESS, that its revision assignment must be repeated: the whole group (GROUP mode, no students) or the given students
+   * (INDIVIDUAL group). Only where a syllabus is active, and only when something was assigned for this session. Marking again changes nothing.
+   */
+  async markRepeat(sessionId: string, userId: string, input: RepeatInput): Promise<SessionRepeatsDto> {
+    const repo = this.requireSyllabi();
+    const session = await this.sessions.getSession(sessionId);
+    await this.requireSessionTeacher(userId, session);
+    this.assertInProgress(session, 'REVISION_ASSIGNMENT_WINDOW_CLOSED');
+    const group = await this.groups.getGroup(session.groupId);
+    const subjects = parseRepeatSubjects(group.learningMode, input.studentIds);
+    const students = subjects.filter((x): x is string => x !== null);
+    if (students.length > 0) await this.assertCurrentlyAssigned(session.groupId, students);
+    return this.unitOfWork.run(async (tx) => {
+      const marks = await repo.lockRepeatMarksOfSession(session.id, tx);
+      const withoutSyllabus: Array<string | null> = [];
+      for (const subject of subjects) if (!(await repo.findActiveSyllabus(session.groupId, subject, tx))) withoutSyllabus.push(subject);
+      if (withoutSyllabus.length > 0) throw revisionError('REVISION_REPEAT_NO_SYLLABUS', { studentIds: withoutSyllabus.filter((x) => x !== null) });
+      const scheduled = await this.scheduledAssignments(session, group.learningMode, tx);
+      const nothing = subjects.filter((subject) => !scheduled.some((a) => a.snapshot.studentId === subject));
+      if (nothing.length > 0) throw revisionError('REVISION_REPEAT_NOTHING_SCHEDULED', { studentIds: nothing.filter((x) => x !== null) });
+      this.assertInProgress(session, 'REVISION_ASSIGNMENT_WINDOW_CLOSED');
+      for (const subject of subjects) {
+        if (marks.some((m) => m.snapshot.status === 'ACTIVE' && m.snapshot.studentId === subject)) continue;
+        const mark = RevisionRepeatMark.mark({ sessionId: session.id, schoolId: session.schoolId, groupId: session.groupId, studentId: subject, actorUserId: userId, clock: this.clock });
+        if (!(await repo.insertRepeatMark(mark, tx))) throw revisionError('REVISION_CONCURRENT_CHANGE');
+      }
+      return { sessionId: session.id, repeats: await this.activeRepeats(session.id, tx) };
+    });
+  }
+
+  /** The session's Teacher withdraws repeat marks while the session is IN_PROGRESS (kept as CANCELLED). Withdrawing a mark that does not exist changes nothing. */
+  async unmarkRepeat(sessionId: string, userId: string, input: RepeatInput): Promise<SessionRepeatsDto> {
+    const repo = this.requireSyllabi();
+    const session = await this.sessions.getSession(sessionId);
+    await this.requireSessionTeacher(userId, session);
+    this.assertInProgress(session, 'REVISION_ASSIGNMENT_WINDOW_CLOSED');
+    const group = await this.groups.getGroup(session.groupId);
+    const subjects = parseRepeatSubjects(group.learningMode, input.studentIds);
+    return this.unitOfWork.run(async (tx) => {
+      const marks = await repo.lockRepeatMarksOfSession(session.id, tx);
+      this.assertInProgress(session, 'REVISION_ASSIGNMENT_WINDOW_CLOSED');
+      for (const mark of marks) {
+        if (mark.snapshot.status !== 'ACTIVE' || !subjects.includes(mark.snapshot.studentId)) continue;
+        mark.cancel({ actorUserId: userId, clock: this.clock });
+        await repo.applyRepeatMarkChange(mark, tx);
+      }
+      return { sessionId: session.id, repeats: await this.activeRepeats(session.id, tx) };
+    });
+  }
+
+  /**
+   * Run when a session is COMPLETED (Module 24's ClassSessionCompleted event; at least once, idempotent). For every ACTIVE syllabus of the session's group (by its current learning
+   * mode; an INDIVIDUAL student must still be in the group) the system defines the assignment of the NEXT session, as if defined in this session:
+   *  - the Teacher marked a repeat (and something was assigned): the SAME assignment again (SYLLABUS_REPEAT); the syllabus does not move;
+   *  - something was assigned but NO revision at all was recorded for the subject in this session: nothing is defined and the syllabus does not move, so the assignment stays
+   *    scheduled for the next actual session (exactly as after a cancelled or Teacher-absent session);
+   *  - otherwise: the next portion of the syllabus (SYLLABUS), and the syllabus moves on (back to its beginning after the end).
+   * Nothing is done for a subject that already has an ACTIVE assignment defined in this session (one given before, or the Teacher's own defined before the syllabus existed).
+   * The assignment is recorded as defined by the session's acting Teacher on behalf of the syllabus (`definedByUserId` = the School Manager who last set the syllabus) and raises
+   * the ordinary RevisionAssignmentDefined event (the Parents are told as usual).
+   */
+  async applySyllabiAfterSession(sessionId: string): Promise<AssignmentDto[]> {
+    const repo = this.syllabi;
+    const planner = this.planner;
+    if (!repo || !planner) return [];
+    const session = await this.sessions.getSession(sessionId);
+    if (session.status !== 'COMPLETED') return [];
+    const group = await this.groups.getGroup(session.groupId);
+    const mode = group.learningMode;
+    const syllabi = (await repo.listActiveSyllabiOfGroup(session.groupId)).filter((x) => (mode === 'GROUP') === (x.snapshot.studentId === null));
+    const given: AssignmentDto[] = [];
+    for (const candidate of syllabi) {
+      const subject = candidate.snapshot.studentId;
+      if (subject !== null && !(await this.isCurrentlyAssigned(session.groupId, subject))) continue;
+      const out = await this.unitOfWork.run(async (tx) => {
+        const syllabus = await repo.lockSyllabus(candidate.snapshot.id, tx);
+        if (!syllabus || syllabus.snapshot.status !== 'ACTIVE') return undefined;
+        const definedHere = await this.repo.lockAssignmentsDefinedInSession(session.id, tx);
+        if (definedHere.some((a) => a.snapshot.status === 'ACTIVE' && a.snapshot.studentId === subject)) return undefined;
+        const scheduled = (await this.scheduledAssignments(session, mode, tx)).find((a) => a.snapshot.studentId === subject);
+        const marks = await repo.listRepeatMarksOfSession(session.id, tx);
+        const repeat = scheduled !== undefined && marks.some((m) => m.snapshot.status === 'ACTIVE' && m.snapshot.studentId === subject);
+        if (scheduled && !repeat) {
+          const records = (await this.repo.listRecordsBySession(session.id, tx)).filter((r) => subject === null || r.snapshot.studentId === subject);
+          if (records.length === 0) return undefined;
+        }
+        const portion = repeat ? undefined : await planner.next(syllabus.snapshot);
+        const range = repeat ? scheduled!.snapshot.range : portion!.range;
+        const { assignment, history } = RevisionAssignment.define({
+          schoolId: session.schoolId, groupId: session.groupId, studentId: subject, definedInSessionId: session.id, teacherId: actingTeacherOf(session),
+          actorUserId: syllabus.snapshot.updatedBy, range, origin: repeat ? 'SYLLABUS_REPEAT' : 'SYLLABUS', syllabusId: syllabus.snapshot.id, clock: this.clock,
+        });
+        if (!(await this.repo.insertAssignment(assignment, history, tx))) return undefined;
+        const entry = repeat
+          ? syllabus.noteRepeat({ sessionId: session.id, assignmentId: assignment.snapshot.id, clock: this.clock })
+          : syllabus.advance({ to: portion!.to, sessionId: session.id, assignmentId: assignment.snapshot.id, clock: this.clock });
+        await repo.applySyllabusChange(syllabus, entry, tx);
+        await this.outbox.publishFrom(assignment, tx);
+        return toAssignmentDto(assignment);
+      });
+      if (out) given.push(out);
+    }
+    return given;
+  }
+
   // ------------------------------------------------------------------------------------------ reads
 
   /** A session's revision for the session's Teacher or the School Manager of its school (the route guard already checked role and scope). */
@@ -306,7 +508,11 @@ export class RevisionService {
     if (!isSessionTeacher && !(await this.schools.isSchoolManager(userId, session.schoolId, tx))) throw revisionError('REVISION_READ_NOT_ALLOWED');
     const view = await this.scheduledView(session, tx);
     const defined = (await this.repo.listAssignmentsDefinedInSession(session.id, tx)).map(toAssignmentDto);
-    return { sessionId: session.id, scheduled: view.assignments, defined, records: view.records };
+    // 0.93.0: the syllabi that drive this group (by its current learning mode) and the repeats marked in this session.
+    const mode = (await this.groups.getGroup(session.groupId)).learningMode;
+    const syllabi = this.syllabi ? (await this.syllabi.listActiveSyllabiOfGroup(session.groupId, tx)).filter((x) => (mode === 'GROUP') === (x.snapshot.studentId === null)).map(toSyllabusDto) : [];
+    const repeats = await this.activeRepeats(session.id, tx);
+    return { sessionId: session.id, scheduled: view.assignments, defined, records: view.records, syllabi, repeats };
   }
 
   /** A student's revision records over time (the route guard allows the School Manager of the school and the student's own Parent). */
@@ -478,12 +684,33 @@ export class RevisionService {
   }
 
   private assertNoConflictingNext(studentId: string, summaries: readonly RecordSummary[], scheduled: readonly RevisionAssignment[], nextAssignments: readonly RevisionAssignment[]): void {
-    const next = nextAssignments.find((a) => a.snapshot.status === 'ACTIVE' && a.snapshot.studentId === studentId);
+    // 0.93.0: an assignment given by a syllabus follows the Teacher's repeat mark, not this rule.
+    const next = nextAssignments.find((a) => a.snapshot.status === 'ACTIVE' && a.snapshot.studentId === studentId && a.snapshot.origin === 'MANUAL');
     if (!next) return;
     for (const assignmentId of unfulfilledAssignmentIds(summaries)) {
       const original = scheduled.find((a) => a.snapshot.id === assignmentId);
       if (original && !sameQuranRange(original.snapshot.range, next.snapshot.range)) throw revisionError('REVISION_RECORD_CONFLICTS_WITH_NEXT_ASSIGNMENT');
     }
+  }
+
+  /** 0.93.0: while a syllabus is active for the subject, the Teacher defines no revision assignment (the syllabus does). */
+  private async assertNoActiveSyllabus(groupId: string, studentId: string | null): Promise<void> {
+    if (this.syllabi && (await this.syllabi.findActiveSyllabus(groupId, studentId))) throw revisionError('REVISION_SYLLABUS_ACTIVE');
+  }
+
+  private requireSyllabi(): RevisionSyllabusRepository {
+    if (!this.syllabi) throw new Error('revision syllabi are not configured');
+    return this.syllabi;
+  }
+
+  private async activeRepeats(sessionId: string, tx?: TransactionContext): Promise<RepeatMarkDto[]> {
+    if (!this.syllabi) return [];
+    return (await this.syllabi.listRepeatMarksOfSession(sessionId, tx)).filter((m) => m.snapshot.status === 'ACTIVE').map(toRepeatMarkDto);
+  }
+
+  private async isCurrentlyAssigned(groupId: string, studentId: string): Promise<boolean> {
+    const history = await this.groups.listAssignmentHistoryOfStudent(studentId);
+    return history.some((a) => a.groupId === groupId && a.unassignedAt === null);
   }
 
   private parseSubject(mode: string, studentId: unknown): string | null {
@@ -525,7 +752,7 @@ export class RevisionService {
   private async guard(sessionId: string, userId: string, gps: unknown): Promise<ClassSessionDto> {
     const teacher = await this.teachers.findByUserId(userId);
     if (!teacher) throw smartGuardError('SMART_GUARD_NOT_SESSION_TEACHER');
-    await this.smartGuard.check({ teacherId: teacher.id, sessionId, gps });
+    await this.smartGuard.check({ teacherId: teacher.id, sessionId, gps, requireGps: false }); // 0.94.0: no GPS (only the Teacher's check-in needs it)
     return this.sessions.getSession(sessionId);
   }
 
@@ -550,6 +777,33 @@ function unfulfilledAssignmentIds(records: readonly RecordSummary[]): string[] {
   const state = new Map<string, boolean>();
   for (const r of records) if (r.assignmentId !== null) state.set(r.assignmentId, (state.get(r.assignmentId) ?? false) || r.matches === true);
   return [...state].filter(([, fulfilled]) => !fulfilled).map(([id]) => id);
+}
+
+/** 0.93.0: the unit of a syllabus portion. */
+function parseSyllabusUnit(value: unknown): RevisionUnit {
+  if (typeof value !== 'string' || !(REVISION_UNITS as readonly string[]).includes(value)) throw revisionError('REVISION_SYLLABUS_UNIT_INVALID', { allowed: REVISION_UNITS });
+  return value as RevisionUnit;
+}
+
+/** 0.93.0: the amount of a syllabus portion: a whole number from 1 to MAX_SYLLABUS_AMOUNT. */
+function parseSyllabusAmount(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > MAX_SYLLABUS_AMOUNT) {
+    throw revisionError('REVISION_SYLLABUS_AMOUNT_INVALID', { max: MAX_SYLLABUS_AMOUNT }, { max: MAX_SYLLABUS_AMOUNT });
+  }
+  return value;
+}
+
+/** 0.93.0: whose repeat: [null] for a GROUP-mode group (no students may be sent), the distinct students for an INDIVIDUAL group (at least one). */
+function parseRepeatSubjects(mode: string, raw: unknown): Array<string | null> {
+  if (raw !== undefined && raw !== null && !Array.isArray(raw)) throw revisionError('REVISION_STUDENT_IDS_INVALID');
+  const list = (raw ?? []) as unknown[];
+  if (list.some((x) => typeof x !== 'string' || x.trim() === '') || list.length > MAX_BATCH_RECORDS) throw revisionError('REVISION_STUDENT_IDS_INVALID');
+  if (mode === 'GROUP') {
+    if (list.length > 0) throw revisionError('REVISION_GROUP_ASSIGNMENT_NO_STUDENT');
+    return [null];
+  }
+  if (list.length === 0) throw revisionError('REVISION_STUDENT_REQUIRED');
+  return [...new Set(list as string[])];
 }
 
 /** Validates the batch before anything else: 1..200 records, each `{ studentId, range }`. A student may appear more than once (records are independent). */

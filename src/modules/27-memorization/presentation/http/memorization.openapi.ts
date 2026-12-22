@@ -1,7 +1,7 @@
 import { QURAN_READ_ROLES, QuranPermissions } from '../../../21-quran-structure/public';
 import { listQueryParameters, ref, schema as s, type AuthorizationDoc, type ErrorDoc, type ModuleApiDoc, type OperationDoc } from '../../../04-validation-api/public';
 import { MemorizationPermissions } from '../../application/services/memorization-authorization';
-import { ASSIGNMENT_STATUSES, MAX_BATCH_RECORDS, MAX_REASON_LENGTH } from '../../domain/value-objects/memorization-range';
+import { ASSIGNMENT_STATUSES, MAX_BATCH_RECORDS, MAX_REASON_LENGTH, MEMORIZATION_ASSIGNMENT_ORIGINS } from '../../domain/value-objects/memorization-range';
 import { MEMORIZATION_AYAHS_SPEC, MEMORIZATION_LIST_SPEC } from './memorization-routes';
 
 const SESSION_ID = '5d2a8c41-7b36-4e09-9f15-a3c6e1d08b72';
@@ -45,10 +45,11 @@ const assignmentSchema = s.object(
     definedByUserId: s.uuid(),
     range: rangeSchema,
     status: s.string({ enum: ASSIGNMENT_STATUSES, description: 'CANCELLED assignments are kept; nothing is deleted.' }),
+    origin: s.string({ enum: MEMORIZATION_ASSIGNMENT_ORIGINS, description: '0.94.0: MANUAL = defined by the Teacher; REPEAT = the Teacher pressed «إعادة» (`POST /recitation/sessions/{id}/memorization-repeats`): the same range as the session\'s own assignment (shown as «إعادة» in the reports).' }),
     createdAt: s.dateTime(),
     updatedAt: s.dateTime(),
   },
-  ['id', 'schoolId', 'groupId', 'studentId', 'definedInSessionId', 'definedByUserId', 'range', 'status', 'createdAt', 'updatedAt'],
+  ['id', 'schoolId', 'groupId', 'studentId', 'definedInSessionId', 'definedByUserId', 'range', 'status', 'origin', 'createdAt', 'updatedAt'],
 );
 
 const recordSchema = s.object(
@@ -88,7 +89,7 @@ const correctionSchema = s.object(
 );
 
 const assignmentExample = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
-  id: ASSIGNMENT_ID, schoolId: SCHOOL_ID, groupId: GROUP_ID, studentId: null, definedInSessionId: SESSION_ID, definedByUserId: USER_ID, range: rangeExample, status: 'ACTIVE', createdAt: WHEN, updatedAt: WHEN, ...over,
+  id: ASSIGNMENT_ID, schoolId: SCHOOL_ID, groupId: GROUP_ID, studentId: null, definedInSessionId: SESSION_ID, definedByUserId: USER_ID, range: rangeExample, status: 'ACTIVE', origin: 'MANUAL', createdAt: WHEN, updatedAt: WHEN, ...over,
 });
 const recordExample = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: RECORD_ID, sessionId: SESSION_ID, schoolId: SCHOOL_ID, groupId: GROUP_ID, studentId: STUDENT_ID, assignmentId: ASSIGNMENT_ID, range: rangeExample, matchesAssignment: true, recordedBy: USER_ID,
@@ -98,7 +99,7 @@ const recordExample = (over: Record<string, unknown> = {}): Record<string, unkno
 const GPS_DOC = s.object(
   { latitude: s.number({ example: 30.0444 }), longitude: s.number({ example: 31.2357 }), accuracyMeters: s.number({ example: 8 }) },
   [],
-  { description: 'The Teacher\'s GPS reading. REQUIRED by Smart Guard: none gives 400 SMART_GUARD_GPS_REQUIRED, an invalid one 400 SMART_GUARD_GPS_INVALID (not enforced by the schema so that those codes are returned). Within 50 m of the school and accurate to 20 m or better. No fallback exists.' },
+  { description: '0.94.0 (owner decision of 2026-12-21): OPTIONAL and IGNORED. No GPS is needed: only the Teacher\'s own check-in (attendance) needs GPS. Smart Guard still checks the Teacher of the session and the time window.' },
 );
 const rangeField = s.object(
   { start: s.object({ surah: s.integer({ example: 2 }), ayah: s.integer({ nullable: true, example: 1 }) }, ['surah']), unit: s.string({ enum: ['SURAHS', 'AYAHS', 'QUARTERS', 'PAGES', 'LINES'], example: 'AYAHS' }), amount: s.integer({ minimum: 1, example: 5 }), direction: s.string({ enum: ['FORWARD', 'BACKWARD'], example: 'FORWARD', description: '0.89.0: OPTIONAL and IGNORED: the GROUP\'s progression is used (BACKWARD = the order of the surahs: the start surah is read to its end, then the previous surah from its first ayah).' }) },
@@ -167,7 +168,7 @@ export const memorizationApiDoc: ModuleApiDoc = {
   tag: {
     name: 'Memorization',
     description:
-      `The next-session memorization assignment and the students' memorization records. The session's Teacher defines the assignment of the NEXT session during the current session and may modify or cancel it only while that session is IN_PROGRESS; afterwards it is final. A collective (GROUP-mode) group has ONE shared assignment; an INDIVIDUAL group has one per student. An assignment stays available for the next actual session: a cancelled, rescheduled or Teacher-absent session never discards it. Only the assigned Teacher records memorization, through Smart Guard with GPS (at most ${MAX_BATCH_RECORDS} records per request, atomic); a School Manager cannot record or correct. Overlapping ranges are valid and every record is independent. The Teacher may correct a record until 30 minutes after the session's scheduled end; the original is kept in an append-only history. Nothing is ever deleted. Reminders are NOT sent here (that is for Modules 31-34).`,
+      `The next-session memorization assignment and the students' memorization records. The session's Teacher defines the assignment of the NEXT session during the current session and may modify or cancel it only while that session is IN_PROGRESS; afterwards it is final. A collective (GROUP-mode) group has ONE shared assignment; an INDIVIDUAL group has one per student. An assignment stays available for the next actual session: a cancelled, rescheduled or Teacher-absent session never discards it. Only the assigned Teacher records memorization, through Smart Guard WITHOUT GPS since 0.94.0 (Teacher of the session and time window only; at most ${MAX_BATCH_RECORDS} records per request, atomic); a School Manager cannot record or correct. Overlapping ranges are valid and every record is independent. The Teacher may correct a record until 30 minutes after the session's scheduled end; the original is kept in an append-only history. Nothing is ever deleted. Reminders are NOT sent here (that is for Modules 31-34).`,
   },
   schemas: { MemorizationAssignment: assignmentSchema, MemorizationRecord: recordSchema, SessionMemorization: sessionSchema, MemorizationBatchResult: batchSchema, MemorizationCorrectionResult: correctionSchema },
   operations: [
@@ -205,20 +206,20 @@ export const memorizationApiDoc: ModuleApiDoc = {
     }),
     op({
       method: 'put', path: '/records/:id', operationId: 'correctMemorizationRecord', summary: 'Correct a record (assigned Teacher, during the same session)',
-      description: 'The Teacher assigned to the session corrects the range of a record of that session until 30 minutes after its scheduled end (through Smart Guard with GPS; 422 *_CORRECTION_WINDOW_CLOSED after that). After that the record is immutable. The original value and every correction stay in an append-only history; nothing is overwritten silently or deleted. A School Manager cannot correct. The same ayahs again change nothing (outcome UNCHANGED).',
-      authorization: teacherAuth(MemorizationPermissions.CORRECT, 'The ACTIVE group of the record (loaded server-side) the caller teaches; plus Smart Guard.', ' Smart Guard (Module 25) checks ownership, the time window, GPS distance and accuracy.'),
+      description: 'The Teacher assigned to the session corrects the range of a record of that session until 30 minutes after its scheduled end (through Smart Guard, no GPS since 0.94.0; 422 *_CORRECTION_WINDOW_CLOSED after that). After that the record is immutable. The original value and every correction stay in an append-only history; nothing is overwritten silently or deleted. A School Manager cannot correct. The same ayahs again change nothing (outcome UNCHANGED).',
+      authorization: teacherAuth(MemorizationPermissions.CORRECT, 'The ACTIVE group of the record (loaded server-side) the caller teaches; plus Smart Guard.', ' Smart Guard (Module 25) checks ownership and the time window (0.94.0: no GPS).'),
       pathParams: recordParam,
       request: {
-        description: 'The GPS reading, the corrected range and an optional reason.',
+        description: 'The corrected range and an optional reason (a GPS reading may still be sent; it is ignored since 0.94.0).',
         schema: s.object({ gps: GPS_DOC, range: rangeField, reason: s.string({ maxLength: MAX_REASON_LENGTH, nullable: true, description: 'Optional (at most 500 characters).' }) }, ['range']),
         examples: { fix: { summary: 'Correct the range', value: { gps: { latitude: 30.0444, longitude: 31.2357, accuracyMeters: 8 }, range: requestExample } } },
       },
       success: { status: 200, description: 'The record after the correction.', data: ref('MemorizationCorrectionResult'), example: { outcome: 'CORRECTED', record: recordExample({ matchesAssignment: false }) } },
       errors: [
-        validation400(['SMART_GUARD_GPS_REQUIRED', 'SMART_GUARD_GPS_INVALID']),
+        validation400(),
         NOT_ALLOWED,
         notFound(['MEMORIZATION_RECORD_NOT_FOUND'], 'The record does not exist.'),
-        business422(['SMART_GUARD_OUTSIDE_SESSION_WINDOW', 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE', 'SMART_GUARD_GPS_ACCURACY_TOO_LOW', 'SMART_GUARD_SESSION_CANCELLED', 'SMART_GUARD_SCHOOL_NOT_ACTIVE', 'MEMORIZATION_CORRECTION_WINDOW_CLOSED', 'MEMORIZATION_RECORD_CONFLICTS_WITH_NEXT_ASSIGNMENT', 'QURAN_RANGE_EXCEEDS_QURAN'], 'Smart Guard refused the action, the session has ended (the record is final), or the correction would leave a different next assignment for a student who did not fulfil theirs.'),
+        business422(['SMART_GUARD_OUTSIDE_SESSION_WINDOW', 'SMART_GUARD_SESSION_CANCELLED', 'SMART_GUARD_SCHOOL_NOT_ACTIVE', 'MEMORIZATION_CORRECTION_WINDOW_CLOSED', 'MEMORIZATION_RECORD_CONFLICTS_WITH_NEXT_ASSIGNMENT', 'QURAN_RANGE_EXCEEDS_QURAN'], 'Smart Guard refused the action, the session has ended (the record is final), or the correction would leave a different next assignment for a student who did not fulfil theirs.'),
       ],
     }),
   ],

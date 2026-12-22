@@ -1,14 +1,9 @@
-import { serializeMemorizationRecord, type AssignmentDto as MemorizationAssignmentDto } from '../../../27-memorization/public';
-import { serializeRevisionRecord, type AssignmentDto as RevisionAssignmentDto } from '../../../28-revision/public';
+import { serializeMemorizationAssignment, serializeMemorizationRecord } from '../../../27-memorization/public';
+import { serializeRevisionAssignment, serializeRevisionRecord } from '../../../28-revision/public';
 import type { EvaluationBatchResultDto, EvaluationDto, SessionEvaluationsDto } from '../../application/dto/evaluation-dto';
 
 const iso = (d: Date): string => d.toISOString();
 
-/** An assignment of Module 27 or 28, with the same public JSON those modules give it. */
-const serializeAssignmentObject = (a: MemorizationAssignmentDto | RevisionAssignmentDto) => ({
-  id: a.id, schoolId: a.schoolId, groupId: a.groupId, studentId: a.studentId, definedInSessionId: a.definedInSessionId, definedByUserId: a.definedByUserId,
-  range: a.range, status: a.status, createdAt: iso(a.createdAt), updatedAt: iso(a.updatedAt),
-});
 
 /**
  * The public JSON of an evaluation: current scores, the note and when it was recorded (instants are UTC ISO-8601; `occurrenceDate` is the Cairo business date of the session).
@@ -22,13 +17,14 @@ export const serializeEvaluation = (e: EvaluationDto) => ({
   studentId: e.studentId,
   occurrenceDate: e.occurrenceDate,
   scheduledStart: iso(e.scheduledStart),
+  // 0.94.1: the embedded assignments use Modules 27 / 28's own public serializers, so new fields (origin, syllabusId) are never missed again.
   scores: e.scores.map((s) => ({
     category: s.category,
     score: s.score,
     memorizationAssignmentId: s.memorizationAssignmentId,
-    ...(s.memorizationAssignment ? { memorizationAssignment: serializeAssignmentObject(s.memorizationAssignment) } : {}),
+    ...(s.memorizationAssignment ? { memorizationAssignment: serializeMemorizationAssignment(s.memorizationAssignment) } : {}),
     revisionAssignmentId: s.revisionAssignmentId,
-    ...(s.revisionAssignment ? { revisionAssignment: serializeAssignmentObject(s.revisionAssignment) } : {}),
+    ...(s.revisionAssignment ? { revisionAssignment: serializeRevisionAssignment(s.revisionAssignment) } : {}),
   })),
   note: e.note,
   recordedAt: iso(e.recordedAt),

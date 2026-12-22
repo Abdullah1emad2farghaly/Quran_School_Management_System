@@ -1,7 +1,7 @@
 import { AggregateRoot, newUuid, type Clock } from '../../../00-shared-kernel/public';
 import { createDomainEvent } from '../../../06-domain-events-outbox/public';
 import { MEMORIZATION_ASSIGNMENT_AGGREGATE_TYPE, MemorizationEventTypes, type MemorizationAssignmentEventPayload } from '../events/memorization-events';
-import { GROUP_SUBJECT_KEY, type AssignmentAction, type AssignmentStatus, type MemorizationRange } from '../value-objects/memorization-range';
+import { GROUP_SUBJECT_KEY, type AssignmentAction, type AssignmentStatus, type MemorizationAssignmentOrigin, type MemorizationRange } from '../value-objects/memorization-range';
 
 export interface MemorizationAssignmentSnapshot {
   readonly id: string;
@@ -15,6 +15,8 @@ export interface MemorizationAssignmentSnapshot {
   readonly definedByUserId: string;
   readonly range: MemorizationRange;
   readonly status: AssignmentStatus;
+  /** 0.94.0: MANUAL, or REPEAT (the Teacher pressed «إعادة»: the same range as the session's own assignment). */
+  readonly origin: MemorizationAssignmentOrigin;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -45,18 +47,21 @@ export class MemorizationAssignment extends AggregateRoot<string> {
 
   static define(input: {
     schoolId: string; groupId: string; studentId: string | null; definedInSessionId: string; teacherId: string; actorUserId: string; range: MemorizationRange; clock: Clock;
+    /** 0.94.0: omitted = MANUAL. */
+    origin?: MemorizationAssignmentOrigin;
   }): { assignment: MemorizationAssignment; history: AssignmentHistoryEntry } {
     const now = input.clock.now();
     const assignment = new MemorizationAssignment({
       id: newUuid(), schoolId: input.schoolId, groupId: input.groupId, studentId: input.studentId, definedInSessionId: input.definedInSessionId, definedByTeacherId: input.teacherId,
-      definedByUserId: input.actorUserId, range: input.range, status: 'ACTIVE', createdAt: now, updatedAt: now,
+      definedByUserId: input.actorUserId, range: input.range, status: 'ACTIVE', origin: input.origin ?? 'MANUAL', createdAt: now, updatedAt: now,
     });
     assignment.publish(MemorizationEventTypes.ASSIGNMENT_DEFINED, input.clock);
     return { assignment, history: assignment.entry('DEFINED', null, input.range, input.actorUserId, now) };
   }
 
-  static rehydrate(snapshot: MemorizationAssignmentSnapshot): MemorizationAssignment {
-    return new MemorizationAssignment(snapshot);
+  /** 0.94.0: a snapshot without an origin (stored before 0.94.0) is MANUAL. */
+  static rehydrate(snapshot: Omit<MemorizationAssignmentSnapshot, 'origin'> & Partial<Pick<MemorizationAssignmentSnapshot, 'origin'>>): MemorizationAssignment {
+    return new MemorizationAssignment({ ...snapshot, origin: snapshot.origin ?? 'MANUAL' });
   }
 
   get snapshot(): MemorizationAssignmentSnapshot {

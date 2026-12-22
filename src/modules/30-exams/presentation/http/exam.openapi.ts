@@ -28,8 +28,9 @@ const examSchema = s.object(
     examiners: s.array(s.object({ teacherId: s.uuid(), assignedAt: s.dateTime() }, ['teacherId', 'assignedAt']), { description: 'The examiners CURRENTLY assigned (the exam-scoped permission).' }),
     createdAt: s.dateTime(),
     resultsApprovedAt: s.dateTime({ nullable: true, description: '0.83.0: when the School Manager approved the exam\'s results (`POST /exams/{id}/approve-results`); null: not approved yet. Before it a Parent sees no score.' }),
+    errorDeductions: { ...s.nullableRef('ExamErrorDeductions'), description: '0.94.0: the points each error costs; each question\'s score = maxScore - (hiddenErrors x hiddenError + clearErrors x clearError + prompts x prompt), never below 0, computed by the system. null = an exam created before 0.94.0 (its examiner types the scores).' },
   },
-  ['id', 'schoolId', 'status', 'wholeSchool', 'groupIds', 'startAt', 'endAt', 'questionCount', 'maxScore', 'maxTotal', 'examiners', 'createdAt', 'resultsApprovedAt'],
+  ['id', 'schoolId', 'status', 'wholeSchool', 'groupIds', 'startAt', 'endAt', 'questionCount', 'maxScore', 'maxTotal', 'examiners', 'createdAt', 'resultsApprovedAt', 'errorDeductions'],
 );
 /** 0.83.0: the counters of one question (or of a whole result). */
 const errorCountsSchema = s.object(
@@ -93,12 +94,23 @@ const pendingGroupSchema = s.object({ groupId: s.uuid(), groupName: s.string(), 
 const pendingStudentSchema = s.object({ studentId: s.uuid(), fullName: s.string(), groupId: s.uuid(), groupName: s.string(), examinationStatus: s.string({ enum: ['PENDING'] }) }, ['studentId', 'fullName', 'groupId', 'groupName', 'examinationStatus']);
 const receiptSchema = s.object({ examId: s.uuid(), studentId: s.uuid(), groupId: s.uuid() }, ['examId', 'studentId', 'groupId']);
 
+/** 0.94.0: the points each error takes off a question. */
+const deductionsSchema = s.object(
+  {
+    hiddenError: s.number({ minimum: 0, maximum: MAX_SCORE_PER_QUESTION, example: 0.5, description: 'One hidden error (لحن خفي). 0 to the maximum score of a question; two decimals.' }),
+    clearError: s.number({ minimum: 0, maximum: MAX_SCORE_PER_QUESTION, example: 1, description: 'One clear error (لحن جلي).' }),
+    prompt: s.number({ minimum: 0, maximum: MAX_SCORE_PER_QUESTION, example: 0.25, description: 'One prompt (استفتاح).' }),
+  },
+  ['hiddenError', 'clearError', 'prompt'],
+);
+const DEDUCTIONS = { hiddenError: 0.5, clearError: 1, prompt: 0.25 };
 const examExample = (over: Record<string, unknown> = {}) => ({
   id: EXAM_ID, schoolId: SCHOOL_ID, status: 'SCHEDULED', wholeSchool: false, groupIds: [GROUP_ID], startAt: START, endAt: END, questionCount: 5, maxScore: 10, maxTotal: 50,
-  examiners: [{ teacherId: TEACHER_ID, assignedAt: '2026-11-20T08:00:00.000Z' }], createdAt: '2026-11-20T08:00:00.000Z', resultsApprovedAt: null, ...over,
+  examiners: [{ teacherId: TEACHER_ID, assignedAt: '2026-11-20T08:00:00.000Z' }], createdAt: '2026-11-20T08:00:00.000Z', resultsApprovedAt: null, errorDeductions: DEDUCTIONS, ...over,
 });
 const scheduleExample = { id: EXAM_ID, schoolId: SCHOOL_ID, status: 'SCHEDULED', wholeSchool: false, startAt: START, endAt: END, resultsApproved: false };
-const EXAMPLE_SCORES = [8, 9.5, 7, 10, 6.25];
+/** 0.94.0: the scores the example counters give with DEDUCTIONS (0.5 / 1 / 0.25) and a maximum of 10. */
+const EXAMPLE_SCORES = [8.75, 9.5, 7, 10, 5.75];
 const EXAMPLE_ERRORS = [{ hiddenErrors: 2, clearErrors: 0, prompts: 1 }, { hiddenErrors: 1, clearErrors: 0, prompts: 0 }, { hiddenErrors: 3, clearErrors: 1, prompts: 2 }, { hiddenErrors: 0, clearErrors: 0, prompts: 0 }, { hiddenErrors: 4, clearErrors: 2, prompts: 1 }];
 const exampleQuestions = EXAMPLE_SCORES.map((score, i) => ({ question: i + 1, score, ...EXAMPLE_ERRORS[i]! }));
 const exampleErrorTotals = { hiddenErrors: 10, clearErrors: 3, prompts: 4 };
@@ -106,7 +118,7 @@ const exampleErrorTotals = { hiddenErrors: 10, clearErrors: 3, prompts: 4 };
 const GPS_DOC = s.object(
   { latitude: s.number({ example: 30.0444 }), longitude: s.number({ example: 31.2357 }), accuracyMeters: s.number({ example: 8 }) },
   [],
-  { description: 'The examiner\'s GPS reading. REQUIRED by Smart Guard (sending none gives 400 SMART_GUARD_GPS_REQUIRED, an invalid one 400 SMART_GUARD_GPS_INVALID; not enforced by the schema so that those codes are returned). Must be within 50 m of the school and accurate to 20 m or better. No fallback exists.' },
+  { description: '0.94.0 (owner decision of 2026-12-21): OPTIONAL and IGNORED. No GPS is needed: only the Teacher\'s own check-in (attendance) needs GPS. Smart Guard still checks the Teacher of the session and the time window.' },
 );
 
 const idParam = { id: { description: 'The exam id.', example: EXAM_ID, schema: s.uuid() } };
@@ -129,9 +141,9 @@ export const examApiDoc: ModuleApiDoc = {
   tag: {
     name: 'Exams',
     description:
-      'Exams of a school, created and managed ONLY by its School Manager. Lifecycle: DRAFT, SCHEDULED, STARTED (automatic at the start time; the target list is FROZEN), COMPLETED (automatic at the end time, or manual when the exam has no end time; every unexamined target student is marked ABSENT, with no invented score), ENDED (manual, final; every examiner\'s exam-scoped permission is removed). CANCELLED only from DRAFT or SCHEDULED; deletion (a separate operation) only while DRAFT or SCHEDULED. Before STARTED all the configuration is editable and the target list follows the groups\' current students; after STARTED only the end time (strictly in the future) and the examiners can change. An exam has a question count and ONE uniform maximum score per question. Examiners are Teachers registered in the same school; they record ONE student\'s result at a time (all the question scores, atomically, rounded to two decimals; the total is the sum) ONLY while the exam is STARTED and through Smart Guard + GPS; the first of two concurrent submissions wins. Results are IMMUTABLE for everyone and can never be deleted. An examiner sees the exam and the PENDING students by group, never any result. A Parent sees the schedule of their children\'s school and only their own children\'s recorded results or ABSENT status. The Organization and geographic managers read exams through the future Reports module. Notifications are published as events and delivered by the Notifications modules.',
+      'Exams of a school, created and managed ONLY by its School Manager. Lifecycle: DRAFT, SCHEDULED, STARTED (automatic at the start time; the target list is FROZEN), COMPLETED (automatic at the end time, or manual when the exam has no end time; every unexamined target student is marked ABSENT, with no invented score), ENDED (manual, final; every examiner\'s exam-scoped permission is removed). CANCELLED only from DRAFT or SCHEDULED; deletion (a separate operation) only while DRAFT or SCHEDULED. Before STARTED all the configuration is editable and the target list follows the groups\' current students; after STARTED only the end time (strictly in the future) and the examiners can change. An exam has a question count and ONE uniform maximum score per question. Examiners are Teachers registered in the same school; they record ONE student\'s result at a time (all the question scores, atomically, rounded to two decimals; the total is the sum) ONLY while the exam is STARTED and through Smart Guard (0.94.0: no GPS); the first of two concurrent submissions wins. Results are IMMUTABLE for everyone and can never be deleted. An examiner sees the exam and the PENDING students by group, never any result. A Parent sees the schedule of their children\'s school and only their own children\'s recorded results or ABSENT status. The Organization and geographic managers read exams through the future Reports module. Notifications are published as events and delivered by the Notifications modules.',
   },
-  schemas: { Exam: examSchema, ExamSchedule: scheduleSchema, ExamResults: resultsSchema, StudentExamOutcome: outcomeSchema, ExamPendingGroup: pendingGroupSchema, ExamPendingStudent: pendingStudentSchema, ExamResultReceipt: receiptSchema },
+  schemas: { ExamErrorDeductions: deductionsSchema, Exam: examSchema, ExamSchedule: scheduleSchema, ExamResults: resultsSchema, StudentExamOutcome: outcomeSchema, ExamPendingGroup: pendingGroupSchema, ExamPendingStudent: pendingStudentSchema, ExamResultReceipt: receiptSchema },
   operations: [
     managerOnly('Create an exam (DRAFT)', 'Creates an exam in DRAFT. Any number of exams at any time. Target one group, several groups, or the whole school (`wholeSchool: true` with no groups). Examiners must be Teachers registered in the exam\'s school (a School Manager qualifies only as such a Teacher). Scheduling (a separate action) requires a start strictly in the future.', {
       method: 'post', path: '/', operationId: 'createExam', permission: ExamPermissions.CREATE, what: 'The school is the body\'s `schoolId`.',
@@ -144,17 +156,18 @@ export const examApiDoc: ModuleApiDoc = {
             endAt: s.dateTime({ nullable: true, example: END, description: 'Optional. Must be after `startAt`.' }),
             questionCount: s.integer({ minimum: 1, maximum: MAX_QUESTION_COUNT, example: 5 }),
             maxScore: s.number({ minimum: 0, maximum: MAX_SCORE_PER_QUESTION, example: 10, description: 'Above 0, at most 1000; rounded to two decimals.' }),
+            errorDeductions: { ...ref('ExamErrorDeductions'), description: '0.94.0, REQUIRED: how many points one hidden error, one clear error and one prompt take off a question (each 0 to `maxScore`). The examiner then only counts the errors and the system computes the scores (400 EXAM_INVALID_ERROR_DEDUCTIONS).' } as never,
             wholeSchool: s.boolean({ example: false }),
             groupIds: s.array(s.uuid(), { description: 'Required (at least one) unless `wholeSchool` is true; then it must be empty. The groups must be ACTIVE and of the school.' }),
             examinerTeacherIds: s.array(s.uuid(), { description: 'Optional. Teachers registered in the school.' }),
           },
-          ['schoolId', 'startAt', 'questionCount', 'maxScore'],
+          ['schoolId', 'startAt', 'questionCount', 'maxScore', 'errorDeductions'],
         ),
-        examples: { groups: { summary: 'One group, two examiners', value: { schoolId: SCHOOL_ID, startAt: START, endAt: END, questionCount: 5, maxScore: 10, groupIds: [GROUP_ID], examinerTeacherIds: [TEACHER_ID] } }, school: { summary: 'Whole school, no end time', value: { schoolId: SCHOOL_ID, startAt: START, questionCount: 10, maxScore: 5, wholeSchool: true } } },
+        examples: { groups: { summary: 'One group, two examiners', value: { schoolId: SCHOOL_ID, startAt: START, endAt: END, questionCount: 5, maxScore: 10, errorDeductions: DEDUCTIONS, groupIds: [GROUP_ID], examinerTeacherIds: [TEACHER_ID] } }, school: { summary: 'Whole school, no end time', value: { schoolId: SCHOOL_ID, startAt: START, questionCount: 10, maxScore: 5, errorDeductions: { hiddenError: 0.25, clearError: 0.5, prompt: 0.25 }, wholeSchool: true } } },
       },
       success: { status: 201, description: 'The exam, in DRAFT.', data: ref('Exam'), example: examExample({ status: 'DRAFT' }) },
       errors: [
-        { status: 400, codes: ['EXAM_INVALID_START', 'EXAM_INVALID_END', 'EXAM_INVALID_QUESTION_COUNT', 'EXAM_INVALID_MAX_SCORE', 'EXAM_TARGET_REQUIRED'], description: 'The configuration is not valid.' },
+        { status: 400, codes: ['EXAM_INVALID_START', 'EXAM_INVALID_END', 'EXAM_INVALID_QUESTION_COUNT', 'EXAM_INVALID_MAX_SCORE', 'EXAM_INVALID_ERROR_DEDUCTIONS', 'EXAM_TARGET_REQUIRED'], description: 'The configuration is not valid (0.94.0: including missing or invalid error deductions).' },
         NOT_ALLOWED,
         { status: 422, codes: ['EXAM_INVALID_TARGET', 'EXAM_EXAMINER_NOT_ELIGIBLE'], description: 'A group is not an ACTIVE group of the school, or an examiner is not a Teacher registered in the school (`details.groupIds` / `details.teacherIds`).' },
       ],
@@ -184,7 +197,7 @@ export const examApiDoc: ModuleApiDoc = {
       authorization: auth(['SCHOOL_MANAGER', 'PARENT'], 'SCHOOL_MANAGER: the student\'s school. PARENT: only their own linked children.', 'Authorization Engine permission with the role-aware MANAGEMENT/STUDENT scope resolver (Module 19), which answers true only on positive proof for the role being checked.', ExamPermissions.READ_STUDENT),
       pathParams: { id: { description: 'The student id.', example: STUDENT_ID, schema: s.uuid() } },
       query: examQuery,
-      success: { status: 200, description: 'A page of outcomes.', paginated: true, data: ref('StudentExamOutcome'), example: { exam: { ...scheduleExample, status: 'COMPLETED', questionCount: 5, maxScore: 10 }, outcome: 'EXAMINED', resultApproved: true, result: { scores: EXAMPLE_SCORES, total: 40.75, maxTotal: 50, recordedAt: '2026-12-01T09:40:00.000Z', questions: exampleQuestions, errorTotals: exampleErrorTotals } } },
+      success: { status: 200, description: 'A page of outcomes.', paginated: true, data: ref('StudentExamOutcome'), example: { exam: { ...scheduleExample, status: 'COMPLETED', questionCount: 5, maxScore: 10 }, outcome: 'EXAMINED', resultApproved: true, result: { scores: EXAMPLE_SCORES, total: 41, maxTotal: 50, recordedAt: '2026-12-01T09:40:00.000Z', questions: exampleQuestions, errorTotals: exampleErrorTotals } } },
       errors: [NOT_ALLOWED],
     }),
     op({
@@ -195,9 +208,9 @@ export const examApiDoc: ModuleApiDoc = {
     }),
     managerOnly('Edit an exam (DRAFT or SCHEDULED)', 'Changes any configuration field (start, end, question count, maximum score, targets) while the exam is DRAFT or SCHEDULED. A SCHEDULED exam\'s start must stay in the future. After STARTED the configuration is locked (422 EXAM_CONFIG_LOCKED); only the end time (`PUT /exams/{id}/end-time`) and the examiners can change.', {
       method: 'patch', path: '/:id', operationId: 'updateExam', permission: ExamPermissions.UPDATE, what: 'The target is the exam.', pathParams: idParam,
-      request: { description: 'Any of the configuration fields.', schema: s.object({ startAt: s.dateTime(), endAt: s.dateTime({ nullable: true }), questionCount: s.integer({ minimum: 1, maximum: MAX_QUESTION_COUNT }), maxScore: s.number(), wholeSchool: s.boolean(), groupIds: s.array(s.uuid()) }, []), examples: { reschedule: { summary: 'Move the exam', value: { startAt: '2026-12-02T09:00:00.000Z', endAt: '2026-12-02T11:00:00.000Z' } } } },
+      request: { description: 'Any of the configuration fields.', schema: s.object({ startAt: s.dateTime(), endAt: s.dateTime({ nullable: true }), questionCount: s.integer({ minimum: 1, maximum: MAX_QUESTION_COUNT }), maxScore: s.number(), errorDeductions: { ...ref('ExamErrorDeductions'), description: '0.94.0: change the points of each error (an exam created before 0.94.0 gets automatic scores from then on).' } as never, wholeSchool: s.boolean(), groupIds: s.array(s.uuid()) }, []), examples: { reschedule: { summary: 'Move the exam', value: { startAt: '2026-12-02T09:00:00.000Z', endAt: '2026-12-02T11:00:00.000Z' } } } },
       success: { status: 200, description: 'The exam.', data: ref('Exam'), example: examExample() },
-      errors: [{ status: 400, codes: ['EXAM_INVALID_START', 'EXAM_INVALID_END', 'EXAM_INVALID_QUESTION_COUNT', 'EXAM_INVALID_MAX_SCORE', 'EXAM_TARGET_REQUIRED'], description: 'The configuration is not valid.' }, NOT_ALLOWED, notFound,
+      errors: [{ status: 400, codes: ['EXAM_INVALID_START', 'EXAM_INVALID_END', 'EXAM_INVALID_QUESTION_COUNT', 'EXAM_INVALID_MAX_SCORE', 'EXAM_INVALID_ERROR_DEDUCTIONS', 'EXAM_TARGET_REQUIRED'], description: 'The configuration is not valid.' }, NOT_ALLOWED, notFound,
         { status: 422, codes: ['EXAM_CONFIG_LOCKED', 'EXAM_LOCKED', 'EXAM_INVALID_TRANSITION', 'EXAM_START_NOT_IN_FUTURE', 'EXAM_INVALID_TARGET'], description: 'The exam is past DRAFT/SCHEDULED, the new start is not in the future, or a group is not valid.' }],
     }),
     managerOnly('Delete an exam (before it starts)', 'Deletion (a separate operation from cancellation) is only possible while the exam is DRAFT or SCHEDULED. The exam disappears from every read; its record is kept. After STARTED it can never be deleted.', {
@@ -244,7 +257,7 @@ export const examApiDoc: ModuleApiDoc = {
     }),
     managerOnly('The recorded results of an exam (School Manager)', 'ALL the recorded results of the exam (every question score, the total) and the students marked ABSENT. School Manager only: an examiner never reads a result, not even one they recorded.', {
       method: 'get', path: '/:id/results', operationId: 'getExamResults', permission: ExamPermissions.READ_RESULTS, what: 'The target is the exam.', pathParams: idParam,
-      success: { status: 200, description: 'The results and the absent students.', data: ref('ExamResults'), example: { examId: EXAM_ID, status: 'COMPLETED', resultsApprovedAt: null, results: [{ id: RESULT_ID, examId: EXAM_ID, studentId: STUDENT_ID, groupId: GROUP_ID, scores: EXAMPLE_SCORES, total: 40.75, maxTotal: 50, recordedAt: '2026-12-01T09:40:00.000Z', questions: exampleQuestions, errorTotals: exampleErrorTotals }], absent: [] } },
+      success: { status: 200, description: 'The results and the absent students.', data: ref('ExamResults'), example: { examId: EXAM_ID, status: 'COMPLETED', resultsApprovedAt: null, results: [{ id: RESULT_ID, examId: EXAM_ID, studentId: STUDENT_ID, groupId: GROUP_ID, scores: EXAMPLE_SCORES, total: 41, maxTotal: 50, recordedAt: '2026-12-01T09:40:00.000Z', questions: exampleQuestions, errorTotals: exampleErrorTotals }], absent: [] } },
       errors: [NOT_ALLOWED, notFound],
     }),
     op({
@@ -263,28 +276,28 @@ export const examApiDoc: ModuleApiDoc = {
     op({
       method: 'post', path: '/:id/results', operationId: 'submitExamResult', summary: 'Record one student\'s result (assigned examiner)',
       description:
-        'A currently assigned examiner records ONE student\'s result: one score per question, in order, all of them in ONE atomic operation (nothing is stored on any failure). Only while the exam is STARTED and before its end, only through Smart Guard + GPS (window: 15 minutes before the start through the effective end; ownership, GPS distance <= 50 m, accuracy <= 20 m, active school). Each score is 0 to the maximum score per question and is rounded to two decimals; the total is the exact sum (no pass mark, percentage or ranking). The student must be a target of the exam and not yet examined: the first of two concurrent submissions wins, the other gets 409 EXAM_RESULT_ALREADY_RECORDED. A recorded result can never be edited or deleted by anyone.',
+        '0.94.0 (owner decision of 2026-12-21): the examiner sends only the COUNTERS of each question; the system computes each score = maxScore - (hiddenErrors x hiddenError + clearErrors x clearError + prompts x prompt), never below 0, with the exam\'s `errorDeductions` (`scores` is then ignored and may be omitted). Only an exam created before 0.94.0 (`errorDeductions` null) still takes the typed `scores`. A currently assigned examiner records ONE student\'s result: one score per question, in order, all of them in ONE atomic operation (nothing is stored on any failure). Only while the exam is STARTED and before its end, only through Smart Guard, no GPS since 0.94.0 (window: 15 minutes before the start through the effective end; ownership, active school). Each score is 0 to the maximum score per question and is rounded to two decimals; the total is the exact sum (no pass mark, percentage or ranking). The student must be a target of the exam and not yet examined: the first of two concurrent submissions wins, the other gets 409 EXAM_RESULT_ALREADY_RECORDED. A recorded result can never be edited or deleted by anyone.',
       authorization: auth(['TEACHER'], 'Only a Teacher who is a currently assigned examiner of this exam (the exam-scoped permission); plus Smart Guard.', 'Authorization Engine permission with the MANAGEMENT/EXAM scope resolver (Module 30), then Smart Guard (Module 25 `checkProtectedAction`), then the status/time/target rules inside one transaction under the exam lock (re-checking that the examiner is still assigned).', ExamPermissions.RECORD_RESULT),
       pathParams: idParam,
       request: {
-        description: 'The student, the question scores, the counters of every question (0.83.0) and the GPS reading.',
+        description: 'The student, the question scores, the counters of every question (0.83.0) (a GPS reading may still be sent; ignored since 0.94.0).',
         schema: s.object(
           {
-            studentId: s.uuid({ example: STUDENT_ID }), scores: s.array(s.number({ minimum: 0, example: 8 }), { description: 'Exactly one score per question, in order. Typed by the examiner; never derived from the counters.' }),
+            studentId: s.uuid({ example: STUDENT_ID }), scores: s.array(s.number({ minimum: 0, example: 8 }), { description: '0.94.0: ONLY for an exam created before 0.94.0 (`errorDeductions` null): exactly one typed score per question, in order. Otherwise ignored: the scores are computed from `errors`.' }),
             errors: s.array(errorCountsSchema, { description: '0.83.0, REQUIRED: exactly one entry per question, in the same order as `scores`: hidden errors (لحن خفي), clear errors (لحن جلي) and prompts (استفتاح), each a whole number from 0 to 1000.' }),
             gps: GPS_DOC,
           },
-          ['studentId', 'scores', 'errors'],
+          ['studentId', 'errors'],
         ),
-        examples: { five: { summary: 'Five questions, maximum 10', value: { studentId: STUDENT_ID, scores: EXAMPLE_SCORES, errors: EXAMPLE_ERRORS, gps: { latitude: 30.0444, longitude: 31.2357, accuracyMeters: 8 } } } },
+        examples: { five: { summary: 'Five questions: the counters only (0.94.0)', value: { studentId: STUDENT_ID, errors: EXAMPLE_ERRORS } }, legacy: { summary: 'An exam created before 0.94.0: typed scores', value: { studentId: STUDENT_ID, scores: EXAMPLE_SCORES, errors: EXAMPLE_ERRORS } } },
       },
       success: { status: 201, description: 'The result was recorded; the student left the pending list. 0.83.0: the Parent is notified immediately that the child was examined, WITHOUT the score; the final total follows when the School Manager approves the results.', data: ref('ExamResultReceipt'), example: { examId: EXAM_ID, studentId: STUDENT_ID, groupId: GROUP_ID } },
       errors: [
-        { status: 400, codes: ['EXAM_INVALID_SCORES', 'EXAM_SCORE_OUT_OF_RANGE', 'EXAM_INVALID_ERROR_COUNTS', 'SMART_GUARD_GPS_REQUIRED', 'SMART_GUARD_GPS_INVALID'], description: 'The scores are not one number per question, a score is outside 0..maximum, the counters are not three whole numbers 0..1000 for every question, or the GPS reading is missing or invalid.' },
+        { status: 400, codes: ['EXAM_INVALID_SCORES', 'EXAM_SCORE_OUT_OF_RANGE', 'EXAM_INVALID_ERROR_COUNTS'], description: 'The scores are not one number per question, a score is outside 0..maximum, the counters are not three whole numbers 0..1000 for every question.' },
         { status: 403, codes: ['ACCESS_DENIED', 'PASSWORD_CHANGE_REQUIRED', 'EXAM_NOT_EXAMINER'], description: 'The caller is not a currently assigned examiner of this exam (also when removed, or released at ENDED).' },
         notFound,
         { status: 409, codes: ['EXAM_RESULT_ALREADY_RECORDED', 'EXAM_CONCURRENT_CHANGE'], description: 'The student already has a result (a concurrent submission won), or the request could not be completed after retries.' },
-        { status: 422, codes: ['SMART_GUARD_OUTSIDE_SESSION_WINDOW', 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE', 'SMART_GUARD_GPS_ACCURACY_TOO_LOW', 'SMART_GUARD_SCHOOL_NOT_ACTIVE', 'EXAM_NOT_STARTED', 'EXAM_SUBMISSION_CLOSED', 'EXAM_STUDENT_NOT_TARGET'], description: 'Smart Guard refused the action, the exam is not STARTED (not started yet, completed, ended), or the student is not a target of the exam.' },
+        { status: 422, codes: ['SMART_GUARD_OUTSIDE_SESSION_WINDOW', 'SMART_GUARD_SCHOOL_NOT_ACTIVE', 'EXAM_NOT_STARTED', 'EXAM_SUBMISSION_CLOSED', 'EXAM_STUDENT_NOT_TARGET'], description: 'Smart Guard refused the action, the exam is not STARTED (not started yet, completed, ended), or the student is not a target of the exam.' },
       ],
     }),
   ],

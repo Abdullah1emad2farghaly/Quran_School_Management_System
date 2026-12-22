@@ -8,7 +8,10 @@ import type { SmartGuard } from '../../../25-smart-guard/public';
 import { Exam, type ExamConfigInput } from '../../domain/entities/exam';
 import { ExamResult } from '../../domain/entities/exam-result';
 import { examError } from '../../domain/errors/exam-errors';
-import { EXAM_REMINDER_HOURS, EXAM_SMART_GUARD_LEAD_MINUTES, errorTotalsOf, fromHundredths, parseErrorCounts, toHundredths, type ExamStatus, type QuestionErrorCounts } from '../../domain/value-objects/exam-rules';
+import {
+  EXAM_REMINDER_HOURS, EXAM_SMART_GUARD_LEAD_MINUTES, errorTotalsOf, fromHundredths, parseErrorCounts, parseErrorDeductions, parseMaxScore, scoreFromErrors, toHundredths, type ErrorDeductions, type ExamStatus,
+  type QuestionErrorCounts,
+} from '../../domain/value-objects/exam-rules';
 import {
   maxTotalOf, questionsOf, type StudentExamReportRowDto, toExamDto, toPendingStudentDto, toResultDto, toScheduleDto, type ExamDto, type ExamReminderStatusDto, type ExamResultReceiptDto, type ExamResultsDto, type ExamScheduleDto, type PendingGroupDto,
   type PendingStudentDto, type StudentExamOutcomeDto,
@@ -36,6 +39,8 @@ export interface CreateExamInput {
   readonly endAt?: Date | null;
   readonly questionCount: number;
   readonly maxScore: number;
+  /** 0.94.0: REQUIRED: the points each hidden error, clear error and prompt costs (the scores are then computed). */
+  readonly errorDeductions?: unknown;
   readonly wholeSchool?: boolean;
   readonly groupIds?: readonly string[];
   readonly examinerTeacherIds?: readonly string[];
@@ -46,18 +51,21 @@ export interface UpdateExamInput {
   readonly endAt?: Date | null;
   readonly questionCount?: number;
   readonly maxScore?: number;
+  /** 0.94.0: change the points of each error (an exam created before 0.94.0 may get them here). Omitted = unchanged. */
+  readonly errorDeductions?: unknown;
   readonly wholeSchool?: boolean;
   readonly groupIds?: readonly string[];
 }
 
 export interface SubmitExamResultInput {
   readonly studentId: string;
-  /** One score per question, in the order of the questions. */
-  readonly scores: unknown;
+  /** One score per question, in the order of the questions. 0.94.0: ONLY for an exam created before 0.94.0; with error deductions the scores are computed and this is ignored. */
+  readonly scores?: unknown;
   /** 0.83.0: one `{ hiddenErrors, clearErrors, prompts }` per question, same order as `scores` (required). */
   readonly errors: unknown;
   /** `{ latitude, longitude, accuracyMeters }`: validated by Smart Guard. */
-  readonly gps: unknown;
+  /** 0.94.0: optional and ignored (no GPS for exam results). */
+  readonly gps?: unknown;
 }
 
 export interface ListExamsInput {
@@ -121,10 +129,12 @@ export class ExamService {
     const wholeSchool = input.wholeSchool === true;
     const groupIds = wholeSchool ? [] : [...(input.groupIds ?? [])];
     const examinerTeacherIds = [...new Set(input.examinerTeacherIds ?? [])];
+    // 0.94.0 (owner decision of 2026-12-21): the School Manager MUST say how many points each error costs; the scores are then computed by the system.
+    const errorDeductions = deductionsOf(input.errorDeductions, input.maxScore);
     return this.unitOfWork.run(async (tx) => {
       await this.assertTargetGroups(input.schoolId, groupIds, tx);
       await this.assertEligibleExaminers(input.schoolId, examinerTeacherIds, tx);
-      const exam = Exam.create({ schoolId: input.schoolId, wholeSchool, groupIds, startAt: input.startAt, endAt: input.endAt ?? null, questionCount: input.questionCount, maxScore: input.maxScore, examinerTeacherIds, actorId: actorUserId, clock: this.clock });
+      const exam = Exam.create({ schoolId: input.schoolId, wholeSchool, groupIds, startAt: input.startAt, endAt: input.endAt ?? null, questionCount: input.questionCount, maxScore: input.maxScore, errorDeductions, examinerTeacherIds, actorId: actorUserId, clock: this.clock });
       await this.repo.insert(exam, tx);
       await this.outbox.publishFrom(exam, tx);
       return toExamDto(exam);
@@ -139,6 +149,7 @@ export class ExamService {
         ...(patch.startAt !== undefined ? { startAt: patch.startAt } : {}), ...(patch.endAt !== undefined ? { endAt: patch.endAt } : {}),
         ...(patch.questionCount !== undefined ? { questionCount: patch.questionCount } : {}), ...(patch.maxScore !== undefined ? { maxScore: patch.maxScore } : {}),
         ...(patch.wholeSchool !== undefined ? { wholeSchool: patch.wholeSchool } : {}), ...(groupIds !== undefined ? { groupIds } : {}),
+        ...(patch.errorDeductions !== undefined ? { errorDeductions: deductionsOf(patch.errorDeductions, patch.maxScore ?? exam.snapshot.maxScore) } : {}),
       };
       exam.updateConfiguration(config, actorUserId, this.clock);
       const s = exam.snapshot;
@@ -227,7 +238,7 @@ export class ExamService {
     // Smart Guard (the exam-compatible entry point): the examiner owns the action, the window is 15 minutes before the start through the effective end.
     const s = known.snapshot;
     await this.smartGuard.checkProtectedAction({
-      teacherId: teacher.id, schoolId: s.schoolId, gps: input.gps,
+      teacherId: teacher.id, schoolId: s.schoolId, gps: input.gps, requireGps: false, // 0.94.0: no GPS for exam results
       window: { opensAt: new Date(s.startAt.getTime() - EXAM_SMART_GUARD_LEAD_MINUTES * 60_000), closesAt: s.endAt },
     });
 
@@ -242,8 +253,11 @@ export class ExamService {
           if (current.status === 'SCHEDULED') throw examError('EXAM_NOT_STARTED');
           if (current.status !== 'STARTED') throw examError('EXAM_SUBMISSION_CLOSED', { status: current.status });
           if (current.endAt !== null && this.clock.now().getTime() > current.endAt.getTime()) throw examError('EXAM_SUBMISSION_CLOSED', { status: current.status });
-          const scores = this.parseScores(input.scores, current.questionCount, current.maxScore);
+          // 0.94.0: with error deductions the score of each question is computed from its counters (the typed scores are ignored); an older exam keeps the typed scores.
+          const deductions = current.errorDeductions ?? null;
+          const typed = deductions ? undefined : this.parseScores(input.scores, current.questionCount, current.maxScore);
           const errors = this.parseErrors(input.errors, current.questionCount);
+          const scores = typed ?? errors.map((e) => scoreFromErrors(current.maxScore, e, deductions!));
           const marked = await this.repo.markStudentExamined(examId, input.studentId, tx);
           if (marked.outcome === 'MISSING') throw examError('EXAM_STUDENT_NOT_TARGET');
           if (marked.outcome !== 'OK') throw examError('EXAM_RESULT_ALREADY_RECORDED');
@@ -568,3 +582,11 @@ export class ExamService {
 
 /** Read-only lookup for the Student report (Module 38). */
 export type ExamReportLookup = Pick<ExamService, 'listStudentOutcomesForReport'>;
+
+/** 0.94.0: the error deductions of a new / updated exam, required and valid (each 0..maxScore, two decimals). */
+function deductionsOf(value: unknown, maxScore: number): ErrorDeductions {
+  const max = parseMaxScore(maxScore) ?? maxScore;
+  const parsed = parseErrorDeductions(value, max);
+  if (!parsed) throw examError('EXAM_INVALID_ERROR_DEDUCTIONS', { maxScore: max }, { max });
+  return parsed;
+}

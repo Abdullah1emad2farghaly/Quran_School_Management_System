@@ -15,12 +15,16 @@ export interface ReportRange {
   readonly last: { readonly surah: number; readonly ayah: number };
   readonly segments: ReadonlyArray<{ readonly surah: number; readonly firstAyah: number; readonly lastAyah: number }>;
   readonly ayahCount: number;
+  /** 0.93.0: a revision range of several parts: each part on its own (absent for a one-part range). */
+  readonly parts?: readonly ReportRange[];
 }
 
 /** What was ASSIGNED for this session (the scheduled assignment the student had to recite). */
 export interface SessionAssignmentCell {
   readonly assignmentId: string;
   readonly range: ReportRange;
+  /** true when this assignment is a REPEAT: revision (0.93.0) the syllabus gave the same assignment again after the Teacher's mark; memorization (0.94.0) the Teacher pressed «إعادة». Shown as «إعادة». */
+  readonly isRepeat?: boolean;
 }
 
 /** What the student RECITED in this session (one entry per record; a student may have several). `matchesAssignment`: true = exactly the assignment, false = different, null = nothing was assigned. */

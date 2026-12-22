@@ -46,12 +46,6 @@ describe('Module 26 endpoints conform to their OpenAPI documentation (real respo
 
     // record students (Teacher, Smart Guard)
     api.conforms(await request(app).post(students).set(tAuth).send({ gps: GPS })); // 400 records missing
-    const noGps = await request(app).post(students).set(tAuth).send({ records: [{ studentId: s1.id, status: 'PRESENT' }] });
-    expect(noGps.body.error.code).toBe('SMART_GUARD_GPS_REQUIRED');
-    api.conforms(noGps);
-    const far = await request(app).post(students).set(tAuth).send({ gps: { ...GPS, latitude: 30.0444 + 0.00046 }, records: [{ studentId: s1.id, status: 'PRESENT' }] });
-    expect(far.status).toBe(422);
-    api.conforms(far);
     const notInGroup = await request(app).post(students).set(tAuth).send({ gps: GPS, records: [{ studentId: s1.id, status: 'PRESENT' }, { studentId: outsider.id, status: 'PRESENT' }] });
     expect(notInGroup.body.error.code).toBe('ATTENDANCE_STUDENT_NOT_IN_GROUP');
     api.conforms(notInGroup);
@@ -61,7 +55,8 @@ describe('Module 26 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(await request(app).post(students).set(t2Auth).send({ gps: GPS, records: [{ studentId: s1.id, status: 'PRESENT' }] })); // 403 Teacher of another group
     api.conforms(await request(app).post(`${ATTENDANCE}/sessions/${UNKNOWN}/students`).set(tAuth).send({ gps: GPS, records: [{ studentId: s1.id, status: 'PRESENT' }] })); // 404
     api.conforms(await request(app).post(`${ATTENDANCE}/sessions/not-a-uuid/students`).set(tAuth).send({ gps: GPS, records: [] })); // 400
-    const recorded = api.conforms(await request(app).post(students).set(tAuth).send({ gps: GPS, records: [{ studentId: s1.id, status: 'PRESENT' }, { studentId: s2.id, status: 'ABSENT' }] }));
+    // 0.94.0: recording students needs no GPS
+    const recorded = api.conforms(await request(app).post(students).set(tAuth).send({ records: [{ studentId: s1.id, status: 'PRESENT' }, { studentId: s2.id, status: 'ABSENT' }] }));
     expect(recorded.status).toBe(200);
     expect(recorded.body.data.results.map((r: { outcome: string }) => r.outcome)).toEqual(['RECORDED', 'RECORDED']);
     const noReason = await request(app).post(students).set(tAuth).send({ gps: GPS, records: [{ studentId: s2.id, status: 'PRESENT' }] });
@@ -74,7 +69,10 @@ describe('Module 26 endpoints conform to their OpenAPI documentation (real respo
 
     // Teacher check-in
     const checkIn = `${ATTENDANCE}/sessions/${sessionId}/teacher/check-in`;
-    api.conforms(await request(app).post(checkIn).set(tAuth).send({})); // 400 no GPS
+    api.conforms(await request(app).post(checkIn).set(tAuth).send({})); // 400 no GPS (the Teacher's check-in still needs it)
+    const far = await request(app).post(checkIn).set(tAuth).send({ gps: { ...GPS, latitude: 30.0444 + 0.00046 } });
+    expect(far.body.error.code).toBe('SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE');
+    api.conforms(far);
     api.conforms(await request(app).post(checkIn).set(mAuth).send({ gps: GPS })); // 403
     api.conforms(await request(app).post(checkIn).send({ gps: GPS })); // 401
     const checked = api.conforms(await request(app).post(checkIn).set(tAuth).send({ gps: GPS }));

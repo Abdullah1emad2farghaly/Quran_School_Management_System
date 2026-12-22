@@ -18,6 +18,7 @@ export const serializeExam = (e: ExamDto) => ({
   examiners: e.examiners.map((x) => ({ teacherId: x.teacherId, assignedAt: iso(x.assignedAt) })),
   createdAt: iso(e.createdAt),
   resultsApprovedAt: isoOrNull(e.resultsApprovedAt),
+  errorDeductions: e.errorDeductions,
 });
 
 export const serializeSchedule = (e: ExamScheduleDto) => ({ id: e.id, schoolId: e.schoolId, status: e.status, wholeSchool: e.wholeSchool, startAt: iso(e.startAt), endAt: isoOrNull(e.endAt), resultsApproved: e.resultsApproved });

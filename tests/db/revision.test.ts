@@ -12,11 +12,14 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { env } from '../../src/config/env';
 import { FixedClock, type TransactionContext } from '../../src/modules/00-shared-kernel/public';
 import { SequelizeUnitOfWork, createSequelize, sequelizeTransactionOf } from '../../src/modules/02-database/public';
-import { RevisionAssignment, RevisionRecord, SequelizeRevisionRepository, type RevisionRange } from '../../src/modules/28-revision/public';
+import {
+  RevisionAssignment, RevisionRecord, RevisionRepeatMark, RevisionSyllabus, SequelizeRevisionRepository, SequelizeRevisionSyllabusRepository, type RevisionRange,
+} from '../../src/modules/28-revision/public';
 
 const sequelize = createSequelize(env.database);
 const uow = new SequelizeUnitOfWork(sequelize);
 const repo = new SequelizeRevisionRepository(sequelize);
+const syllabi = new SequelizeRevisionSyllabusRepository(sequelize);
 const clock = new FixedClock(new Date('2026-11-02T16:05:00.000Z'));
 
 class Rollback extends Error {}
@@ -231,3 +234,110 @@ describe('SequelizeRevisionRepository', () => {
     });
   });
 });
+
+// ------------------------------------------------------------------------------------------------ 0.93.0: migration revision-syllabus
+describe('revision syllabus schema (migration revision-syllabus, 0.93.0)', () => {
+  const SYL = `INSERT INTO revision_syllabi (id, school_id, group_id, student_id, subject_key, range_json, unit, amount, next_position, total_ayahs, cycles_completed, status, active_slot,
+                                         created_by, created_at, updated_by, updated_at)
+               VALUES (:id, UUID(), :groupId, NULL, :subject, '{}', :unit, :amount, :position, 10, 0, :status, :slot, UUID(), NOW(3), UUID(), NOW(3))`;
+  const syl = (over: Record<string, unknown> = {}) => ({ id: randomUUID(), groupId: randomUUID(), subject: 'GROUP', unit: 'AYAHS', amount: 4, position: 0, status: 'ACTIVE', slot: 1, ...over });
+
+  it('has no foreign key to another module\'s table; existing assignments are MANUAL; origin and syllabus must agree', async () => {
+    await withFixture(async ({ q, run, fails }) => {
+      const fks = await q<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM information_schema.referential_constraints WHERE constraint_schema = DATABASE() AND table_name IN ('revision_syllabi','revision_syllabus_history','revision_repeat_marks')`,
+      );
+      expect(Number(fks[0]!.n)).toBe(0);
+      const id = randomUUID();
+      await run(ASSIGN, assign({ id }));
+      expect((await q<{ origin: string; syllabusId: string | null }>('SELECT origin, syllabus_id AS syllabusId FROM revision_assignments WHERE id = :id', { id }))[0]).toEqual({ origin: 'MANUAL', syllabusId: null });
+      await fails("UPDATE revision_assignments SET origin = 'SYLLABUS' WHERE id = :id", { id }); // a SYLLABUS assignment needs its syllabus
+      await fails('UPDATE revision_assignments SET syllabus_id = UUID() WHERE id = :id', { id }); // a MANUAL one has none
+      await fails("UPDATE revision_assignments SET origin = 'OTHER', syllabus_id = UUID() WHERE id = :id", { id });
+      await run("UPDATE revision_assignments SET origin = 'SYLLABUS_REPEAT', syllabus_id = UUID() WHERE id = :id", { id });
+    });
+  });
+
+  it('ONE active syllabus per group + subject, any number of stopped ones; CHECK constraints', async () => {
+    await withFixture(async ({ run, fails }) => {
+      const groupId = randomUUID();
+      await run(SYL, syl({ groupId }));
+      await fails(SYL, syl({ groupId }));
+      await run(SYL, syl({ groupId, subject: randomUUID() }));
+      await run(SYL, syl({ groupId, status: 'STOPPED', slot: null }));
+      await run(SYL, syl({ groupId, status: 'STOPPED', slot: null }));
+      await fails(SYL, syl({ status: 'ACTIVE', slot: null }));
+      await fails(SYL, syl({ status: 'STOPPED', slot: 1 }));
+      await fails(SYL, syl({ unit: 'LINES' }));
+      await fails(SYL, syl({ amount: 0 }));
+      await fails(SYL, syl({ position: 10 })); // the position is always inside the syllabus
+    });
+  });
+
+  it('ONE active repeat mark per session + subject; a cancelled one keeps its cancellation', async () => {
+    const MARK = `INSERT INTO revision_repeat_marks (id, session_id, school_id, group_id, student_id, subject_key, status, active_slot, marked_by, marked_at, cancelled_by, cancelled_at)
+                  VALUES (:id, :sessionId, UUID(), UUID(), NULL, 'GROUP', :status, :slot, UUID(), NOW(3), :cancelledBy, :cancelledAt)`;
+    const mark = (over: Record<string, unknown> = {}) => ({ id: randomUUID(), sessionId: randomUUID(), status: 'ACTIVE', slot: 1, cancelledBy: null, cancelledAt: null, ...over });
+    await withFixture(async ({ run, fails }) => {
+      const sessionId = randomUUID();
+      await run(MARK, mark({ sessionId }));
+      await fails(MARK, mark({ sessionId }));
+      await run(MARK, mark({ sessionId, status: 'CANCELLED', slot: null, cancelledBy: randomUUID(), cancelledAt: new Date() }));
+      await fails(MARK, mark({ status: 'CANCELLED', slot: null })); // a cancellation without when
+    });
+  });
+});
+
+describe('SequelizeRevisionSyllabusRepository (0.93.0)', () => {
+  it('inserts a syllabus with its history, refuses a second active one, writes changes AND history together, stops it', async () => {
+    await withFixture(async ({ tx, q }) => {
+      const groupId = randomUUID();
+      const manager = randomUUID();
+      const { syllabus, history } = RevisionSyllabus.define({ schoolId: randomUUID(), groupId, studentId: null, range: rangeOf(1, 6), unit: 'AYAHS', amount: 4, actorUserId: manager, clock });
+      expect(await syllabi.insertSyllabus(syllabus, history, tx)).toBe(true);
+      const twin = RevisionSyllabus.define({ schoolId: randomUUID(), groupId, studentId: null, range: rangeOf(1, 6), unit: 'AYAHS', amount: 4, actorUserId: manager, clock });
+      expect(await syllabi.insertSyllabus(twin.syllabus, twin.history, tx)).toBe(false);
+      const loaded = (await syllabi.lockActiveSyllabus(groupId, null, tx))!;
+      expect(loaded.snapshot).toMatchObject({ id: syllabus.snapshot.id, unit: 'AYAHS', amount: 4, position: 0, totalAyahs: 6, cycle: 0, status: 'ACTIVE' });
+      expect(loaded.snapshot.range).toEqual(rangeOf(1, 6));
+      await syllabi.applySyllabusChange(loaded, loaded.advance({ to: 4, sessionId: randomUUID(), assignmentId: randomUUID(), clock }), tx);
+      await syllabi.applySyllabusChange(loaded, loaded.advance({ to: 6, sessionId: randomUUID(), assignmentId: randomUUID(), clock }), tx);
+      expect((await syllabi.findActiveSyllabus(groupId, null, tx))!.snapshot).toMatchObject({ position: 0, cycle: 1 });
+      await syllabi.applySyllabusChange(loaded, loaded.stop({ actorUserId: manager, clock }), tx);
+      expect(await syllabi.findActiveSyllabus(groupId, null, tx)).toBeUndefined();
+      expect(await syllabi.listActiveSyllabiOfGroup(groupId, tx)).toEqual([]);
+      const entries = await syllabi.listSyllabusHistory(syllabus.snapshot.id, tx);
+      expect(entries.map((e) => [e.action, e.changedBy === null])).toEqual([['DEFINED', false], ['ADVANCED', true], ['ADVANCED', true], ['STOPPED', false]]);
+      expect(entries[1]!.next).toMatchObject({ position: 4, cycle: 0 });
+      expect(Number((await q<{ n: number }>('SELECT COUNT(*) AS n FROM revision_syllabi WHERE group_id = :groupId', { groupId }))[0]!.n)).toBe(1);
+    });
+  });
+
+  it('stores repeat marks (one active per session + subject) and their withdrawal', async () => {
+    await withFixture(async ({ tx }) => {
+      const sessionId = randomUUID();
+      const input = { sessionId, schoolId: randomUUID(), groupId: randomUUID(), studentId: null, actorUserId: randomUUID(), clock };
+      expect(await syllabi.insertRepeatMark(RevisionRepeatMark.mark(input), tx)).toBe(true);
+      expect(await syllabi.insertRepeatMark(RevisionRepeatMark.mark(input), tx)).toBe(false);
+      const [mark] = await syllabi.lockRepeatMarksOfSession(sessionId, tx);
+      mark!.cancel({ actorUserId: input.actorUserId, clock });
+      await syllabi.applyRepeatMarkChange(mark!, tx);
+      expect(await syllabi.insertRepeatMark(RevisionRepeatMark.mark(input), tx)).toBe(true);
+      expect((await syllabi.listRepeatMarksOfSession(sessionId, tx)).map((m) => m.snapshot.status)).toEqual(['CANCELLED', 'ACTIVE']);
+    });
+  });
+
+  it('an assignment given by a syllabus is stored with its origin', async () => {
+    await withFixture(async ({ tx }) => {
+      const sessionId = randomUUID();
+      const syllabusId = randomUUID();
+      const { assignment, history } = RevisionAssignment.define({
+        schoolId: randomUUID(), groupId: randomUUID(), studentId: null, definedInSessionId: sessionId, teacherId: randomUUID(), actorUserId: randomUUID(), range: rangeOf(1, 4),
+        origin: 'SYLLABUS', syllabusId, clock,
+      });
+      expect(await repo.insertAssignment(assignment, history, tx)).toBe(true);
+      expect((await repo.findAssignment(assignment.snapshot.id, tx))!.snapshot).toMatchObject({ origin: 'SYLLABUS', syllabusId });
+    });
+  });
+});
+

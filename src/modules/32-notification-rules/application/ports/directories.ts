@@ -105,6 +105,8 @@ export interface RangeSnapshot {
   readonly first: { readonly surah: number; readonly ayah: number };
   readonly last: { readonly surah: number; readonly ayah: number };
   readonly ayahCount: number;
+  /** 0.93.0: a revision range of several parts (e.g. "فاطر + الجمعة → التحريم"): each part on its own. Absent for a one-part range. */
+  readonly parts?: readonly RangeSnapshot[];
 }
 export interface AssignmentDirectory {
   /** The assignment in its CURRENT state (a cancelled one keeps the range that was cancelled); undefined when it does not exist. */

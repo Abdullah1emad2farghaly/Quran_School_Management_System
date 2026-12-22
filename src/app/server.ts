@@ -8,6 +8,7 @@ import { registerExamEventHandlers, startExamScheduler, stopExamScheduler } from
 import { registerNotificationEventHandlers, startPushDeliveryScheduler, stopPushDeliveryScheduler } from '../config/notifications';
 import { registerNotificationRuleHandlers, startReminderScheduler, stopReminderScheduler } from '../config/notification-rules';
 import { startOutbox, stopOutbox } from '../config/outbox';
+import { registerRevisionEventHandlers } from '../config/revision';
 import { startRealtime, stopRealtime } from '../config/realtime';
 import { registerSessionEventHandlers, startSessionExpiryScheduler, stopSessionExpiryScheduler } from '../config/sessions';
 import { createApp } from './bootstrap/create-app';
@@ -22,6 +23,7 @@ void startRealtime(server); // Socket.IO shares this HTTP server; a startup fail
 registerSessionEventHandlers();
 registerClassSessionEventHandlers();
 registerAttendanceEventHandlers();
+registerRevisionEventHandlers();
 registerExamEventHandlers();
 registerNotificationEventHandlers();
 registerNotificationRuleHandlers();

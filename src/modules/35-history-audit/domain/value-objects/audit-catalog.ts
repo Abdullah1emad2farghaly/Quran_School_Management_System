@@ -77,6 +77,10 @@ export const AUDITED_EVENTS: Readonly<Record<string, AuditedEvent>> = Object.fre
   RevisionAssignmentModified: { module: 'revision', action: 'UPDATE' },
   RevisionAssignmentCancelled: { module: 'revision', action: 'STATUS_CHANGE' },
   RevisionRecordCorrected: { module: 'revision', action: 'CORRECTION' },
+  // 0.93.0: the School Manager sets, changes or stops a revision syllabus
+  RevisionSyllabusDefined: { module: 'revision', action: 'CREATE' },
+  RevisionSyllabusChanged: { module: 'revision', action: 'UPDATE' },
+  RevisionSyllabusStopped: { module: 'revision', action: 'STATUS_CHANGE' },
   // exams (30)
   ExamScheduled: { module: 'exams', action: 'CREATE' },
   ExamUpdated: { module: 'exams', action: 'UPDATE' },

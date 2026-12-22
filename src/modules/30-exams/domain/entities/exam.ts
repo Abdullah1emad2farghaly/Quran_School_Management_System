@@ -2,7 +2,7 @@ import { AggregateRoot, newUuid, type Clock } from '../../../00-shared-kernel/pu
 import { createDomainEvent } from '../../../06-domain-events-outbox/public';
 import { examError } from '../errors/exam-errors';
 import { EXAM_AGGREGATE_TYPE, ExamEventTypes, type ExamEventPayload, type ExamEventType } from '../events/exam-events';
-import { isValidQuestionCount, parseMaxScore, MAX_TARGET_GROUPS, type ExamStatus } from '../value-objects/exam-rules';
+import { isValidQuestionCount, parseErrorDeductions, parseMaxScore, MAX_TARGET_GROUPS, type ErrorDeductions, type ExamStatus } from '../value-objects/exam-rules';
 
 export interface ExaminerAssignment {
   readonly teacherId: string;
@@ -40,6 +40,8 @@ export interface ExamSnapshot {
   readonly resultsApprovedAt?: Date | null;
   /** The School Manager who approved (null when not approved, or approved by the 0.83.0 migration for an exam completed before it). */
   readonly resultsApprovedBy?: string | null;
+  /** 0.94.0: the points each error costs; the scores are then computed from the counters. null = an exam created before 0.94.0 (the examiner types the scores). Optional in the type only so older fixtures stay valid. */
+  readonly errorDeductions?: ErrorDeductions | null;
 }
 
 export interface ExamConfigInput {
@@ -49,10 +51,16 @@ export interface ExamConfigInput {
   readonly endAt: Date | null;
   readonly questionCount: number;
   readonly maxScore: number;
+  /** 0.94.0: see ExamSnapshot.errorDeductions. Omitted = unchanged on update, null on create (the application requires it for every new exam). */
+  readonly errorDeductions?: ErrorDeductions | null;
 }
 
 /** The uniform maximum score is ROUNDED to two decimals (approved, consistently with Module 29); a value that cannot be a maximum score is kept as given so that validation refuses it. */
-const normalized = (config: ExamConfigInput): ExamConfigInput => ({ ...config, maxScore: parseMaxScore(config.maxScore) ?? config.maxScore });
+const normalized = (config: ExamConfigInput): ExamConfigInput => {
+  const maxScore = parseMaxScore(config.maxScore) ?? config.maxScore;
+  const deductions = config.errorDeductions == null ? config.errorDeductions : parseErrorDeductions(config.errorDeductions, maxScore) ?? config.errorDeductions;
+  return { ...config, maxScore, ...(deductions === undefined ? {} : { errorDeductions: deductions }) };
+};
 
 /** Validates the configuration of an exam (the shape, not the time relative to now): a start, an end after the start, the question setup and exactly one kind of target. */
 export function validateConfig(config: ExamConfigInput): void {
@@ -60,6 +68,8 @@ export function validateConfig(config: ExamConfigInput): void {
   if (config.endAt !== null && (!(config.endAt instanceof Date) || Number.isNaN(config.endAt.getTime()) || config.endAt.getTime() <= config.startAt.getTime())) throw examError('EXAM_INVALID_END');
   if (!isValidQuestionCount(config.questionCount)) throw examError('EXAM_INVALID_QUESTION_COUNT');
   if (parseMaxScore(config.maxScore) !== config.maxScore) throw examError('EXAM_INVALID_MAX_SCORE');
+  // 0.94.0: every deduction 0..maxScore (re-checked when the maximum score changes).
+  if (config.errorDeductions != null && parseErrorDeductions(config.errorDeductions, config.maxScore) === undefined) throw examError('EXAM_INVALID_ERROR_DEDUCTIONS', { maxScore: config.maxScore }, { max: config.maxScore });
   const unique = new Set(config.groupIds);
   if (unique.size !== config.groupIds.length || config.groupIds.length > MAX_TARGET_GROUPS) throw examError('EXAM_INVALID_TARGET');
   if (config.wholeSchool ? config.groupIds.length > 0 : config.groupIds.length === 0) throw examError('EXAM_TARGET_REQUIRED');
@@ -85,7 +95,7 @@ export class Exam extends AggregateRoot<string> {
     const exam = new Exam({
       id: newUuid(), schoolId: input.schoolId, wholeSchool: input.wholeSchool, groupIds: [...input.groupIds], startAt: input.startAt, endAt: input.endAt, questionCount: input.questionCount,
       maxScore: input.maxScore, status: 'DRAFT', examiners: [], createdBy: input.actorId, createdAt: now, updatedAt: now, scheduledAt: null, startedAt: null, completedAt: null, endedAt: null, cancelledAt: null, deletedAt: null,
-      resultsApprovedAt: null, resultsApprovedBy: null,
+      resultsApprovedAt: null, resultsApprovedBy: null, errorDeductions: input.errorDeductions ?? null,
     });
     for (const teacherId of new Set(input.examinerTeacherIds)) exam.assignExaminer(teacherId, input.actorId, input.clock);
     return exam;
@@ -119,6 +129,7 @@ export class Exam extends AggregateRoot<string> {
       endAt: patch.endAt === undefined ? this.state.endAt : patch.endAt,
       questionCount: patch.questionCount ?? this.state.questionCount,
       maxScore: patch.maxScore ?? this.state.maxScore,
+      errorDeductions: patch.errorDeductions === undefined ? this.state.errorDeductions ?? null : patch.errorDeductions,
     };
     const checked = normalized(next);
     validateConfig(checked);
@@ -129,6 +140,7 @@ export class Exam extends AggregateRoot<string> {
     if ((checked.endAt?.getTime() ?? null) !== (this.state.endAt?.getTime() ?? null)) changed.push('endAt');
     if (checked.questionCount !== this.state.questionCount) changed.push('questionCount');
     if (checked.maxScore !== this.state.maxScore) changed.push('maxScore');
+    if (JSON.stringify(checked.errorDeductions ?? null) !== JSON.stringify(this.state.errorDeductions ?? null)) changed.push('errorDeductions');
     if (changed.length === 0) return changed;
     this.state = { ...this.state, ...checked, groupIds: [...checked.groupIds], updatedAt: clock.now() };
     if (this.state.status === 'SCHEDULED') this.publish(ExamEventTypes.UPDATED, actorId, clock, { changedFields: changed });

@@ -28,6 +28,7 @@ export const EXAM_ERROR_MESSAGES: readonly ErrorMessageEntry[] = [
   { code: C.EXAM_RESULT_ALREADY_RECORDED, message: { ar: 'تم تسجيل نتيجة هذا الطالب بالفعل ولا يمكن تغييرها.', en: 'This student\'s result was already recorded and cannot be changed.' } },
   { code: C.EXAM_LOCKED, message: { ar: 'تم إغلاق هذا الاختبار ولا يمكن تعديله.', en: 'This exam is closed and cannot be modified.' } },
   { code: C.EXAM_CONCURRENT_CHANGE, message: { ar: 'تم تغيير الاختبار في الوقت نفسه من طلب آخر. أعد المحاولة.', en: 'The exam was changed at the same time by another request. Try again.' } },
+  { code: C.EXAM_INVALID_ERROR_DEDUCTIONS, message: { ar: 'يجب تحديد درجة خصم كل خطأ: اللحن الخفي واللحن الجلي والاستفتاح، أرقامًا من 0 إلى الدرجة العظمى للسؤال ({max}).', en: 'Set the points each error costs (hidden error, clear error, prompt): numbers from 0 to the maximum score of a question ({max}).' } },
   { code: C.EXAM_INVALID_ERROR_COUNTS, message: { ar: 'يجب إدخال عدد اللحن الخفي واللحن الجلي والاستفتاح لكل سؤال من الأسئلة ({count})، أعدادًا صحيحة من 0 إلى 1000.', en: 'Enter the hidden errors, clear errors and prompts of each of the {count} questions, as whole numbers from 0 to 1000.' } },
   { code: C.EXAM_RESULTS_NOT_COMPLETED, message: { ar: 'لا يمكن اعتماد النتائج إلا بعد انتهاء الاختبار.', en: 'The results can only be approved after the exam is completed.' } },
   { code: C.EXAM_RESULTS_ALREADY_APPROVED, message: { ar: 'تم اعتماد نتائج هذا الاختبار بالفعل.', en: 'The results of this exam were already approved.' } },

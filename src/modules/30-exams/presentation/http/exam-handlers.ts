@@ -22,6 +22,7 @@ function configOf(b: Json) {
     ...(b.endAt !== undefined ? { endAt: optionalDate(b.endAt) as Date | null } : {}),
     ...(b.questionCount !== undefined ? { questionCount: b.questionCount as number } : {}),
     ...(b.maxScore !== undefined ? { maxScore: b.maxScore as number } : {}),
+    ...(b.errorDeductions !== undefined ? { errorDeductions: b.errorDeductions } : {}),
     ...(b.wholeSchool !== undefined ? { wholeSchool: b.wholeSchool === true } : {}),
     ...(b.groupIds !== undefined ? { groupIds: strings(b.groupIds) ?? [] } : {}),
   };
@@ -41,7 +42,7 @@ export function createExamHandlers(getService: () => ExamHandlerService) {
       const b = obj(body);
       const c = configOf(b);
       return serializeExam(await getService().createExam(userId, {
-        schoolId: b.schoolId as string, startAt: c.startAt ?? new Date(Number.NaN), endAt: (c.endAt ?? null) as Date | null, questionCount: b.questionCount as number, maxScore: b.maxScore as number,
+        schoolId: b.schoolId as string, startAt: c.startAt ?? new Date(Number.NaN), endAt: (c.endAt ?? null) as Date | null, questionCount: b.questionCount as number, maxScore: b.maxScore as number, errorDeductions: b.errorDeductions,
         wholeSchool: b.wholeSchool === true, groupIds: strings(b.groupIds) ?? [], examinerTeacherIds: strings(b.examinerTeacherIds) ?? [],
       }));
     },

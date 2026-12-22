@@ -35,6 +35,26 @@ export const RevisionErrorCodes = {
   /** A record can be corrected only by the session's Teacher and only while that session is still in progress. */
   REVISION_CORRECTION_WINDOW_CLOSED: 'REVISION_CORRECTION_WINDOW_CLOSED',
   REVISION_CONCURRENT_CHANGE: 'REVISION_CONCURRENT_CHANGE',
+  /** 0.93.0: `parts` must be a list of 1..10 ranges of form A or B (no nested parts). */
+  REVISION_RANGE_PARTS_INVALID: 'REVISION_RANGE_PARTS_INVALID',
+  /** 0.93.0: two parts of one range cover a common ayah. */
+  REVISION_RANGE_PARTS_OVERLAP: 'REVISION_RANGE_PARTS_OVERLAP',
+  /** 0.93.0: the group (or the student of an INDIVIDUAL group) has an active revision syllabus: the next revision assignment comes from it, not from the Teacher. */
+  REVISION_SYLLABUS_ACTIVE: 'REVISION_SYLLABUS_ACTIVE',
+  REVISION_SYLLABUS_NOT_FOUND: 'REVISION_SYLLABUS_NOT_FOUND',
+  /** 0.93.0: only the School Manager of the group's school defines, changes or stops a revision syllabus. */
+  REVISION_SYLLABUS_NOT_ALLOWED: 'REVISION_SYLLABUS_NOT_ALLOWED',
+  REVISION_SYLLABUS_GROUP_NOT_ACTIVE: 'REVISION_SYLLABUS_GROUP_NOT_ACTIVE',
+  /** 0.93.0: the portion of each session is counted in AYAHS, PAGES, QUARTERS or SURAHS. */
+  REVISION_SYLLABUS_UNIT_INVALID: 'REVISION_SYLLABUS_UNIT_INVALID',
+  /** 0.93.0: the portion of each session is a whole number of units from 1 to MAX_SYLLABUS_AMOUNT. */
+  REVISION_SYLLABUS_AMOUNT_INVALID: 'REVISION_SYLLABUS_AMOUNT_INVALID',
+  /** 0.93.0: a repeat is marked only where a revision syllabus is active (otherwise the Teacher defines the next assignment). */
+  REVISION_REPEAT_NO_SYLLABUS: 'REVISION_REPEAT_NO_SYLLABUS',
+  /** 0.93.0: nothing was assigned for this session, so there is nothing to repeat. */
+  REVISION_REPEAT_NOTHING_SCHEDULED: 'REVISION_REPEAT_NOTHING_SCHEDULED',
+  /** 0.93.0: `studentIds` must be a list of student ids. */
+  REVISION_STUDENT_IDS_INVALID: 'REVISION_STUDENT_IDS_INVALID',
 } as const;
 export type RevisionErrorCode = (typeof RevisionErrorCodes)[keyof typeof RevisionErrorCodes];
 
@@ -63,6 +83,17 @@ const KIND: Record<RevisionErrorCode, ErrorKind> = {
   REVISION_STUDENT_NOT_IN_GROUP: 'BUSINESS_RULE',
   REVISION_CORRECTION_WINDOW_CLOSED: 'BUSINESS_RULE',
   REVISION_CONCURRENT_CHANGE: 'CONFLICT',
+  REVISION_RANGE_PARTS_INVALID: 'VALIDATION',
+  REVISION_RANGE_PARTS_OVERLAP: 'VALIDATION',
+  REVISION_SYLLABUS_ACTIVE: 'BUSINESS_RULE',
+  REVISION_SYLLABUS_NOT_FOUND: 'NOT_FOUND',
+  REVISION_SYLLABUS_NOT_ALLOWED: 'FORBIDDEN',
+  REVISION_SYLLABUS_GROUP_NOT_ACTIVE: 'BUSINESS_RULE',
+  REVISION_SYLLABUS_UNIT_INVALID: 'VALIDATION',
+  REVISION_SYLLABUS_AMOUNT_INVALID: 'VALIDATION',
+  REVISION_REPEAT_NO_SYLLABUS: 'BUSINESS_RULE',
+  REVISION_REPEAT_NOTHING_SCHEDULED: 'BUSINESS_RULE',
+  REVISION_STUDENT_IDS_INVALID: 'VALIDATION',
 };
 
 export function revisionError(code: RevisionErrorCode, details?: unknown, params?: ErrorMessageParams): AppError {

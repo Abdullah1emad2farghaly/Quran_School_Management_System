@@ -230,3 +230,18 @@ describe('SequelizeMemorizationRepository', () => {
     });
   });
 });
+
+describe('0.94.0: the origin of a memorization assignment (migration memorization-assignment-origin)', () => {
+  it('stores and reads back REPEAT; existing rows are MANUAL; any other origin is refused', async () => {
+    await withFixture(async ({ tx, run, fails }) => {
+      const { assignment, history } = MemorizationAssignment.define({
+        schoolId: randomUUID(), groupId: randomUUID(), studentId: null, definedInSessionId: randomUUID(), teacherId: randomUUID(), actorUserId: randomUUID(), range: rangeOf(1, 3), origin: 'REPEAT', clock,
+      });
+      expect(await repo.insertAssignment(assignment, history, tx)).toBe(true);
+      expect((await repo.findAssignment(assignment.snapshot.id, tx))!.snapshot.origin).toBe('REPEAT');
+      await fails("UPDATE memorization_assignments SET origin = 'OTHER' WHERE id = :id", { id: assignment.snapshot.id });
+      await run("UPDATE memorization_assignments SET origin = 'MANUAL' WHERE id = :id", { id: assignment.snapshot.id });
+      expect((await repo.findAssignment(assignment.snapshot.id, tx))!.snapshot.origin).toBe('MANUAL');
+    });
+  });
+});

@@ -70,7 +70,6 @@ describe('Module 29 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: [{ category: 'SPEED', score: 5 }] }])));
     api.conforms(await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: [{ category: 'TAJWEED', score: 11 }] }]))); // EVALUATION_INVALID_SCORE
     api.conforms(await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: ALL4(8), note: 'ب'.repeat(201) }]))); // EVALUATION_NOTE_TOO_LONG
-    api.conforms(await request(app).post(records).set(tAuth).send({ records: [{ studentId: s1.id, scores: ALL4(8) }] })); // SMART_GUARD_GPS_REQUIRED
     api.conforms(await request(app).post(`${EVALUATIONS}/sessions/not-a-uuid/records`).set(tAuth).send(body([])));
     // ---- 401, 403, 404
     api.conforms(await request(app).post(records).send(body([{ studentId: s1.id, scores: ALL4(8) }])));
@@ -82,9 +81,6 @@ describe('Module 29 endpoints conform to their OpenAPI documentation (real respo
     const outside = await request(app).post(records).set(tAuth).send(body([{ studentId: outsider.id, scores: ALL4(8) }]));
     expect(outside.body.error.code).toBe('EVALUATION_STUDENT_NOT_IN_GROUP');
     api.conforms(outside);
-    const farAway = await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: ALL4(8) }], { ...GPS, latitude: 31 }));
-    expect(farAway.body.error.code).toBe('SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE');
-    api.conforms(farAway);
     const partial = await request(app).post(records).set(tAuth).send(body([{ studentId: s1.id, scores: [{ category: 'MEMORIZATION', score: 8 }] }]));
     expect(partial.body.error.code).toBe('EVALUATION_CATEGORIES_MISMATCH');
     api.conforms(partial);

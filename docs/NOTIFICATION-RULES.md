@@ -106,3 +106,7 @@ Approved 2026-11-07/08; details in `docs/SUBSCRIPTIONS.md`. Module 32 consumes M
 
 ## 0.82.0: substitute Teacher
 `ClassSessionSubstituteAssigned` → the substitute Teacher (`session.substitute-assigned`); `ClassSessionSubstituteRemoved` → the removed substitute (`session.substitute-removed`). One notification per event (dedup by event id). The group's Teacher and the parents are not notified.
+
+## 0.93.0: revision assignments of several parts and from the syllabus
+- A revision assignment of several parts (Module 28, 0.93.0) is told part by part, each by its exact span, joined with " + " (template shape AYAHS); its first-to-last span would wrongly include everything between the parts. One-part ranges are told as before.
+- An assignment given automatically by a revision syllabus (or a repeat of it) is an ordinary `RevisionAssignmentDefined` event: the Parents are told exactly as for a Teacher's assignment. Nothing else changed in this module.

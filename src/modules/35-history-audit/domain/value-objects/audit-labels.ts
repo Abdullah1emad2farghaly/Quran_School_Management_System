@@ -109,6 +109,7 @@ export const AUDIT_FIELD_LABELS: Readonly<Record<string, AuditText>> = Object.fr
   subjectType: { ar: 'نوع صاحب السجل', en: 'Recorded for (type)' },
   subscriptionId: { ar: 'الاشتراك', en: 'Subscription' },
   substituteTeacherId: { ar: 'المعلم الاحتياطي', en: 'Substitute teacher' },
+  syllabusId: { ar: 'منهج المراجعة', en: 'Revision syllabus' },
   teacherId: { ar: 'المعلم', en: 'Teacher' },
   toGroupId: { ar: 'إلى حلقة', en: 'To group' },
   total: { ar: 'المجموع', en: 'Total' },

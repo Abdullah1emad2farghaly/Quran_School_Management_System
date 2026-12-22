@@ -71,6 +71,9 @@ export const AUDIT_EVENT_DESCRIPTIONS: Readonly<Record<string, AuditText>> = Obj
   RevisionAssignmentModified: { ar: 'عدّل {actor} مقرر مراجعة في الحلقة {groupId}', en: '{actor} changed a revision assignment in the group {groupId}' },
   RevisionAssignmentCancelled: { ar: 'ألغى {actor} مقرر مراجعة في الحلقة {groupId}', en: '{actor} cancelled a revision assignment in the group {groupId}' },
   RevisionRecordCorrected: { ar: 'صحّح {actor} تسميع المراجعة للطالب {studentId} في الحلقة {groupId}', en: '{actor} corrected the revision record of the student {studentId} in the group {groupId}' },
+  RevisionSyllabusDefined: { ar: 'حدّد {actor} منهج مراجعة في الحلقة {groupId}', en: '{actor} set a revision syllabus in the group {groupId}' },
+  RevisionSyllabusChanged: { ar: 'عدّل {actor} منهج المراجعة في الحلقة {groupId}', en: '{actor} changed the revision syllabus in the group {groupId}' },
+  RevisionSyllabusStopped: { ar: 'أوقف {actor} منهج المراجعة في الحلقة {groupId}', en: '{actor} stopped the revision syllabus in the group {groupId}' },
   // Exams (Module 30)
   ExamScheduled: { ar: 'جدول {actor} اختبارًا في المدرسة {schoolId} يبدأ {startAt}', en: '{actor} scheduled an exam at the school {schoolId} starting {startAt}' },
   ExamUpdated: { ar: 'عدّل {actor} الاختبار ({changedFields})', en: '{actor} changed the exam ({changedFields})' },

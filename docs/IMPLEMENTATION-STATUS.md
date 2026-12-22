@@ -116,3 +116,12 @@ IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-16): `GET /reports/student/s
 ## 0.92.0 addendum: children follow a corrected Parent name
 IMPLEMENTED, UNVERIFIED (owner decision of 2026-12-16): correcting a Parent's name renames their ACTIVE / INACTIVE children whose names carry it, in the same transaction (Modules 17, 19; no API or database change). Details: `docs/PARENTS.md`, `docs/PROJECT-CHANGELOG.md` 0.92.0.
 
+
+## 0.93.0 addendum: revision of several parts, revision syllabus, Teacher's repeat
+IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-20): multi-part revision ranges; the revision syllabus set by the School Manager (`/revision/groups/{id}/syllabus[/stop]`, `/syllabi`, permission `revision.syllabus.manage`) giving the next revision assignment automatically when a session is COMPLETED; the Teacher's repeat (`/recitation/sessions/{id}/revision-repeats[/cancel]`). Modules 28, 42 (+ 32, 35, 38); migration `20261220100000-revision-syllabus`. Details: `docs/REVISION.md` (0.93.0), `docs/PROJECT-CHANGELOG.md` 0.93.0.
+
+## 0.94.0 addendum: GPS only for check-in, automatic exam scores, memorization «إعادة», current surah
+IMPLEMENTED, UNVERIFIED (owner decisions of 2026-12-21): Smart Guard GPS only for the Teacher's check-in (Modules 25-30); exam error deductions and computed scores (Module 30); `POST /recitation/sessions/{id}/memorization-repeats` (Modules 27, 42); `currentSurah` on group reads (Modules 20, 27). Migrations `20261221100000-exam-error-deductions`, `20261221110000-memorization-assignment-origin`. Details: `docs/PROJECT-CHANGELOG.md` 0.94.0.
+
+## 0.94.1 addendum
+Fix: the evaluations' embedded assignments use Modules 27 / 28's own serializers (adds `origin` / `syllabusId`); see `docs/PROJECT-CHANGELOG.md` 0.94.1.

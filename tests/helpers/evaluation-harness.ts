@@ -1,7 +1,7 @@
 import { QuranRangeEngine } from '../../src/modules/22-quran-range-engine/public';
 import { AttendanceService, InMemoryAttendanceRepository, registerAttendanceAuthorization } from '../../src/modules/26-attendance/public';
 import { InMemoryMemorizationRepository, MemorizationService, registerMemorizationAuthorization } from '../../src/modules/27-memorization/public';
-import { InMemoryRevisionRepository, RevisionRangeResolver, RevisionService, registerRevisionAuthorization } from '../../src/modules/28-revision/public';
+import { InMemoryRevisionRepository, RevisionRangeResolver, RevisionService, registerRevisionAuthorization, InMemoryRevisionSyllabusRepository, RevisionSyllabusPlanner } from '../../src/modules/28-revision/public';
 import { EvaluationService, InMemoryEvaluationRepository, registerEvaluationAuthorization } from '../../src/modules/29-evaluations/public';
 import { SmartGuard } from '../../src/modules/25-smart-guard/public';
 import { createClassSessionsHarness } from './class-sessions-harness';
@@ -27,9 +27,13 @@ export async function createEvaluationHarness() {
     ranges: new QuranRangeEngine(createMiniQuran()), unitOfWork: t.unitOfWork, outbox: t.h.outbox, clock: t.sessionClock,
   });
   const revisionRepo = new InMemoryRevisionRepository();
+  // 0.93.0: the revision syllabus and repeat marks (in memory) too, so the Module 42 repeat endpoints work over this world.
+  const revisionResolver = new RevisionRangeResolver({ engine: new QuranRangeEngine(createMiniQuran()), quran: createMiniQuran() });
+  const revisionSyllabusRepo = new InMemoryRevisionSyllabusRepository();
   const revision = new RevisionService({
     revision: revisionRepo, sessions: t.classSessions, smartGuard, teachers: t.teachers, groups: t.groups, schools: t.service,
-    ranges: new RevisionRangeResolver({ engine: new QuranRangeEngine(createMiniQuran()), quran: createMiniQuran() }), unitOfWork: t.unitOfWork, outbox: t.h.outbox, clock: t.sessionClock,
+    ranges: revisionResolver, unitOfWork: t.unitOfWork, outbox: t.h.outbox, clock: t.sessionClock,
+    syllabi: revisionSyllabusRepo, planner: new RevisionSyllabusPlanner({ ranges: revisionResolver, quran: createMiniQuran() }),
   });
   const evaluations = new EvaluationService({
     evaluations: evaluationRepo, sessions: t.classSessions, smartGuard, teachers: t.teachers, groups: t.groups, schools: t.service, attendance, memorization, revision,
@@ -40,5 +44,5 @@ export async function createEvaluationHarness() {
   registerMemorizationAuthorization({ policies: t.policies });
   registerRevisionAuthorization({ policies: t.policies });
   registerEvaluationAuthorization({ policies: t.policies });
-  return { ...t, smartGuard, attendanceRepo, attendance, memorizationRepo, memorization, revisionRepo, revision, evaluationRepo, evaluations };
+  return { ...t, smartGuard, attendanceRepo, attendance, memorizationRepo, memorization, revisionRepo, revisionSyllabusRepo, revision, evaluationRepo, evaluations };
 }

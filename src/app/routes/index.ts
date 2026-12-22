@@ -7,6 +7,7 @@ import { getOrganizationRegistrationService, getRegionManagerService, getSchoolS
 import { getAdministrativeGeographyService } from '../../config/administrative-geography';
 import { getSchoolDashboardService } from '../../config/school-dashboard';
 import { getGroupSessionStateLookup } from '../../config/group-session-state';
+import { getGroupCurrentSurahLookup } from '../../config/group-current-surah';
 import { getStudentGroupLookup } from '../../config/student-group-lookup';
 import { getParentChildrenCounter } from '../../config/parent-children-counter';
 import { getGeographyService } from '../../config/geography';
@@ -93,7 +94,7 @@ export function buildApiRouter(): Router {
   router.use('/parents', createParentRouter({ getService: getParentService, requireAuthentication, requirePermission, getChildrenCounter: getParentChildrenCounter }));
   router.use('/teachers', createTeacherRouter({ getService: getTeacherService, requireAuthentication, requirePermission }));
   router.use('/students', createStudentRouter({ getService: getStudentService, requireAuthentication, requirePermission, getGroupLookup: getStudentGroupLookup }));
-  router.use('/groups', createGroupRouter({ getService: getGroupService, requireAuthentication, requirePermission, getSessionState: getGroupSessionStateLookup }));
+  router.use('/groups', createGroupRouter({ getService: getGroupService, requireAuthentication, requirePermission, getSessionState: getGroupSessionStateLookup, getCurrentSurah: getGroupCurrentSurahLookup }));
   router.use('/group-schedules', createScheduleRouter({ getService: getGroupScheduleService, requireAuthentication, requirePermission }));
   router.use('/sessions', createSessionRouter({ getService: getClassSessionService, requireAuthentication, requirePermission }));
   router.use('/audit-logs', createAuditRouter({ getService: getAuditQueryService, requireAuthentication, requirePermission }));

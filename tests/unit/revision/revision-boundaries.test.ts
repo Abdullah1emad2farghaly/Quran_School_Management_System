@@ -41,7 +41,8 @@ describe('Revision authorization', () => {
     expect(rolesOf(RevisionPermissions.MANAGE_ASSIGNMENT)).toEqual(['TEACHER']);
     expect(rolesOf(RevisionPermissions.READ_SESSION)).toEqual(['SCHOOL_MANAGER', 'TEACHER']);
     expect(rolesOf(RevisionPermissions.READ_STUDENT)).toEqual(['SCHOOL_MANAGER', 'PARENT']);
-    expect(registered).toHaveLength(5); // a Student has no read permission in this module
+    expect(rolesOf(RevisionPermissions.MANAGE_SYLLABUS)).toEqual(['SCHOOL_MANAGER']); // 0.93.0: only the School Manager sets the revision syllabus
+    expect(registered).toHaveLength(6); // a Student has no read permission in this module
   });
 });
 
@@ -56,21 +57,25 @@ describe('Revision boundaries', () => {
     expect([...used].sort()).toEqual(['00', '02', '03', '04', '06', '12', '16', '18', '19', '20', '21', '22', '24', '25']);
   });
 
-  it('reads and writes only its own four tables', () => {
+  it('reads and writes only its own tables (0.93.0: plus the syllabus, its history and the repeat marks)', () => {
     const tables = new Set<string>();
     for (const f of files) for (const m of strip(readFileSync(f, 'utf8')).matchAll(/\b(?:FROM|INTO|UPDATE|JOIN)\s+([a-z_]+)/g)) tables.add(m[1]!);
-    expect([...tables].sort()).toEqual(['revision_assignment_history', 'revision_assignments', 'revision_correction_history', 'revision_records']);
+    expect([...tables].sort()).toEqual([
+      'revision_assignment_history', 'revision_assignments', 'revision_correction_history', 'revision_records', 'revision_repeat_marks', 'revision_syllabi', 'revision_syllabus_history',
+    ]);
   });
 
   it('never deletes: no DELETE / TRUNCATE / DROP / destroy anywhere in the module', () => {
     for (const f of files) expect(strip(readFileSync(f, 'utf8')), f).not.toMatch(/\bDELETE\s+FROM\b|\.destroy\(|\bTRUNCATE\b|\bDROP\s+TABLE\b/i);
   });
 
-  it('both histories are APPEND-ONLY: only ever INSERTed into', () => {
+  it('the histories are APPEND-ONLY: only ever INSERTed into', () => {
     for (const f of files) {
       const code = strip(readFileSync(f, 'utf8'));
-      expect(code, f).not.toMatch(/UPDATE\s+revision_(assignment|correction)_history/i);
+      expect(code, f).not.toMatch(/UPDATE\s+revision_(assignment|correction|syllabus)_history/i);
     }
+    expect(read('infrastructure/persistence/sequelize/repositories/sequelize-revision-syllabus-repository.ts')).toMatch(/INSERT INTO revision_syllabus_history/);
+    expect(read('application/ports/revision-syllabus-repository.ts')).not.toMatch(/delete|remove/i);
     const repo = read('infrastructure/persistence/sequelize/repositories/sequelize-revision-repository.ts');
     expect(repo).toMatch(/INSERT INTO revision_correction_history/);
     expect(repo).toMatch(/INSERT INTO revision_assignment_history/);
@@ -108,10 +113,12 @@ describe('Revision boundaries', () => {
     expect(assignments).not.toMatch(/smartGuard|this\.guard\(/);
   });
 
-  it('has exactly the five approved endpoints (0.85.0: the session read, assignment definition and recording moved to Module 42 /recitation): no delete, nothing for a School Manager to record or correct, no history read', () => {
+  it('has exactly the approved endpoints (0.85.0: the session read, assignment definition and recording moved to Module 42 /recitation; 0.93.0: the syllabus; the repeat marks are session actions on Module 42): no delete, nothing for a School Manager to record or correct, no history read', () => {
     const routes = read('presentation/http/revision-routes.ts');
     expect([...routes.matchAll(/router\.(get|post|put|patch|delete)\(\s*'([^']*)'/g)].map((m) => `${m[1]} ${m[2]}`)).toEqual([
-      'get /ayahs', 'get /students/:id/records', 'put /assignments/:id', 'post /assignments/:id/cancel', 'put /records/:id',
+      'get /ayahs', 'get /students/:id/records', 'put /assignments/:id', 'post /assignments/:id/cancel',
+      'get /groups/:id/syllabi', 'put /groups/:id/syllabus', 'post /groups/:id/syllabus/stop',
+      'put /records/:id',
     ]);
   });
 });

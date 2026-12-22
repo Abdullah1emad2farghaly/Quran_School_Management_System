@@ -136,8 +136,13 @@ interface StoredRange {
   readonly first: { readonly surah: number; readonly ayah: number };
   readonly last: { readonly surah: number; readonly ayah: number };
   readonly ayahCount: number;
+  /** 0.93.0: Module 28's range of several parts. */
+  readonly parts?: readonly StoredRange[];
 }
-const snapshotOf = (r: StoredRange): RangeSnapshot => ({ unit: r.request.unit, amount: r.request.amount, first: r.first, last: r.last, ayahCount: r.ayahCount });
+const snapshotOf = (r: StoredRange): RangeSnapshot => ({
+  unit: r.request.unit, amount: r.request.amount, first: r.first, last: r.last, ayahCount: r.ayahCount,
+  ...(r.parts && r.parts.length > 1 ? { parts: r.parts.map(snapshotOf) } : {}),
+});
 
 /** One assignment by id, read through the PUBLIC `findAssignmentById` of Module 27 (memorization) or 28 (revision). */
 export class PublicAssignmentDirectory implements AssignmentDirectory {

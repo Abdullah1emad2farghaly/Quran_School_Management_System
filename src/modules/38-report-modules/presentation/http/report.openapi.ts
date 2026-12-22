@@ -584,19 +584,35 @@ const SESSION_ID = '5e6f7081-92a3-4b4c-8d5e-6f708192a3b4';
 const MEMORIZATION_ASSIGNMENT_ID = '6f708192-a3b4-4c5d-9e6f-708192a3b4c5';
 const MEMORIZATION_RECORD_ID = '708192a3-b4c5-4d6e-8f70-8192a3b4c5d6';
 const ayahRef = s.object({ surah: s.integer({ minimum: 1, maximum: 114, example: 2 }), ayah: s.integer({ minimum: 1, example: 1 }) }, ['surah', 'ayah']);
+const reportRangeFields = {
+  unit: s.string({ enum: ['AYAHS', 'SURAHS', 'PAGES', 'QUARTERS', 'LINES'], description: 'The unit the Teacher defined the range in.', example: 'AYAHS' }),
+  first: ayahRef,
+  last: ayahRef,
+  segments: s.array(s.object({ surah: s.integer({ minimum: 1, maximum: 114, example: 2 }), firstAyah: s.integer({ minimum: 1, example: 1 }), lastAyah: s.integer({ minimum: 1, example: 5 }) }, ['surah', 'firstAyah', 'lastAyah'])),
+  ayahCount: s.integer({ minimum: 1, example: 5 }),
+};
 const reportRangeSchema = s.object(
   {
-    unit: s.string({ enum: ['AYAHS', 'SURAHS', 'PAGES', 'QUARTERS', 'LINES'], description: 'The unit the Teacher defined the range in.', example: 'AYAHS' }),
-    first: ayahRef,
-    last: ayahRef,
-    segments: s.array(s.object({ surah: s.integer({ minimum: 1, maximum: 114, example: 2 }), firstAyah: s.integer({ minimum: 1, example: 1 }), lastAyah: s.integer({ minimum: 1, example: 5 }) }, ['surah', 'firstAyah', 'lastAyah'])),
-    ayahCount: s.integer({ minimum: 1, example: 5 }),
+    ...reportRangeFields,
+    parts: s.array(s.object(reportRangeFields, ['unit', 'first', 'last', 'segments', 'ayahCount']), {
+      description: '0.93.0: present only for a revision range of SEVERAL parts (e.g. سورة فاطر + من الجمعة إلى التحريم): each part on its own. `first`→`last` then spans the parts and must not be read as one stretch; the files write the parts joined with " + ".',
+    }),
   },
   ['unit', 'first', 'last', 'segments', 'ayahCount'],
 );
 const recitationSchema = s.object(
   {
-    assigned: s.array(s.object({ assignmentId: s.uuid({ example: MEMORIZATION_ASSIGNMENT_ID }), range: reportRangeSchema }, ['assignmentId', 'range']), { description: 'What was ASSIGNED for this session (the scheduled assignment, Modules 27 / 28 rule); empty when nothing was assigned.' }),
+    assigned: s.array(
+      s.object(
+        {
+          assignmentId: s.uuid({ example: MEMORIZATION_ASSIGNMENT_ID }),
+          range: reportRangeSchema,
+          isRepeat: s.boolean({ description: 'true when the assignment is a REPEAT: revision (0.93.0) given again by the syllabus after the Teacher\'s mark; memorization (0.94.0) the Teacher pressed «إعادة». The files write «إعادة» / "Repeat" after the range.', example: false }),
+        },
+        ['assignmentId', 'range'],
+      ),
+      { description: 'What was ASSIGNED for this session (the scheduled assignment, Modules 27 / 28 rule); empty when nothing was assigned.' },
+    ),
     recited: s.array(
       s.object(
         {

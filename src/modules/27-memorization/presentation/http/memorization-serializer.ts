@@ -11,6 +11,7 @@ export const serializeAssignment = (a: AssignmentDto) => ({
   definedByUserId: a.definedByUserId,
   range: a.range,
   status: a.status,
+  origin: a.origin,
   createdAt: iso(a.createdAt),
   updatedAt: iso(a.updatedAt),
 });

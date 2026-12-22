@@ -305,7 +305,7 @@ function createWorld() {
   const second = build(new SequelizeExamRepository(sequelize)); // another "process" (a second server instance)
   const create = async (over: { endAt?: Date | null; examiners?: string[] } = {}) => {
     world.set(new Date('2026-11-20T08:00:00.000Z'));
-    const exam = await service.createExam(manager, { schoolId, startAt: START, endAt: over.endAt === undefined ? END : over.endAt, questionCount: 3, maxScore: 10, groupIds: [groupId], examinerTeacherIds: over.examiners ?? [teachers[0]!, teachers[1]!] });
+    const exam = await service.createExam(manager, { schoolId, startAt: START, endAt: over.endAt === undefined ? END : over.endAt, questionCount: 3, maxScore: 10, errorDeductions: { hiddenError: 0.5, clearError: 1, prompt: 0.25 }, groupIds: [groupId], examinerTeacherIds: over.examiners ?? [teachers[0]!, teachers[1]!] });
     await service.scheduleExam(exam.id, manager);
     state.createdExams.push(exam.id);
     return exam.id;
@@ -560,3 +560,26 @@ describe('lifecycle transitions under concurrency and recovery (committed rows, 
     } finally { await w.cleanup(); }
   });
 });
+
+describe('0.94.0: error deductions (migration exam-error-deductions)', () => {
+  it('round-trips the three deductions; NULL for an exam created without them; CHECK: all three or none, each 0..max_score', async () => {
+    await withFixture(async ({ tx, run, fails }) => {
+      const legacy = newExam();
+      await repo.insert(legacy, tx);
+      expect((await repo.findById(legacy.snapshot.id, tx))!.snapshot.errorDeductions).toBeNull();
+      const exam = newExam({ errorDeductions: { hiddenError: 0.5, clearError: 1, prompt: 0.25 } });
+      await repo.insert(exam, tx);
+      const read = (await repo.lockById(exam.snapshot.id, 'UPDATE', tx))!;
+      expect(read.snapshot.errorDeductions).toEqual({ hiddenError: 0.5, clearError: 1, prompt: 0.25 });
+      read.updateConfiguration({ errorDeductions: { hiddenError: 2, clearError: 3, prompt: 0 } }, 'u', clock);
+      await repo.save(read, tx);
+      expect((await repo.findById(exam.snapshot.id, tx))!.snapshot.errorDeductions).toEqual({ hiddenError: 2, clearError: 3, prompt: 0 });
+      const id = { id: exam.snapshot.id };
+      await fails('UPDATE exams SET prompt_deduction = NULL WHERE id = :id', id);
+      await fails('UPDATE exams SET clear_error_deduction = -1 WHERE id = :id', id);
+      await fails('UPDATE exams SET hidden_error_deduction = 10.01 WHERE id = :id', id); // above max_score (10)
+      await run('UPDATE exams SET hidden_error_deduction = NULL, clear_error_deduction = NULL, prompt_deduction = NULL WHERE id = :id', id);
+    });
+  });
+});
+

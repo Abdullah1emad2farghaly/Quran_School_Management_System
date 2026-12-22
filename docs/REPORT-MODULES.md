@@ -245,3 +245,8 @@ Owner decision of 2026-12-09. `summary.ownSessions` = the Teacher's own attendan
 
 ## 0.83.0: exam results in the Student and Parent reports (owner decision of 2026-12-09)
 Each exam row adds `resultsApproved`, `errors` (per question: hidden errors, clear errors, prompts; null for ABSENT and for results recorded before 0.83.0) and `errorTotals`. A PARENT requester never sees an unapproved result: the row only says EXAMINED (no scores, total, counters) and an unapproved ABSENT is not listed; every other requester sees the recorded result. Files: the exam sheet ends with the three summed counters, a last sheet "Exam question details" / "تفاصيل أسئلة الاختبارات" lists every question (score + counters), the CSV carries the counters per question and their sums. Group report (counts only) is unchanged.
+
+## 0.93.0: revision ranges of several parts and repeats in the per-session STUDENT report
+- A revision range of several parts (Module 28, 0.93.0) is returned with `range.parts` (each part with `unit`, `first`, `last`, `segments`, `ayahCount`); `first` → `last` then spans the parts and is not one stretch. The CSV / Excel files write the parts joined with " + ".
+- Each revision `assigned` entry carries `isRepeat`: true when the assignment is a repeat given by the revision syllabus because the Teacher marked it (Module 28 `origin = SYLLABUS_REPEAT`); the files write «(إعادة)» / "(Repeat)" after the range. Memorization entries have no `isRepeat`.
+- No new endpoint, permission or authorization change; Module 38 reads only Module 28's public contract.

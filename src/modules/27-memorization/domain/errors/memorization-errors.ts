@@ -27,6 +27,10 @@ export const MemorizationErrorCodes = {
   /** A record can be corrected only by the session's Teacher and only while that session is still in progress. */
   MEMORIZATION_CORRECTION_WINDOW_CLOSED: 'MEMORIZATION_CORRECTION_WINDOW_CLOSED',
   MEMORIZATION_CONCURRENT_CHANGE: 'MEMORIZATION_CONCURRENT_CHANGE',
+  /** 0.94.0: «إعادة» needs an assignment of this session to repeat. */
+  MEMORIZATION_REPEAT_NOTHING_SCHEDULED: 'MEMORIZATION_REPEAT_NOTHING_SCHEDULED',
+  /** 0.94.0: `studentIds` must be a list of student ids. */
+  MEMORIZATION_STUDENT_IDS_INVALID: 'MEMORIZATION_STUDENT_IDS_INVALID',
 } as const;
 export type MemorizationErrorCode = (typeof MemorizationErrorCodes)[keyof typeof MemorizationErrorCodes];
 
@@ -51,6 +55,8 @@ const KIND: Record<MemorizationErrorCode, ErrorKind> = {
   MEMORIZATION_STUDENT_NOT_IN_GROUP: 'BUSINESS_RULE',
   MEMORIZATION_CORRECTION_WINDOW_CLOSED: 'BUSINESS_RULE',
   MEMORIZATION_CONCURRENT_CHANGE: 'CONFLICT',
+  MEMORIZATION_REPEAT_NOTHING_SCHEDULED: 'BUSINESS_RULE',
+  MEMORIZATION_STUDENT_IDS_INVALID: 'VALIDATION',
 };
 
 export function memorizationError(code: MemorizationErrorCode, details?: unknown, params?: ErrorMessageParams): AppError {

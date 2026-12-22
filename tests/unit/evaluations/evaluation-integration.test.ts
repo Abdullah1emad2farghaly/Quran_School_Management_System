@@ -130,8 +130,9 @@ describe('Evaluations over the real Smart Guard, sessions, assignments and atten
     expect((await t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: GPS, records: [{ studentId: s1.id, status: 'PRESENT' }] })).results[0]!.outcome).toBe('RECORDED'); // Attendance too
     expect((await record([{ studentId: s2.id, scores: ALL4(7) }])).results[0]!.outcome).toBe('RECORDED'); // a missing evaluation: allowed
     expect((await record([{ studentId: s1.id, scores: [{ category: 'TAJWEED', score: 1 }] }])).results[0]!.outcome).toBe('UPDATED'); // an existing one: allowed too
-    await refused(record([{ studentId: s2.id, scores: ALL4(7) }], { gps: undefined }), 'SMART_GUARD_GPS_REQUIRED'); // GPS is still mandatory
-    await refused(record([{ studentId: s2.id, scores: ALL4(7) }], { gps: { ...GPS, latitude: 31 } }), 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE');
+    // 0.94.0: no GPS for evaluations: none or a far reading is ignored
+    expect((await record([{ studentId: s2.id, scores: ALL4(4) }], { gps: undefined })).results[0]!.outcome).toBe('UPDATED');
+    expect((await record([{ studentId: s2.id, scores: ALL4(3) }], { gps: { ...GPS, latitude: 31 } })).results[0]!.outcome).toBe('UPDATED');
     t.sessionClock.set(at('2026-11-09T17:30:00Z'));
     expect((await record([{ studentId: s1.id, scores: ALL4(5) }])).results[0]!.outcome).toBe('UPDATED'); // 30 minutes after the end, inclusive
     t.sessionClock.set(at('2026-11-09T17:30:00.001Z'));

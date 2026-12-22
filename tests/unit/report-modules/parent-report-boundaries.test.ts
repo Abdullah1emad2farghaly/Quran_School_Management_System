@@ -91,6 +91,6 @@ describe('Module 19 additive read contract for the Parent report', () => {
   it('no migration was added', () => {
     const migrations = readdirSync(path.resolve(__dirname, '../../../database/migrations'));
     expect(migrations.filter((m) => /parent-report/i.test(m))).toEqual([]);
-    expect(migrations).toHaveLength(61); // 0.84.0 adds audit-log-event-type; 0.83.0 adds exam-error-counters-and-approval; 0.82.0 adds class-session-substitutes; 0.81.0 adds auth-sessions-phone-changed-reason and student-history-national-id; 0.80.0 adds students-gender (not part of this module's change); 0.65.0 adds region-manager-model (the new migration is not part of this module's change); earlier:  50 + parents-follow-school-location + the Module 41 migrations (administrative geography, schools.administrative_unit_id, organizations-schools-use-administrative-geography)
+    expect(migrations).toHaveLength(64); // 0.94.0 adds exam-error-deductions and memorization-assignment-origin; 0.93.0 adds revision-syllabus; 0.84.0 adds audit-log-event-type; 0.83.0 adds exam-error-counters-and-approval; 0.82.0 adds class-session-substitutes; 0.81.0 adds auth-sessions-phone-changed-reason and student-history-national-id; 0.80.0 adds students-gender (not part of this module's change); 0.65.0 adds region-manager-model (the new migration is not part of this module's change); earlier:  50 + parents-follow-school-location + the Module 41 migrations (administrative geography, schools.administrative_unit_id, organizations-schools-use-administrative-geography)
   });
 });

@@ -1,8 +1,8 @@
 import { serializeMemorizationAssignment, serializeMemorizationBatch, serializeMemorizationSession } from '../../../27-memorization/public';
-import { serializeRevisionAssignment, serializeRevisionBatch, serializeRevisionSession } from '../../../28-revision/public';
+import { serializeRevisionAssignment, serializeRevisionBatch, serializeRevisionRepeats, serializeRevisionSession } from '../../../28-revision/public';
 import type { SessionRecitationService } from '../../application/services/session-recitation-service';
 
-export type RecitationHandlerService = Pick<SessionRecitationService, 'getSession' | 'recordSession' | 'defineAssignments' | 'findGroupIdOfSession'>;
+export type RecitationHandlerService = Pick<SessionRecitationService, 'getSession' | 'recordSession' | 'defineAssignments' | 'markRevisionRepeat' | 'unmarkRevisionRepeat' | 'repeatMemorization' | 'findGroupIdOfSession'>;
 
 type Json = Record<string, unknown>;
 const obj = (value: unknown): Json => (typeof value === 'object' && value !== null ? (value as Json) : {});
@@ -26,6 +26,14 @@ export function createRecitationHandlers(getService: () => RecitationHandlerServ
       const defined = await getService().defineAssignments(sessionId, userId, { memorization: obj(body).memorization, revision: obj(body).revision });
       return { sessionId: defined.sessionId, memorization: defined.memorization.map(serializeMemorizationAssignment), revision: defined.revision.map(serializeRevisionAssignment) };
     },
+    // 0.94.0: the memorization «إعادة» (the next assignment = this session's range).
+    repeatMemorization: async (sessionId: string, userId: string, body: unknown) => {
+      const out = await getService().repeatMemorization(sessionId, userId, { studentIds: obj(body).studentIds });
+      return { sessionId: out.sessionId, assignments: out.assignments.map(serializeMemorizationAssignment) };
+    },
+    // 0.93.0: the Teacher's revision repeat marks (Module 28's response shape).
+    markRevisionRepeat: async (sessionId: string, userId: string, body: unknown) => serializeRevisionRepeats(await getService().markRevisionRepeat(sessionId, userId, { studentIds: obj(body).studentIds })),
+    unmarkRevisionRepeat: async (sessionId: string, userId: string, body: unknown) => serializeRevisionRepeats(await getService().unmarkRevisionRepeat(sessionId, userId, { studentIds: obj(body).studentIds })),
     groupIdOfSession: (sessionId: string) => getService().findGroupIdOfSession(sessionId),
   };
 }

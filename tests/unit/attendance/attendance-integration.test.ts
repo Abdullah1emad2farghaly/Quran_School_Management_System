@@ -32,15 +32,17 @@ describe('Attendance over the real Smart Guard, sessions and group assignments',
     expect([...t.attendanceRepo.rows.values()].map((r) => `${r.subjectId}:${r.status}`).sort()).toEqual([`${s1.id}:PRESENT`, `${s2.id}:ABSENT`].sort());
   });
 
-  it('refuses what Smart Guard refuses, writing nothing: far, inaccurate, no GPS, outside the window', async () => {
-    const { t, teacher, s1, sessionId } = await setup();
+  it('0.94.0: recording STUDENTS needs no GPS (none, far or inaccurate is ignored) but keeps the time window; the Teacher\'s own check-in still needs GPS', async () => {
+    const { t, teacher, s1, s2, sessionId } = await setup();
     const rec = [{ studentId: s1.id, status: 'PRESENT' }];
-    await expect(t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: { ...GPS, latitude: 30.0444 + 0.00046 }, records: rec })).rejects.toMatchObject({ code: 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE' });
-    await expect(t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: { ...GPS, accuracyMeters: 25 }, records: rec })).rejects.toMatchObject({ code: 'SMART_GUARD_GPS_ACCURACY_TOO_LOW' });
-    await expect(t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: undefined, records: rec })).rejects.toMatchObject({ code: 'SMART_GUARD_GPS_REQUIRED' });
+    expect((await t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: undefined, records: rec })).results[0]!.outcome).toBe('RECORDED');
+    expect((await t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: { ...GPS, latitude: 31 }, records: [{ studentId: s2.id, status: 'ABSENT' }] })).results[0]!.outcome).toBe('RECORDED');
+    await expect(t.attendance.checkInTeacher(sessionId, teacher.userId, { gps: undefined })).rejects.toMatchObject({ code: 'SMART_GUARD_GPS_REQUIRED' });
+    await expect(t.attendance.checkInTeacher(sessionId, teacher.userId, { gps: { ...GPS, latitude: 30.0444 + 0.00046 } })).rejects.toMatchObject({ code: 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE' });
+    await expect(t.attendance.checkInTeacher(sessionId, teacher.userId, { gps: { ...GPS, accuracyMeters: 25 } })).rejects.toMatchObject({ code: 'SMART_GUARD_GPS_ACCURACY_TOO_LOW' });
     t.sessionClock.set(new Date('2026-11-02T17:30:01Z'));
-    await expect(t.attendance.recordStudentAttendance(sessionId, teacher.userId, { gps: GPS, records: rec })).rejects.toMatchObject({ code: 'SMART_GUARD_OUTSIDE_SESSION_WINDOW' });
-    expect(t.attendanceRepo.rows.size).toBe(0);
+    await expect(t.attendance.recordStudentAttendance(sessionId, teacher.userId, { records: rec } as never)).rejects.toMatchObject({ code: 'SMART_GUARD_OUTSIDE_SESSION_WINDOW' });
+    expect(t.attendanceRepo.rows.size).toBe(2);
   });
 
   it('a student who is not assigned to the group rejects the whole batch', async () => {

@@ -20,4 +20,4 @@ export { SequelizeGroupRepository } from '../infrastructure/persistence/sequeliz
 export { createGroupRouter, GROUP_LIST_SPEC, TEACHER_GROUPS_SPEC, OWN_GROUPS_SPEC, GROUP_STUDENTS_SPEC, type GroupRouterDeps } from '../presentation/http/group-routes';
 export { groupApiDoc } from '../presentation/http/group.openapi';
 export { teachingStints, clipStint, type TeachingEvent, type TeachingStint } from '../domain/services/teaching-stints';
-export { GROUP_SESSION_STATES, type GroupSessionState, type GroupSessionStateLookup } from '../application/ports/group-session-state';
+export { GROUP_SESSION_STATES, type GroupSessionState, type GroupSessionStateLookup, type GroupCurrentSurah, type GroupCurrentSurahLookup } from '../application/ports/group-session-state';

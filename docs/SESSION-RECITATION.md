@@ -23,3 +23,12 @@ Owner decision of 2026-12-14: to make the Teacher's work easier, ONE endpoint re
 - **Result.** `segments` are in READING order (surahs descending going BACKWARD); `first` / `last` / `end` are the first and last ayah READ; totals add up per segment (a page shared by two surahs counts in each). Past الفاتحة: `QURAN_RANGE_EXCEEDS_QURAN`.
 - **Who decides the direction.** The GROUP's progression (Module 20) for every memorization and revision range (Modules 27, 28, 42); a `direction` sent with a range is ignored. Revision PAGES / QUARTERS start at the first ayah of the page / quarter in both directions; `{ fromSurah, toSurah }` keeps its own order.
 - **History.** Stored ranges are snapshots: assignments and records saved before 0.89.0 keep the ayahs they were calculated with (Master Specification §42). Comparing a record with its assignment compares the ayahs, whatever their order.
+
+## Revision repeat marks (0.93.0, owner decision of 2026-12-20)
+- `POST /recitation/sessions/{id}/revision-repeats` and `POST /recitation/sessions/{id}/revision-repeats/cancel`: the session's Teacher marks / withdraws, while the session is IN_PROGRESS, that the REVISION assignment of this session must be repeated (GROUP mode: the whole group, no body; INDIVIDUAL: `{ "studentIds": [...] }`). Revision only, so the route passes `revision.assignment.manage` only; Module 28's `markRepeat` / `unmarkRepeat` apply their rules unchanged (syllabus required, something assigned, the window). Answer: `{ sessionId, repeats: [{ studentId, markedBy, markedAt }] }`.
+- They are on this module because the session-level endpoints of Modules 27 / 28 were moved here in 0.85.0.
+- `GET /recitation/sessions/{id}` now also returns `revision.syllabi` (the active syllabi) and `revision.repeats`; revision assignments carry `origin` (MANUAL / SYLLABUS / SYLLABUS_REPEAT) and `syllabusId`. A revision range may have several parts (`{ "parts": [...] }`). While a syllabus is active, a revision assignment in `POST .../assignments` is refused with 422 `REVISION_SYLLABUS_ACTIVE`. See `docs/REVISION.md` (0.93.0).
+
+## 0.94.0 (owner decisions of 2026-12-21)
+- `POST /recitation/sessions/{id}/memorization-repeats`: the memorization «إعادة» (`memorization.assignment.manage` only; Module 27 `repeatAssignment`). Answer `{ sessionId, assignments: [MemorizationAssignment] }` with `origin = REPEAT`. See `docs/MEMORIZATION.md` (0.94.0).
+- `POST .../records` no longer needs a GPS reading (any `gps` sent is ignored); the time window and the session's Teacher are unchanged.

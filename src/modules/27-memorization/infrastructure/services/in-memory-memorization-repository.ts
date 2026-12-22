@@ -43,6 +43,10 @@ export class InMemoryMemorizationRepository implements MemorizationRepository {
   async listActiveAssignmentsOfGroup(groupId: string, _tx?: TransactionContext) {
     return [...this.assignments.values()].filter((a) => a.groupId === groupId && a.status === 'ACTIVE').map((a) => MemorizationAssignment.rehydrate({ ...a }));
   }
+  async listActiveGroupAssignmentsOfGroups(groupIds: readonly string[], _tx?: TransactionContext) {
+    const wanted = new Set(groupIds);
+    return [...this.assignments.values()].filter((a) => wanted.has(a.groupId) && a.status === 'ACTIVE' && a.studentId === null).map((a) => MemorizationAssignment.rehydrate({ ...a }));
+  }
   async fulfilledBefore(assignmentIds: readonly string[], before: Date, _tx?: TransactionContext): Promise<Set<string>> {
     const wanted = new Set(assignmentIds);
     const out = new Set<string>();

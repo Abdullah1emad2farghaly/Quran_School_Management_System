@@ -15,7 +15,7 @@ const revisionRange = { unit: 'AYAHS', surah: 2, start: 1, amount: 5 };
 const GPS = { latitude: 30.0444, longitude: 31.2357, accuracyMeters: 8 };
 const rangeResult = { request: { ...memorizationRange, direction: 'FORWARD' }, first: { surah: 2, ayah: 1 }, last: { surah: 2, ayah: 5 }, segments: [{ surah: 2, firstAyah: 1, lastAyah: 5 }], ayahCount: 5 };
 const assignment = (id: string) => ({
-  id, schoolId: SCHOOL_ID, groupId: GROUP_ID, studentId: null, definedInSessionId: SESSION_ID, definedByUserId: USER_ID, range: rangeResult, status: 'ACTIVE', createdAt: WHEN, updatedAt: WHEN,
+  id, schoolId: SCHOOL_ID, groupId: GROUP_ID, studentId: null, definedInSessionId: SESSION_ID, definedByUserId: USER_ID, range: rangeResult, status: 'ACTIVE', origin: 'MANUAL', createdAt: WHEN, updatedAt: WHEN,
 });
 const record = (id: string) => ({
   id, sessionId: SESSION_ID, schoolId: SCHOOL_ID, groupId: GROUP_ID, studentId: STUDENT_ID, assignmentId: null, range: rangeResult, matchesAssignment: null, recordedBy: USER_ID,
@@ -25,9 +25,9 @@ const record = (id: string) => ({
 const GPS_DOC = s.object(
   { latitude: s.number({ example: 30.0444 }), longitude: s.number({ example: 31.2357 }), accuracyMeters: s.number({ example: 8 }) },
   [],
-  { description: 'ONE GPS reading for the whole request, REQUIRED by Smart Guard for each part exactly as before (400 SMART_GUARD_GPS_REQUIRED / SMART_GUARD_GPS_INVALID; within 50 m of the school, accuracy 20 m or better).' },
+  { description: '0.94.0 (owner decision of 2026-12-21): OPTIONAL and IGNORED. No GPS is needed: only the Teacher\'s own check-in (attendance) needs GPS. Smart Guard still checks the Teacher of the session and the time window.' },
 );
-const freeRange = s.object({}, [], { description: 'The range, EXACTLY as the owning module accepts it: Module 27 `{ start: { surah, ayah? }, unit, amount }` for memorization; Module 28 `{ unit, surah?, start, amount }` or `{ fromSurah, toSurah }` for revision. 0.89.0: NO direction is needed: the group\'s progression is used (a sent `direction` is ignored); BACKWARD = the order of the surahs, each surah read forward (e.g. البقرة 280 + 10 ayahs = البقرة 280-286 then الفاتحة 1-3). Validated by Modules 22 / 27 / 28.' });
+const freeRange = s.object({}, [], { description: 'The range, EXACTLY as the owning module accepts it: Module 27 `{ start: { surah, ayah? }, unit, amount }` for memorization; Module 28 `{ unit, surah?, start, amount }`, `{ fromSurah, toSurah }` or (0.93.0) several parts `{ parts: [ ... ] }` (e.g. سورة فاطر + من الجمعة إلى التحريم) for revision. 0.89.0: NO direction is needed: the group\'s progression is used (a sent `direction` is ignored); BACKWARD = the order of the surahs, each surah read forward (e.g. البقرة 280 + 10 ayahs = البقرة 280-286 then الفاتحة 1-3). Validated by Modules 22 / 27 / 28.' });
 const recordItem = s.object({ studentId: s.uuid({ example: STUDENT_ID }), range: freeRange }, ['studentId', 'range']);
 const assignmentItem = s.object({ studentId: s.uuid({ nullable: true, example: STUDENT_ID, description: 'Required for an INDIVIDUAL group; absent for a GROUP-mode group (one shared assignment).' }), range: freeRange }, ['range']);
 
@@ -51,9 +51,19 @@ const NOT_ALLOWED: ErrorDoc = {
 const notFound: ErrorDoc = { status: 404, codes: ['CLASS_SESSION_NOT_FOUND'], description: 'The session does not exist.' };
 const RANGE_400 = ['QURAN_RANGE_UNIT_INVALID', 'QURAN_RANGE_DIRECTION_INVALID', 'QURAN_RANGE_AMOUNT_INVALID', 'QURAN_RANGE_START_INVALID'];
 const MEMORIZATION_400 = ['MEMORIZATION_RANGE_REQUIRED', 'MEMORIZATION_STUDENT_REQUIRED'];
-const REVISION_400 = ['REVISION_RANGE_REQUIRED', 'REVISION_RANGE_FORM_INVALID', 'REVISION_UNIT_NOT_SUPPORTED', 'REVISION_SURAH_REQUIRED', 'REVISION_SURAH_NOT_ALLOWED', 'REVISION_STUDENT_REQUIRED'];
+const REVISION_400 = ['REVISION_RANGE_REQUIRED', 'REVISION_RANGE_FORM_INVALID', 'REVISION_UNIT_NOT_SUPPORTED', 'REVISION_SURAH_REQUIRED', 'REVISION_SURAH_NOT_ALLOWED', 'REVISION_STUDENT_REQUIRED', 'REVISION_RANGE_PARTS_INVALID', 'REVISION_RANGE_PARTS_OVERLAP'];
 
 const op = (o: OperationDoc): OperationDoc => o;
+/** 0.93.0: the revision-only repeat actions pass ONE permission (revision.assignment.manage). */
+const repeatAuth: AuthorizationDoc = {
+  authentication: 'required',
+  roles: ['TEACHER'],
+  scope: 'The ACTIVE group of the session the caller teaches.',
+  enforcement: 'Authorization Engine permission revision.assignment.manage with the MANAGEMENT/GROUP scope resolver (Module 20; the group is loaded server-side), then Module 28 requires the Teacher assigned to the session (its own rules unchanged). A School Manager has NO permission.',
+  permissionId: RevisionPermissions.MANAGE_ASSIGNMENT,
+  decision: 'APPROVED',
+  reference: REFERENCE,
+};
 
 /** OpenAPI contract of `/recitation` (`recitation-routes.ts`). Module 42: Session Recitation. */
 export const recitationApiDoc: ModuleApiDoc = {
@@ -90,7 +100,7 @@ export const recitationApiDoc: ModuleApiDoc = {
         example: {
           sessionId: SESSION_ID,
           memorization: { sessionId: SESSION_ID, scheduled: [], defined: [assignment('e1a4b7c2-5d38-4f90-8a16-3c9d0b2e7f55')], records: [record('c8e2a7d4-1f95-4b36-a0c3-7d5e9b2f4a61')] },
-          revision: { sessionId: SESSION_ID, scheduled: [], defined: [], records: [] },
+          revision: { sessionId: SESSION_ID, scheduled: [], defined: [], records: [], syllabi: [], repeats: [] },
         },
       },
       errors: [NOT_ALLOWED, notFound],
@@ -116,18 +126,18 @@ export const recitationApiDoc: ModuleApiDoc = {
         { status: 409, codes: ['MEMORIZATION_ASSIGNMENT_ALREADY_DEFINED', 'REVISION_ASSIGNMENT_ALREADY_DEFINED'], description: 'An active assignment already exists from this session for the same student or group.' },
         {
           status: 422,
-          codes: ['MEMORIZATION_ASSIGNMENT_WINDOW_CLOSED', 'MEMORIZATION_GROUP_ASSIGNMENT_NO_STUDENT', 'MEMORIZATION_STUDENT_NOT_IN_GROUP', 'MEMORIZATION_REPEAT_REQUIRED', 'REVISION_ASSIGNMENT_WINDOW_CLOSED', 'REVISION_GROUP_ASSIGNMENT_NO_STUDENT', 'REVISION_STUDENT_NOT_IN_GROUP', 'REVISION_REPEAT_REQUIRED', 'QURAN_RANGE_EXCEEDS_QURAN'],
-          description: 'The session is not in progress, a collective group cannot have a per-student assignment, the student is not in the group, the entire original assignment must be repeated, or the range goes past the Quran.',
+          codes: ['MEMORIZATION_ASSIGNMENT_WINDOW_CLOSED', 'MEMORIZATION_GROUP_ASSIGNMENT_NO_STUDENT', 'MEMORIZATION_STUDENT_NOT_IN_GROUP', 'MEMORIZATION_REPEAT_REQUIRED', 'REVISION_ASSIGNMENT_WINDOW_CLOSED', 'REVISION_GROUP_ASSIGNMENT_NO_STUDENT', 'REVISION_STUDENT_NOT_IN_GROUP', 'REVISION_REPEAT_REQUIRED', 'REVISION_SYLLABUS_ACTIVE', 'QURAN_RANGE_EXCEEDS_QURAN'],
+          description: 'The session is not in progress, a collective group cannot have a per-student assignment, the student is not in the group, the entire original assignment must be repeated, (0.93.0) a revision syllabus is active for the group / student (the revision assignment then comes from the syllabus; the Teacher may mark a repeat with `POST /revision/sessions/{id}/repeats`), or the range goes past the Quran.',
         },
       ],
     }),
     op({
       method: 'post', path: '/sessions/:id/records', operationId: 'recordRecitation', summary: 'Record students\' memorization and revision (assigned Teacher)',
-      description: 'The Teacher assigned to the session records, with ONE GPS reading, the memorization and/or the revision of several students (at least one part). Each part is Module 27\'s / 28\'s own atomic batch with exactly the same rules (Smart Guard: ownership, from 15 minutes before the start through the scheduled end, within 50 m of the school, accuracy 20 m or better; `matchesAssignment` computed from the ranges; overlapping ranges allowed). The WHOLE request is saved or nothing: a refusal of either part rejects both.',
-      authorization: auth(`${MemorizationPermissions.RECORD} + ${RevisionPermissions.RECORD}`, ['TEACHER'], 'The ACTIVE group of the session the caller teaches; plus Smart Guard.', ' Smart Guard (Module 25) checks ownership, the time window, GPS distance and accuracy. A School Manager has NO permission to record.'),
+      description: 'The Teacher assigned to the session records (0.94.0: no GPS) the memorization and/or the revision of several students (at least one part). Each part is Module 27\'s / 28\'s own atomic batch with exactly the same rules (Smart Guard: ownership, from 15 minutes before the start through the scheduled end, within 50 m of the school, accuracy 20 m or better; `matchesAssignment` computed from the ranges; overlapping ranges allowed). The WHOLE request is saved or nothing: a refusal of either part rejects both.',
+      authorization: auth(`${MemorizationPermissions.RECORD} + ${RevisionPermissions.RECORD}`, ['TEACHER'], 'The ACTIVE group of the session the caller teaches; plus Smart Guard.', ' Smart Guard (Module 25) checks ownership and the time window (0.94.0: no GPS). A School Manager has NO permission to record.'),
       pathParams: sessionParam,
       request: {
-        description: 'The GPS reading, the memorization records and/or the revision records.',
+        description: 'The memorization records and/or the revision records.',
         schema: s.object({ gps: GPS_DOC, memorization: s.array(recordItem, { description: 'Absent or empty: no memorization in this request.' }), revision: s.array(recordItem, { description: 'Absent or empty: no revision in this request.' }) }, []),
         examples: {
           both: { summary: 'One student, memorization and revision', value: { gps: GPS, memorization: [{ studentId: STUDENT_ID, range: memorizationRange }], revision: [{ studentId: STUDENT_ID, range: revisionRange }] } },
@@ -141,16 +151,77 @@ export const recitationApiDoc: ModuleApiDoc = {
       errors: [
         {
           status: 400,
-          codes: ['RECITATION_NOTHING_TO_SAVE', 'SMART_GUARD_GPS_REQUIRED', 'SMART_GUARD_GPS_INVALID', 'MEMORIZATION_RECORDS_REQUIRED', 'MEMORIZATION_TOO_MANY_RECORDS', 'MEMORIZATION_INVALID_RECORD', ...MEMORIZATION_400, 'REVISION_RECORDS_REQUIRED', 'REVISION_TOO_MANY_RECORDS', 'REVISION_INVALID_RECORD', ...REVISION_400, ...RANGE_400],
-          description: 'Nothing was sent, the GPS reading is missing or invalid, or a part is invalid (its own module\'s error).',
+          codes: ['RECITATION_NOTHING_TO_SAVE', 'MEMORIZATION_RECORDS_REQUIRED', 'MEMORIZATION_TOO_MANY_RECORDS', 'MEMORIZATION_INVALID_RECORD', ...MEMORIZATION_400, 'REVISION_RECORDS_REQUIRED', 'REVISION_TOO_MANY_RECORDS', 'REVISION_INVALID_RECORD', ...REVISION_400, ...RANGE_400],
+          description: 'Nothing was sent, or a part is invalid (its own module\'s error).',
         },
         NOT_ALLOWED,
         notFound,
         {
           status: 422,
-          codes: ['SMART_GUARD_OUTSIDE_SESSION_WINDOW', 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE', 'SMART_GUARD_GPS_ACCURACY_TOO_LOW', 'SMART_GUARD_SESSION_CANCELLED', 'SMART_GUARD_SCHOOL_NOT_ACTIVE', 'MEMORIZATION_SESSION_CANCELLED', 'MEMORIZATION_STUDENT_NOT_IN_GROUP', 'MEMORIZATION_RECORD_CONFLICTS_WITH_NEXT_ASSIGNMENT', 'REVISION_SESSION_CANCELLED', 'REVISION_STUDENT_NOT_IN_GROUP', 'REVISION_RECORD_CONFLICTS_WITH_NEXT_ASSIGNMENT', 'QURAN_RANGE_EXCEEDS_QURAN'],
+          codes: ['SMART_GUARD_OUTSIDE_SESSION_WINDOW', 'SMART_GUARD_SESSION_CANCELLED', 'SMART_GUARD_SCHOOL_NOT_ACTIVE', 'MEMORIZATION_SESSION_CANCELLED', 'MEMORIZATION_STUDENT_NOT_IN_GROUP', 'MEMORIZATION_RECORD_CONFLICTS_WITH_NEXT_ASSIGNMENT', 'REVISION_SESSION_CANCELLED', 'REVISION_STUDENT_NOT_IN_GROUP', 'REVISION_RECORD_CONFLICTS_WITH_NEXT_ASSIGNMENT', 'QURAN_RANGE_EXCEEDS_QURAN'],
           description: 'Smart Guard refused the action, the session is cancelled, a student is not in the group, or a record would leave a different next assignment for a student who did not fulfil theirs.',
         },
+      ],
+    }),
+    // 0.94.0 (owner decision of 2026-12-21): the memorization «إعادة» (memorization only; Module 27's rules and errors).
+    op({
+      method: 'post', path: '/sessions/:id/memorization-repeats', operationId: 'repeatMemorization', summary: 'Memorization «إعادة» (assigned Teacher, during the session)',
+      description: 'The Teacher assigned to the session presses «إعادة» while the session is IN_PROGRESS: the next session\'s MEMORIZATION assignment becomes the SAME range as this session\'s own (scheduled) assignment, at once (the whole group in GROUP mode, no `studentIds`; the given students of an INDIVIDUAL group). Each is an ordinary assignment with `origin = REPEAT` (the Parents are told as for any assignment; the reports show «إعادة»); while the session lasts it can be modified or cancelled like any assignment. Refused when nothing was assigned for this session (422 MEMORIZATION_REPEAT_NOTHING_SCHEDULED) or when the next assignment of that subject was already defined in this session (409 MEMORIZATION_ASSIGNMENT_ALREADY_DEFINED: cancel it first). All or nothing. Revision is not touched (revision repeats: `revision-repeats`).',
+      authorization: { ...repeatAuth, enforcement: 'Authorization Engine permission memorization.assignment.manage with the MANAGEMENT/GROUP scope resolver (Module 20; the group is loaded server-side), then Module 27 requires the Teacher assigned to the session. A School Manager has NO permission.', permissionId: MemorizationPermissions.MANAGE_ASSIGNMENT },
+      pathParams: sessionParam,
+      request: {
+        description: 'Whose repeat.',
+        schema: s.object({ studentIds: s.array(s.uuid(), { description: 'INDIVIDUAL group only (at least one, at most 200): the students. Absent or empty for a GROUP-mode group.' }) }, []),
+        examples: { group: { summary: 'Collective group: the whole group', value: {} }, individual: { summary: 'Individual group: one student', value: { studentIds: [STUDENT_ID] } } },
+      },
+      success: {
+        status: 200, description: 'The new assignments of the next session (origin REPEAT).',
+        data: s.object({ sessionId: s.uuid(), assignments: s.array(ref('MemorizationAssignment')) }, ['sessionId', 'assignments']),
+        example: { sessionId: SESSION_ID, assignments: [{ ...assignment('e1a4b7c2-5d38-4f90-8a16-3c9d0b2e7f55'), origin: 'REPEAT' }] },
+      },
+      errors: [
+        { status: 400, codes: ['MEMORIZATION_STUDENT_IDS_INVALID', 'MEMORIZATION_STUDENT_REQUIRED'], description: 'The student list is not valid, or an INDIVIDUAL group needs at least one student.' },
+        NOT_ALLOWED,
+        notFound,
+        { status: 409, codes: ['MEMORIZATION_ASSIGNMENT_ALREADY_DEFINED'], description: 'The next assignment of that subject was already defined in this session (cancel it first).' },
+        { status: 422, codes: ['MEMORIZATION_ASSIGNMENT_WINDOW_CLOSED', 'MEMORIZATION_GROUP_ASSIGNMENT_NO_STUDENT', 'MEMORIZATION_STUDENT_NOT_IN_GROUP', 'MEMORIZATION_REPEAT_NOTHING_SCHEDULED'], description: 'The session is not in progress, a collective group takes no students, a student is not in the group, or nothing was assigned for this session (`details.studentIds`).' },
+      ],
+    }),
+    // 0.93.0 (owner decision of 2026-12-20): the Teacher's revision REPEAT marks (revision only; Module 28's rules and errors).
+    op({
+      method: 'post', path: '/sessions/:id/revision-repeats', operationId: 'markRevisionRepeat', summary: 'Mark a revision repeat (assigned Teacher, during the session)',
+      description: 'The Teacher assigned to the session marks, while the session is IN_PROGRESS, that the REVISION assignment of this session must be repeated: the whole group (GROUP mode: no `studentIds`) or the given students (INDIVIDUAL group). Only where a revision syllabus is active (`revision.syllabi` of the session read; otherwise the Teacher defines the next assignment) and only when something was assigned for this session. When the session is COMPLETED, Module 28 then gives the SAME assignment again (origin SYLLABUS_REPEAT, shown as «إعادة» in the reports) and the syllabus does not move. Marking again changes nothing; the Teacher may withdraw the mark until the session ends. Revision only: memorization is not touched.',
+      authorization: repeatAuth,
+      pathParams: sessionParam,
+      request: {
+        description: 'Whose repeat.',
+        schema: s.object({ studentIds: s.array(s.uuid(), { description: 'INDIVIDUAL group only (at least one, at most 200): the students. Absent or empty for a GROUP-mode group.' }) }, []),
+        examples: { group: { summary: 'Collective group: the whole group', value: {} }, individual: { summary: 'Individual group: one student', value: { studentIds: [STUDENT_ID] } } },
+      },
+      success: { status: 200, description: 'The revision repeats of the session after the change.', data: ref('RevisionSessionRepeats'), example: { sessionId: SESSION_ID, repeats: [{ studentId: null, markedBy: USER_ID, markedAt: WHEN }] } },
+      errors: [
+        { status: 400, codes: ['REVISION_STUDENT_IDS_INVALID', 'REVISION_STUDENT_REQUIRED'], description: 'The student list is not valid, or an INDIVIDUAL group needs at least one student.' },
+        NOT_ALLOWED,
+        notFound,
+        {
+          status: 422,
+          codes: ['REVISION_ASSIGNMENT_WINDOW_CLOSED', 'REVISION_GROUP_ASSIGNMENT_NO_STUDENT', 'REVISION_STUDENT_NOT_IN_GROUP', 'REVISION_REPEAT_NO_SYLLABUS', 'REVISION_REPEAT_NOTHING_SCHEDULED'],
+          description: 'The session is not in progress, a collective group takes no students, a student is not in the group, no revision syllabus is active for the group / student (`details.studentIds`), or no revision was assigned for this session.',
+        },
+      ],
+    }),
+    op({
+      method: 'post', path: '/sessions/:id/revision-repeats/cancel', operationId: 'cancelRevisionRepeat', summary: 'Withdraw a revision repeat (assigned Teacher, during the session)',
+      description: 'The Teacher assigned to the session withdraws revision repeat marks while the session is IN_PROGRESS (kept as CANCELLED; nothing is deleted). Withdrawing a mark that does not exist changes nothing.',
+      authorization: repeatAuth,
+      pathParams: sessionParam,
+      request: { description: 'Whose repeat.', schema: s.object({ studentIds: s.array(s.uuid(), { description: 'INDIVIDUAL group only (at least one). Absent or empty for a GROUP-mode group.' }) }, []), examples: { group: { summary: 'Collective group', value: {} } } },
+      success: { status: 200, description: 'The revision repeats of the session after the change.', data: ref('RevisionSessionRepeats'), example: { sessionId: SESSION_ID, repeats: [] } },
+      errors: [
+        { status: 400, codes: ['REVISION_STUDENT_IDS_INVALID', 'REVISION_STUDENT_REQUIRED'], description: 'The student list is not valid, or an INDIVIDUAL group needs at least one student.' },
+        NOT_ALLOWED,
+        notFound,
+        { status: 422, codes: ['REVISION_ASSIGNMENT_WINDOW_CLOSED', 'REVISION_GROUP_ASSIGNMENT_NO_STUDENT'], description: 'The session is not in progress, or a collective group takes no students.' },
       ],
     }),
   ],

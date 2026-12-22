@@ -1,6 +1,8 @@
 import type { RevisionAssignment } from '../../domain/entities/revision-assignment';
 import type { RevisionRecord } from '../../domain/entities/revision-record';
-import type { AssignmentStatus, RevisionRange } from '../../domain/value-objects/revision-range';
+import type { AssignmentOrigin, AssignmentStatus, RevisionRange, RevisionUnit } from '../../domain/value-objects/revision-range';
+import type { RevisionRepeatMark } from '../../domain/entities/revision-repeat-mark';
+import type { RevisionSyllabus, SyllabusStatus } from '../../domain/entities/revision-syllabus';
 
 export interface AssignmentDto {
   readonly id: string;
@@ -12,6 +14,9 @@ export interface AssignmentDto {
   readonly definedByUserId: string;
   readonly range: RevisionRange;
   readonly status: AssignmentStatus;
+  /** 0.93.0: MANUAL, SYLLABUS or SYLLABUS_REPEAT (shown as «إعادة»). */
+  readonly origin: AssignmentOrigin;
+  readonly syllabusId: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -40,6 +45,49 @@ export interface SessionRevisionDto {
   readonly scheduled: readonly AssignmentDto[];
   readonly defined: readonly AssignmentDto[];
   readonly records: readonly RecordDto[];
+  /** 0.93.0: the ACTIVE revision syllabi that drive this session's group (the shared one of a GROUP-mode group, the students' own in an INDIVIDUAL group). Empty = the Teacher defines the next assignment. */
+  readonly syllabi: readonly SyllabusDto[];
+  /** 0.93.0: the repeats the Teacher has marked in this session (studentId null = the whole GROUP-mode group). */
+  readonly repeats: readonly RepeatMarkDto[];
+}
+
+/** 0.93.0: a revision syllabus (defined by the School Manager): the whole range to revise and the portion given each session, from `position` on. */
+export interface SyllabusDto {
+  readonly id: string;
+  readonly schoolId: string;
+  readonly groupId: string;
+  /** null = the syllabus of a GROUP-mode group (one for the whole group); otherwise the student of an INDIVIDUAL group. */
+  readonly studentId: string | null;
+  readonly range: RevisionRange;
+  readonly unit: RevisionUnit;
+  readonly amount: number;
+  /** How many ayahs of the syllabus (in its order) have already been given; the next portion starts there. Back to 0 after the end. */
+  readonly position: number;
+  readonly totalAyahs: number;
+  /** How many times the whole syllabus was finished and started again. */
+  readonly cycle: number;
+  readonly status: SyllabusStatus;
+  readonly createdBy: string;
+  readonly createdAt: Date;
+  readonly updatedBy: string;
+  readonly updatedAt: Date;
+}
+
+export const toSyllabusDto = (s: RevisionSyllabus): SyllabusDto => ({ ...s.snapshot });
+
+/** 0.93.0: a repeat the Teacher marked in a session (only the ACTIVE marks are listed). */
+export interface RepeatMarkDto {
+  readonly studentId: string | null;
+  readonly markedBy: string;
+  readonly markedAt: Date;
+}
+
+export const toRepeatMarkDto = (m: RevisionRepeatMark): RepeatMarkDto => ({ studentId: m.snapshot.studentId, markedBy: m.snapshot.markedBy, markedAt: m.snapshot.markedAt });
+
+/** 0.93.0: the result of setting a syllabus: CREATED, CHANGED, or UNCHANGED (the same range, unit and amount were sent again). */
+export interface SetSyllabusResultDto {
+  readonly outcome: 'CREATED' | 'CHANGED' | 'UNCHANGED';
+  readonly syllabus: SyllabusDto;
 }
 
 export interface RecordBatchResultDto {

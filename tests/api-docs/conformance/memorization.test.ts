@@ -80,15 +80,12 @@ describe('Module 27 endpoints conform to their OpenAPI documentation (real respo
     const recordUrl = `${MEMORIZATION}/records/${recorded.body.data.results[0].record.id}`;
     api.conforms(await request(app).put(recordUrl).set(tAuth).send({ gps: GPS })); // 400 range missing
     api.conforms(await request(app).put(recordUrl).set(tAuth).send({ gps: GPS, range: OTHER_RANGE, reason: 'a'.repeat(501) })); // 400
-    const noGpsFix = await request(app).put(recordUrl).set(tAuth).send({ range: OTHER_RANGE });
-    expect(noGpsFix.body.error.code).toBe('SMART_GUARD_GPS_REQUIRED');
-    api.conforms(noGpsFix);
     api.conforms(await request(app).put(recordUrl).send({ gps: GPS, range: OTHER_RANGE })); // 401
     api.conforms(await request(app).put(recordUrl).set(mAuth).send({ gps: GPS, range: OTHER_RANGE })); // 403 a School Manager cannot correct
     api.conforms(await request(app).put(recordUrl).set(t2Auth).send({ gps: GPS, range: OTHER_RANGE })); // 403
     api.conforms(await request(app).put(`${MEMORIZATION}/records/${UNKNOWN}`).set(tAuth).send({ gps: GPS, range: OTHER_RANGE })); // 404
     api.conforms(await request(app).put(`${MEMORIZATION}/records/not-a-uuid`).set(tAuth).send({ gps: GPS, range: OTHER_RANGE })); // 400
-    const fixed = api.conforms(await request(app).put(recordUrl).set(tAuth).send({ gps: GPS, range: OTHER_RANGE, reason: 'سبق لسان' }));
+    const fixed = api.conforms(await request(app).put(recordUrl).set(tAuth).send({ range: OTHER_RANGE, reason: 'سبق لسان' })); // 0.94.0: no GPS
     expect(fixed.status).toBe(200);
     expect(fixed.body.data.outcome).toBe('CORRECTED');
     expect(fixed.body.data.record.range.first).toEqual({ surah: 2, ayah: 4 });

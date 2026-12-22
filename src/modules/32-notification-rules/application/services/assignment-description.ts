@@ -30,6 +30,12 @@ export async function spanOf(range: RangeSnapshot, quran: QuranDirectory): Promi
 }
 
 export async function describeRange(range: RangeSnapshot, quran: QuranDirectory): Promise<RangeDescription> {
+  // 0.93.0: a revision range of several parts is told part by part (its first-to-last span would wrongly include everything between the parts), by its exact ayahs.
+  if (range.parts && range.parts.length > 1) {
+    const spans: string[] = [];
+    for (const part of range.parts) spans.push(await spanOf(part, quran));
+    return { shape: 'AYAHS', params: { span: spans.join(' + '), ayahCount: range.ayahCount } };
+  }
   const span = await spanOf(range, quran);
   const base = { span, ayahCount: range.ayahCount };
   if (range.unit === 'SURAHS') {

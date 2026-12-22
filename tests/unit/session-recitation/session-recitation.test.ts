@@ -45,7 +45,7 @@ function world(options: { failRevision?: boolean } = {}) {
     findGroupIdOfSession: async () => 'group-1',
   };
   const revision = {
-    getSessionRevision: async (sessionId: string) => ({ sessionId, scheduled: [], defined: [], records: [] }),
+    getSessionRevision: async (sessionId: string) => ({ sessionId, scheduled: [], defined: [], records: [], syllabi: [], repeats: [] }),
     defineAssignment: async (_sessionId: string, _userId: string, input: { studentId?: unknown; range: unknown }) =>
       unitOfWork.run(async () => {
         if (options.failRevision) throw new Error('REVISION_ASSIGNMENT_ALREADY_DEFINED');

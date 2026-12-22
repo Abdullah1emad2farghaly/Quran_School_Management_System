@@ -24,7 +24,7 @@ describe('only the assigned Teacher records, in one atomic batch, through Smart 
   it('calls Smart Guard ONCE for the whole batch, with the Teacher record and the GPS reading (the 30-minute post-end window is the Smart Guard window itself, no per-call option)', async () => {
     const t = createEvaluationFakes();
     await send(t, memFor(...STUDENTS));
-    expect(t.state.guardCalls).toEqual([{ teacherId: TEACHER.teacherId, sessionId: 'session-1', gps: GPS }]);
+    expect(t.state.guardCalls).toEqual([{ teacherId: TEACHER.teacherId, sessionId: 'session-1', gps: GPS, requireGps: false }]); // 0.94.0: no GPS
   });
 
   it('when Smart Guard refuses, nothing is written, nothing is published and the session is not even locked', async () => {

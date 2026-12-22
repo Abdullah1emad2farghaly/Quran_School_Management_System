@@ -8,6 +8,8 @@ export const at = (iso: string) => new Date(iso);
 export const START = at('2026-12-01T09:00:00.000Z');
 export const END = at('2026-12-01T11:00:00.000Z');
 export const NOW = at('2026-11-20T08:00:00.000Z');
+/** 0.94.0: the default points of one hidden error, one clear error and one prompt. */
+export const DEDUCTIONS = { hiddenError: 0.5, clearError: 1, prompt: 0.25 };
 
 export interface FakeTeacher { id: string; userId: string; schoolIds: string[] }
 export const teacher = (n: number, schoolIds: string[] = [SCHOOL]): FakeTeacher => ({ id: `teacher-${n}`, userId: `user-teacher-${n}`, schoolIds });
@@ -61,7 +63,13 @@ export function createExamFakes() {
     clock,
   });
   const types = () => events.map((e) => e.eventType);
-  const config = (over: Record<string, unknown> = {}) => ({ schoolId: SCHOOL, startAt: START, endAt: END, questionCount: 3, maxScore: 10, groupIds: ['group-1'], examinerTeacherIds: ['teacher-1'], ...over });
+  // 0.94.0: every new exam has error deductions (hidden 0.5, clear 1, prompt 0.25 by default).
+  const config = (over: Record<string, unknown> = {}) => ({ schoolId: SCHOOL, startAt: START, endAt: END, questionCount: 3, maxScore: 10, errorDeductions: DEDUCTIONS, groupIds: ['group-1'], examinerTeacherIds: ['teacher-1'], ...over });
+  /** 0.94.0: turns an exam into one created before 0.94.0 (no deductions: the examiner types the scores). */
+  const makeLegacy = (examId: string) => {
+    const snapshot = repo.exams.get(examId)!;
+    repo.exams.set(examId, { ...snapshot, errorDeductions: null });
+  };
   /** A SCHEDULED exam (default config) ready to start. */
   const scheduled = async (over: Record<string, unknown> = {}) => {
     const exam = await service.createExam(MANAGER, config(over) as never);
@@ -75,5 +83,5 @@ export function createExamFakes() {
     await service.advanceExam(id);
     return id;
   };
-  return { clock, repo, events, state, service, types, addGroup, addTeacher, config, scheduled, started };
+  return { clock, repo, events, state, service, types, addGroup, addTeacher, config, scheduled, started, makeLegacy };
 }

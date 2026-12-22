@@ -68,6 +68,12 @@ const recordExample = (over: Record<string, unknown> = {}): Record<string, unkno
 });
 const batchExample = (outcome = 'RECORDED', record: Record<string, unknown> = recordExample()): Record<string, unknown> => ({ sessionId: SESSION_ID, results: [{ subjectId: record.subjectId, outcome, record }] });
 
+/** 0.94.0: recording students needs no GPS (only the Teacher's own check-in does). */
+const GPS_IGNORED_DOC = s.object(
+  { latitude: s.number({ example: 30.0444 }), longitude: s.number({ example: 31.2357 }), accuracyMeters: s.number({ example: 8 }) },
+  [],
+  { description: '0.94.0 (owner decision of 2026-12-21): OPTIONAL and IGNORED. No GPS is needed: only the Teacher\'s own check-in (attendance) needs GPS. Smart Guard still checks the Teacher of the session and the time window.' },
+);
 const GPS_DOC = s.object(
   { latitude: s.number({ example: 30.0444 }), longitude: s.number({ example: 31.2357 }), accuracyMeters: s.number({ example: 8 }) },
   [],
@@ -97,7 +103,7 @@ const teacherAuth = (permissionId: string, scope: string): AuthorizationDoc => (
   authentication: 'required',
   roles: ['TEACHER'],
   scope,
-  enforcement: 'Authorization Engine permission with the MANAGEMENT/GROUP scope resolver (Module 20; the group is loaded server-side through the session), then Smart Guard (Module 25: ownership of the session, the time window, GPS distance and accuracy, session not cancelled).',
+  enforcement: 'Authorization Engine permission with the MANAGEMENT/GROUP scope resolver (Module 20; the group is loaded server-side through the session), then Smart Guard (Module 25: ownership of the session, the time window, session not cancelled; GPS distance and accuracy ONLY for the Teacher\'s own check-in since 0.94.0).',
   permissionId,
   decision: 'APPROVED',
   reference: REFERENCE,
@@ -120,7 +126,7 @@ export const attendanceApiDoc: ModuleApiDoc = {
   tag: {
     name: 'Attendance',
     description:
-      `PRESENT or ABSENT for each student and for the Teacher of a class session, unique per session and subject. The session\'s Teacher records students in one atomic batch with ONE GPS reading through Smart Guard (at most ${MAX_BATCH_RECORDS} students; only students currently assigned to the group) and checks themself in as PRESENT. Students nobody marks stay UNMARKED: students are never marked automatically. ONE automatic rule exists, for the Teacher only: a Teacher who has not recorded their attendance when the session is COMPLETED, or who cancels the session, is recorded ABSENT by the system (actor role SYSTEM). The School Manager may record or correct at any time without GPS. The first marking needs no reason; CHANGING an existing record is a correction that needs a non-empty reason and is kept in an append-only history. Cancelled sessions accept no attendance. Records are never deleted.`,
+      `PRESENT or ABSENT for each student and for the Teacher of a class session, unique per session and subject. The session\'s Teacher records students in one atomic batch through Smart Guard (0.94.0: NO GPS for students, only for the Teacher\'s own check-in; at most ${MAX_BATCH_RECORDS} students; only students currently assigned to the group) and checks themself in as PRESENT. Students nobody marks stay UNMARKED: students are never marked automatically. ONE automatic rule exists, for the Teacher only: a Teacher who has not recorded their attendance when the session is COMPLETED, or who cancels the session, is recorded ABSENT by the system (actor role SYSTEM). The School Manager may record or correct at any time without GPS. The first marking needs no reason; CHANGING an existing record is a correction that needs a non-empty reason and is kept in an append-only history. Cancelled sessions accept no attendance. Records are never deleted.`,
   },
   schemas: {
     AttendanceRecord: recordSchema,
@@ -157,14 +163,14 @@ export const attendanceApiDoc: ModuleApiDoc = {
     }),
     op({
       method: 'post', path: '/sessions/:id/students', operationId: 'recordStudentAttendance', summary: 'Record students\' attendance (assigned Teacher)',
-      description: 'The Teacher assigned to the session records or corrects the attendance of several students in ONE ATOMIC batch with ONE GPS reading: either every record is accepted or the whole request is rejected. Protected by Smart Guard (ownership of the session, from 15 minutes before the start through the scheduled end inclusive, within 50 m of the school with GPS accuracy of 20 m or better, session not cancelled). Only students currently assigned to the session\'s group can be included, each at most once. A student without a record is created (RECORDED, no reason needed); an existing record with a different status is a correction (CORRECTED, a non-empty `reason` for that student is required, previous value kept in the history); the same status changes nothing (UNCHANGED).',
+      description: 'The Teacher assigned to the session records or corrects the attendance of several students in ONE ATOMIC batch (0.94.0: no GPS): either every record is accepted or the whole request is rejected. Protected by Smart Guard (ownership of the session, from 15 minutes before the start through the scheduled end inclusive, (0.94.0: no GPS), session not cancelled). Only students currently assigned to the session\'s group can be included, each at most once. A student without a record is created (RECORDED, no reason needed); an existing record with a different status is a correction (CORRECTED, a non-empty `reason` for that student is required, previous value kept in the history); the same status changes nothing (UNCHANGED).',
       authorization: teacherAuth(AttendancePermissions.RECORD_STUDENTS, 'The ACTIVE group of the session (loaded server-side through the session) the caller teaches; plus Smart Guard.'),
       pathParams: idParam,
       request: {
-        description: `The GPS reading and 1 to ${MAX_BATCH_RECORDS} student records.`,
+        description: `1 to ${MAX_BATCH_RECORDS} student records.`,
         schema: s.object(
           {
-            gps: GPS_DOC,
+            gps: GPS_IGNORED_DOC,
             records: s.array(s.object({ studentId: s.uuid({ example: STUDENT_ID }), status: statusField, reason: reasonField }, ['studentId', 'status'])),
           },
           ['records'],
@@ -173,10 +179,10 @@ export const attendanceApiDoc: ModuleApiDoc = {
       },
       success: { status: 200, description: 'One result per submitted student, in the order submitted.', data: ref('AttendanceBatchResult'), example: batchExample() },
       errors: [
-        validation400(['SMART_GUARD_GPS_REQUIRED', 'SMART_GUARD_GPS_INVALID']),
+        validation400(),
         NOT_ALLOWED,
         sessionNotFound,
-        business422(['SMART_GUARD_OUTSIDE_SESSION_WINDOW', 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE', 'SMART_GUARD_GPS_ACCURACY_TOO_LOW', 'SMART_GUARD_SESSION_CANCELLED', 'SMART_GUARD_SCHOOL_NOT_ACTIVE', 'ATTENDANCE_SESSION_CANCELLED', 'ATTENDANCE_STUDENT_NOT_IN_GROUP'], 'Smart Guard refused the action (time window, distance, accuracy, cancelled session, school not active), or a submitted student is not currently assigned to the group (`details.studentIds`).'),
+        business422(['SMART_GUARD_OUTSIDE_SESSION_WINDOW', 'SMART_GUARD_SESSION_CANCELLED', 'SMART_GUARD_SCHOOL_NOT_ACTIVE', 'ATTENDANCE_SESSION_CANCELLED', 'ATTENDANCE_STUDENT_NOT_IN_GROUP'], 'Smart Guard refused the action (time window, distance, accuracy, cancelled session, school not active), or a submitted student is not currently assigned to the group (`details.studentIds`).'),
         concurrent,
       ],
     }),

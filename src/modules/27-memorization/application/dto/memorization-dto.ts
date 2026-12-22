@@ -1,6 +1,6 @@
 import type { MemorizationAssignment } from '../../domain/entities/memorization-assignment';
 import type { MemorizationRecord } from '../../domain/entities/memorization-record';
-import type { AssignmentStatus, MemorizationRange } from '../../domain/value-objects/memorization-range';
+import type { AssignmentStatus, MemorizationRange, MemorizationAssignmentOrigin } from '../../domain/value-objects/memorization-range';
 
 export interface AssignmentDto {
   readonly id: string;
@@ -12,6 +12,8 @@ export interface AssignmentDto {
   readonly definedByUserId: string;
   readonly range: MemorizationRange;
   readonly status: AssignmentStatus;
+  /** 0.94.0: MANUAL, or REPEAT (the Teacher pressed «إعادة»; shown as «إعادة» in the reports). */
+  readonly origin: MemorizationAssignmentOrigin;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }

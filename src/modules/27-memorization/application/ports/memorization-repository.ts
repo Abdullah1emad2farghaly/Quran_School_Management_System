@@ -18,6 +18,8 @@ export interface MemorizationRepository {
   listAssignmentsDefinedInSession(sessionId: string, tx?: TransactionContext): Promise<MemorizationAssignment[]>;
   /** ACTIVE assignments of a group (any defining session). */
   listActiveAssignmentsOfGroup(groupId: string, tx?: TransactionContext): Promise<MemorizationAssignment[]>;
+  /** 0.94.0: the ACTIVE shared (GROUP-mode, no student) assignments of these groups, in one read. */
+  listActiveGroupAssignmentsOfGroups(groupIds: readonly string[], tx?: TransactionContext): Promise<MemorizationAssignment[]>;
   /** Of these assignments, the ones that have a fulfilling record (matches = true) in a session that STARTED BEFORE `before`. */
   fulfilledBefore(assignmentIds: readonly string[], before: Date, tx?: TransactionContext): Promise<Set<string>>;
 

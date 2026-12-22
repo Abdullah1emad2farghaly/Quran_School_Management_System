@@ -160,7 +160,7 @@ export class AttendanceService {
    * substitute acts), and the substitute is refused here (0.82.0: the School Manager's assignment is the substitute's attendance).
    */
   async checkInTeacher(sessionId: string, userId: string, input: TeacherCheckInInput): Promise<AttendanceBatchResultDto> {
-    const session = await this.guard(sessionId, userId, input.gps);
+    const session = await this.guard(sessionId, userId, input.gps, true);
     if (session.substituteTeacherId) throw attendanceError('ATTENDANCE_SUBSTITUTE_CHECK_IN_NOT_NEEDED');
     return this.apply(session, { userId, role: 'TEACHER' }, 'TEACHER', [{ subjectId: session.teacherId, status: 'PRESENT', reason: input.reason }], 'NONE');
   }
@@ -368,10 +368,11 @@ export class AttendanceService {
   // ------------------------------------------------------------------------------------------ internals
 
   /** Smart Guard for a protected Teacher action. The Teacher comes from the verified user id; a user who is not a Teacher is refused like any other non-owner. */
-  private async guard(sessionId: string, userId: string, gps: unknown): Promise<ClassSessionDto> {
+  /** 0.94.0 (owner decision of 2026-12-21): GPS is required ONLY for the Teacher's own check-in; recording students needs the time window and ownership only. */
+  private async guard(sessionId: string, userId: string, gps: unknown, requireGps = false): Promise<ClassSessionDto> {
     const teacher = await this.teachers.findByUserId(userId);
     if (!teacher) throw smartGuardError('SMART_GUARD_NOT_SESSION_TEACHER');
-    await this.smartGuard.check({ teacherId: teacher.id, sessionId, gps });
+    await this.smartGuard.check({ teacherId: teacher.id, sessionId, gps, requireGps });
     return this.sessions.getSession(sessionId);
   }
 

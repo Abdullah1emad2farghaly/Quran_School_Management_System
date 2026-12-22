@@ -27,8 +27,13 @@ export interface SmartGuardCheckInput {
   /** The caller's Teacher record id, resolved by the protected module from the verified token (never from the request). */
   readonly teacherId: string;
   readonly sessionId: string;
-  /** The GPS reading sent with the action: `{ latitude, longitude, accuracyMeters }`. Anything else is refused. */
-  readonly gps: unknown;
+  /** The GPS reading sent with the action: `{ latitude, longitude, accuracyMeters }`. Anything else is refused. Ignored when `requireGps` is false. */
+  readonly gps?: unknown;
+  /**
+   * 0.94.0 (owner decision of 2026-12-21: "only the Teacher's own attendance needs GPS"): false = the GPS steps (reading, distance, accuracy) are SKIPPED and any reading sent is
+   * ignored; ownership, the time window, the cancelled session and the ACTIVE school are still checked. Default true (the Teacher's check-in).
+   */
+  readonly requireGps?: boolean;
 }
 
 export interface SmartGuardProtectedActionInput {
@@ -36,7 +41,9 @@ export interface SmartGuardProtectedActionInput {
   readonly teacherId: string;
   /** The school whose official GPS the action is measured against (loaded by the protected module from its own server-side data, never from the request). */
   readonly schoolId: string;
-  readonly gps: unknown;
+  readonly gps?: unknown;
+  /** 0.94.0: false = no GPS step (exam results); the window and the ACTIVE school are still checked. Default true. */
+  readonly requireGps?: boolean;
   /** The action's time window, supplied by the protected module (both ends inclusive). `closesAt: null` means the window has no upper bound. */
   readonly window: { readonly opensAt: Date; readonly closesAt: Date | null };
 }
@@ -62,6 +69,8 @@ export interface SmartGuardAllowance {
  *   distance        <= 50 m from the school's official GPS                      SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE
  *   GPS accuracy    <= 20 m                                                     SMART_GUARD_GPS_ACCURACY_TOO_LOW
  *   business rules  the session is not cancelled; the school is ACTIVE          SMART_GUARD_SESSION_CANCELLED / SMART_GUARD_SCHOOL_NOT_ACTIVE
+ * 0.94.0 (owner decision of 2026-12-21): the GPS steps run ONLY for the Teacher's own check-in (Module 26); every other protected action passes `requireGps: false` and keeps
+ * ownership, the time window and the business rules.
  * No IP, manual-location or postal fallback exists. Not a protection against GPS spoofing: it checks what the phone reports against the specified limits.
  * An unknown session is the NOT_FOUND of Module 24. Session CANCELLATION is NOT a protected action and never calls this (approved decision).
  */
@@ -102,14 +111,17 @@ export class SmartGuard {
       if (now < opensAt.getTime() || (closesAt !== null && now > closesAt.getTime())) {
         throw smartGuardError('SMART_GUARD_OUTSIDE_SESSION_WINDOW', { opensAt: opensAt.toISOString(), closesAt: closesAt === null ? null : closesAt.toISOString() });
       }
-      const gps = readGpsReading(input.gps);
+      const requireGps = input.requireGps !== false;
+      const gps = requireGps ? readGpsReading(input.gps) : undefined;
       const school = await this.schools.findById(input.schoolId);
       if (!school) throw smartGuardError('SMART_GUARD_SCHOOL_NOT_ACTIVE');
-      if (!isWithinSchoolGeofence({ latitude: school.latitude, longitude: school.longitude }, gps)) {
-        throw smartGuardError('SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE', { maxMeters: SCHOOL_GEOFENCE_RADIUS_METERS }, { maxMeters: SCHOOL_GEOFENCE_RADIUS_METERS });
-      }
-      if (gps.accuracyMeters > GPS_MAX_ACCURACY_METERS) {
-        throw smartGuardError('SMART_GUARD_GPS_ACCURACY_TOO_LOW', { maxMeters: GPS_MAX_ACCURACY_METERS }, { maxMeters: GPS_MAX_ACCURACY_METERS });
+      if (gps) {
+        if (!isWithinSchoolGeofence({ latitude: school.latitude, longitude: school.longitude }, gps)) {
+          throw smartGuardError('SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE', { maxMeters: SCHOOL_GEOFENCE_RADIUS_METERS }, { maxMeters: SCHOOL_GEOFENCE_RADIUS_METERS });
+        }
+        if (gps.accuracyMeters > GPS_MAX_ACCURACY_METERS) {
+          throw smartGuardError('SMART_GUARD_GPS_ACCURACY_TOO_LOW', { maxMeters: GPS_MAX_ACCURACY_METERS }, { maxMeters: GPS_MAX_ACCURACY_METERS });
+        }
       }
       if (school.status !== 'ACTIVE') throw smartGuardError('SMART_GUARD_SCHOOL_NOT_ACTIVE');
     } catch (error) {
@@ -131,15 +143,17 @@ export class SmartGuard {
       throw smartGuardError('SMART_GUARD_OUTSIDE_SESSION_WINDOW', { opensAt: window.opensAt.toISOString(), closesAt: window.closesAt.toISOString() });
     }
 
-    // GPS reading (shape only), then distance, then accuracy.
-    const gps = readGpsReading(input.gps);
+    // GPS reading (shape only), then distance, then accuracy. 0.94.0: only when the caller requires GPS (the Teacher's check-in); otherwise skipped and any reading ignored.
+    const gps = input.requireGps === false ? undefined : readGpsReading(input.gps);
     const school = await this.schools.findById(session.schoolId);
     if (!school) throw smartGuardError('SMART_GUARD_SCHOOL_NOT_ACTIVE');
-    if (!isWithinSchoolGeofence({ latitude: school.latitude, longitude: school.longitude }, gps)) {
-      throw smartGuardError('SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE', { maxMeters: SCHOOL_GEOFENCE_RADIUS_METERS }, { maxMeters: SCHOOL_GEOFENCE_RADIUS_METERS });
-    }
-    if (gps.accuracyMeters > GPS_MAX_ACCURACY_METERS) {
-      throw smartGuardError('SMART_GUARD_GPS_ACCURACY_TOO_LOW', { maxMeters: GPS_MAX_ACCURACY_METERS }, { maxMeters: GPS_MAX_ACCURACY_METERS });
+    if (gps) {
+      if (!isWithinSchoolGeofence({ latitude: school.latitude, longitude: school.longitude }, gps)) {
+        throw smartGuardError('SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE', { maxMeters: SCHOOL_GEOFENCE_RADIUS_METERS }, { maxMeters: SCHOOL_GEOFENCE_RADIUS_METERS });
+      }
+      if (gps.accuracyMeters > GPS_MAX_ACCURACY_METERS) {
+        throw smartGuardError('SMART_GUARD_GPS_ACCURACY_TOO_LOW', { maxMeters: GPS_MAX_ACCURACY_METERS }, { maxMeters: GPS_MAX_ACCURACY_METERS });
+      }
     }
 
     // Business rules owned by Smart Guard: nothing else (the protected module owns its own).

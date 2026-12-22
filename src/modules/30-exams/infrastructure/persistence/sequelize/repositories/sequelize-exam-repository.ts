@@ -4,19 +4,23 @@ import { sequelizeTransactionOf } from '../../../../../02-database/public';
 import type { ExamRepository, ExamStudentRow, LockMode, StudentExamOutcomeRow, StudentExamReportQuery, StudentExamReportRow } from '../../../../application/ports/exam-repository';
 import { Exam, type ExaminerAssignment } from '../../../../domain/entities/exam';
 import type { ExamResult, ExamResultSnapshot } from '../../../../domain/entities/exam-result';
-import type { ExamStatus } from '../../../../domain/value-objects/exam-rules';
+import type { ErrorDeductions, ExamStatus } from '../../../../domain/value-objects/exam-rules';
 
 type Queryable = Pick<Sequelize, 'query'>;
 type D = Date | string;
 interface ExamRow {
   id: string; schoolId: string; wholeSchool: number | boolean; status: ExamStatus; startAt: D; endAt: D | null; questionCount: number; maxScore: number | string; createdBy: string; createdAt: D; updatedAt: D;
   scheduledAt: D | null; startedAt: D | null; completedAt: D | null; endedAt: D | null; cancelledAt: D | null; deletedAt: D | null; resultsApprovedAt: D | null; resultsApprovedBy: string | null;
+  hiddenErrorDeduction: number | string | null; clearErrorDeduction: number | string | null; promptDeduction: number | string | null;
 }
 const asDate = (v: D): Date => (v instanceof Date ? v : new Date(v));
 const asDateOrNull = (v: D | null): Date | null => (v === null ? null : asDate(v));
 const EXAM_SELECT = `SELECT id, school_id AS schoolId, whole_school AS wholeSchool, status, start_at AS startAt, end_at AS endAt, question_count AS questionCount, max_score AS maxScore, created_by AS createdBy,
   created_at AS createdAt, updated_at AS updatedAt, scheduled_at AS scheduledAt, started_at AS startedAt, completed_at AS completedAt, ended_at AS endedAt, cancelled_at AS cancelledAt, deleted_at AS deletedAt,
-  results_approved_at AS resultsApprovedAt, results_approved_by AS resultsApprovedBy FROM exams`;
+  results_approved_at AS resultsApprovedAt, results_approved_by AS resultsApprovedBy,
+  hidden_error_deduction AS hiddenErrorDeduction, clear_error_deduction AS clearErrorDeduction, prompt_deduction AS promptDeduction FROM exams`;
+/** 0.94.0: the three error deduction columns (all NULL for an exam created before 0.94.0). */
+const deductionColumns = (d: ErrorDeductions | null | undefined) => ({ hiddenErrorDeduction: d?.hiddenError ?? null, clearErrorDeduction: d?.clearError ?? null, promptDeduction: d?.prompt ?? null });
 const LOCK: Record<LockMode, string> = { UPDATE: ' FOR UPDATE', SHARE: ' LOCK IN SHARE MODE' };
 
 /**
@@ -47,6 +51,8 @@ export class SequelizeExamRepository implements ExamRepository {
         createdBy: r.createdBy, createdAt: asDate(r.createdAt), updatedAt: asDate(r.updatedAt), scheduledAt: asDateOrNull(r.scheduledAt), startedAt: asDateOrNull(r.startedAt), completedAt: asDateOrNull(r.completedAt),
         endedAt: asDateOrNull(r.endedAt), cancelledAt: asDateOrNull(r.cancelledAt), deletedAt: asDateOrNull(r.deletedAt),
         resultsApprovedAt: asDateOrNull(r.resultsApprovedAt ?? null), resultsApprovedBy: r.resultsApprovedBy ?? null,
+        // 0.94.0: the three deductions are stored together (CHECK); NULL = an exam created before 0.94.0.
+        errorDeductions: r.hiddenErrorDeduction == null ? null : { hiddenError: Number(r.hiddenErrorDeduction), clearError: Number(r.clearErrorDeduction), prompt: Number(r.promptDeduction) },
       }),
     );
   }
@@ -55,10 +61,10 @@ export class SequelizeExamRepository implements ExamRepository {
     const s = exam.snapshot;
     await this.db.query(
       `INSERT INTO exams (id, school_id, whole_school, status, start_at, end_at, question_count, max_score, created_by, created_at, updated_at, scheduled_at, started_at, completed_at, ended_at, cancelled_at, deleted_at,
-         results_approved_at, results_approved_by)
+         results_approved_at, results_approved_by, hidden_error_deduction, clear_error_deduction, prompt_deduction)
        VALUES (:id, :schoolId, :wholeSchool, :status, :startAt, :endAt, :questionCount, :maxScore, :createdBy, :createdAt, :updatedAt, :scheduledAt, :startedAt, :completedAt, :endedAt, :cancelledAt, :deletedAt,
-         :resultsApprovedAt, :resultsApprovedBy)`,
-      { replacements: { ...s, wholeSchool: s.wholeSchool ? 1 : 0, resultsApprovedAt: s.resultsApprovedAt ?? null, resultsApprovedBy: s.resultsApprovedBy ?? null }, transaction: this.t(tx) },
+         :resultsApprovedAt, :resultsApprovedBy, :hiddenErrorDeduction, :clearErrorDeduction, :promptDeduction)`,
+      { replacements: { ...s, wholeSchool: s.wholeSchool ? 1 : 0, resultsApprovedAt: s.resultsApprovedAt ?? null, resultsApprovedBy: s.resultsApprovedBy ?? null, ...deductionColumns(s.errorDeductions) }, transaction: this.t(tx) },
     );
     await this.writeChildren(exam, tx);
   }
@@ -78,8 +84,9 @@ export class SequelizeExamRepository implements ExamRepository {
     await this.db.query(
       `UPDATE exams SET whole_school = :wholeSchool, status = :status, start_at = :startAt, end_at = :endAt, question_count = :questionCount, max_score = :maxScore, updated_at = :updatedAt, scheduled_at = :scheduledAt,
          started_at = :startedAt, completed_at = :completedAt, ended_at = :endedAt, cancelled_at = :cancelledAt, deleted_at = :deletedAt,
-         results_approved_at = :resultsApprovedAt, results_approved_by = :resultsApprovedBy WHERE id = :id`,
-      { replacements: { ...s, wholeSchool: s.wholeSchool ? 1 : 0, resultsApprovedAt: s.resultsApprovedAt ?? null, resultsApprovedBy: s.resultsApprovedBy ?? null }, type: QueryTypes.UPDATE, transaction: this.t(tx) },
+         results_approved_at = :resultsApprovedAt, results_approved_by = :resultsApprovedBy,
+         hidden_error_deduction = :hiddenErrorDeduction, clear_error_deduction = :clearErrorDeduction, prompt_deduction = :promptDeduction WHERE id = :id`,
+      { replacements: { ...s, wholeSchool: s.wholeSchool ? 1 : 0, resultsApprovedAt: s.resultsApprovedAt ?? null, resultsApprovedBy: s.resultsApprovedBy ?? null, ...deductionColumns(s.errorDeductions) }, type: QueryTypes.UPDATE, transaction: this.t(tx) },
     );
     await this.db.query('DELETE FROM exam_groups WHERE exam_id = :id', { replacements: { id: s.id }, type: QueryTypes.DELETE, transaction: this.t(tx) });
     await this.writeChildren(exam, tx);

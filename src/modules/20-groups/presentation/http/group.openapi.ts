@@ -58,9 +58,20 @@ const groupWithSessionStateSchema = s.object(
         'OPEN while the group has a class session whose status is OPEN (from 15 minutes before its scheduled start) or IN_PROGRESS (until its scheduled end); CLOSED otherwise (no session now, or it is COMPLETED or CANCELLED). Read from Module 24 at request time.',
       example: 'OPEN',
     }),
+    currentSurah: {
+      ...s.object(
+      { number: s.integer({ minimum: 1, maximum: 114, example: 67 }), name: s.string({ example: 'الملك' }) },
+      ['number', 'name'],
+      {
+        description:
+          '0.94.0: the surah the group is at now: where its newest ACTIVE memorization assignment ends (the last ayah to read). Only for a GROUP-mode (collective) group; null for an INDIVIDUAL group (each student has their own) and for a group with no memorization assignment yet. Read from Module 27 at request time.',
+      },
+      ),
+      nullable: true,
+    },
   },
-  [...(groupSchema.required ?? []), 'sessionState'],
-  { description: 'A group with whether it has a session running now.' },
+  [...(groupSchema.required ?? []), 'sessionState', 'currentSurah'],
+  { description: 'A group with whether it has a session running now and (0.94.0) its current surah.' },
 );
 const parentGroupSchema = s.object({ id: s.uuid(), schoolId: s.uuid(), name: s.string({ example: 'حلقة الفجر' }), teacherName: s.string({ nullable: true, example: 'خالد أحمد حسن' }) }, ['id', 'schoolId', 'name', 'teacherName'], {
   description: 'What the PARENT of a student in the group receives: the name and the Teacher\'s name only.',
@@ -107,7 +118,7 @@ const historySchema = s.object(
 const groupExample = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: GROUP_ID, schoolId: SCHOOL_ID, organizationId: ORG_ID, name: 'حلقة الفجر', teacher: { id: TEACHER_ID, name: 'خالد أحمد حسن' }, learningMode: 'GROUP', progression: 'FORWARD', startingSurah: 78, status: 'ACTIVE', studentsCount: 18, createdAt: WHEN, updatedAt: WHEN, ...over,
 });
-const groupReadExample = (over: Record<string, unknown> = {}): Record<string, unknown> => groupExample({ sessionState: 'OPEN', ...over });
+const groupReadExample = (over: Record<string, unknown> = {}): Record<string, unknown> => groupExample({ sessionState: 'OPEN', currentSurah: { number: 67, name: 'الملك' }, ...over });
 const studentRowExample = { studentId: STUDENT_ID, fullName: 'عمر أحمد محمد', status: 'ACTIVE', assignedAt: WHEN };
 
 const groupIdParam = { id: { description: 'The group id.', example: GROUP_ID, schema: s.uuid() } };

@@ -11,10 +11,20 @@ const world = () => {
   return t;
 };
 type World = ReturnType<typeof world>;
-/** 0.83.0: the counters are required; by default one all-zero entry per submitted score. */
-const zeroErrors = (scores: unknown) => (Array.isArray(scores) ? scores.map(() => ({ hiddenErrors: 0, clearErrors: 0, prompts: 0 })) : []);
+/**
+ * 0.94.0: the scores are computed from the counters with the default deductions (hidden 0.5, clear 1, prompt 0.25, maximum 10). By default the helper sends the counters that
+ * give the wanted scores (so `[8, 9.5]` = 2 clear errors, then 1 hidden error); a score that cannot be reached that way gets all-zero counters.
+ */
+const errorsFor = (score: unknown, max = 10) => {
+  const lost = typeof score === 'number' ? max - score : -1;
+  if (!(lost >= 0) || Math.round(lost * 4) !== lost * 4) return { hiddenErrors: 0, clearErrors: 0, prompts: 0 };
+  const clearErrors = Math.floor(lost);
+  const hiddenErrors = Math.floor((lost - clearErrors) / 0.5);
+  return { hiddenErrors, clearErrors, prompts: Math.round((lost - clearErrors - hiddenErrors * 0.5) / 0.25) };
+};
+const countersOf = (scores: unknown) => (Array.isArray(scores) ? scores.map((x) => errorsFor(x)) : []);
 const submit = (t: World, examId: string, studentId: string, scores: unknown = [8, 9, 10], over: { userId?: string; gps?: unknown; errors?: unknown } = {}) =>
-  t.service.submitResult(examId, over.userId ?? 'user-teacher-1', { studentId, scores, errors: 'errors' in over ? over.errors : zeroErrors(scores), gps: 'gps' in over ? over.gps : GPS });
+  t.service.submitResult(examId, over.userId ?? 'user-teacher-1', { studentId, scores, errors: 'errors' in over ? over.errors : countersOf(scores), gps: 'gps' in over ? over.gps : GPS });
 const afterStart = (t: World, ms = 1000) => t.clock.set(new Date(START.getTime() + ms));
 
 describe('creating and scheduling (approved decision A)', () => {
@@ -289,9 +299,10 @@ describe('recording results (approved decisions D, E, F, G, J)', () => {
     expect(t.events[0]!.payload).toMatchObject({ studentId: 's1', scores: [8, 9.5, 7, 10, 6.25], total: 40.75, maxTotal: 50 });
   });
 
-  it('each score is 0 <= score <= maximum and is rounded to two decimals; one numeric score per question is required', async () => {
+  it('an exam created before 0.94.0 (no deductions) keeps the TYPED scores: 0 <= score <= maximum, rounded to two decimals, one numeric score per question', async () => {
     const t = world();
     const id = await t.started({ maxScore: 10 });
+    t.makeLegacy(id);
     expect((await submit(t, id, 's1', [0, 10, 7.555])).studentId).toBe('s1');
     expect((await t.service.getResults(id)).results[0]!.scores).toEqual([0, 10, 7.56]);
     for (const bad of [[-0.01, 1, 1], [1, 10.01, 1], [1, 2], [1, 2, 3, 4], 'x', [1, '2', 3], [1, NaN, 3], [1, null, 3], []]) {
@@ -303,7 +314,7 @@ describe('recording results (approved decisions D, E, F, G, J)', () => {
   it('is ATOMIC: a rejected submission stores nothing and the student stays pending', async () => {
     const t = world();
     const id = await t.started();
-    await refused(submit(t, id, 's1', [1, 2, 99]), 'EXAM_SCORE_OUT_OF_RANGE');
+    await refused(submit(t, id, 's1', [1, 2, 3], { errors: [{ hiddenErrors: 0, clearErrors: 0, prompts: 0 }] }), 'EXAM_INVALID_ERROR_COUNTS');
     expect(t.repo.results.size).toBe(0);
     expect((await t.service.listPendingGroups(id))[0]!.pending).toBe(3);
     t.state.guardRejects = Object.assign(new Error('x'), { code: 'SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE' });
@@ -360,7 +371,7 @@ describe('recording results (approved decisions D, E, F, G, J)', () => {
     const open = await t.scheduled({ endAt: null });
     afterStart(t);
     await submit(t, id, 's1');
-    expect(t.state.smartGuardCalls).toEqual([{ teacherId: 'teacher-1', schoolId: 'school-1', gps: GPS, window: { opensAt: new Date(START.getTime() - 15 * 60_000), closesAt: END } }]);
+    expect(t.state.smartGuardCalls).toEqual([{ teacherId: 'teacher-1', schoolId: 'school-1', gps: GPS, requireGps: false, window: { opensAt: new Date(START.getTime() - 15 * 60_000), closesAt: END } }]);
     t.state.smartGuardCalls.length = 0;
     await submit(t, open, 's1');
     expect(t.state.smartGuardCalls[0]!.window.closesAt).toBeNull();
@@ -511,22 +522,22 @@ describe('0.83.0: error counters per question and the approval of the results (o
   const counts = (hiddenErrors: number, clearErrors: number, prompts: number) => ({ hiddenErrors, clearErrors, prompts });
   const completed = async (t: World) => {
     const id = await t.started();
-    await submit(t, id, 's1', [8, 9, 10], { errors: [counts(2, 0, 1), counts(0, 1, 0), counts(3, 2, 4)] });
+    await submit(t, id, 's1', undefined, { errors: [counts(2, 0, 1), counts(0, 1, 0), counts(3, 2, 4)] }); // 0.94.0: computed 8.75 + 9 + 5.5 = 23.25
     t.clock.set(new Date(END.getTime() + 1));
     await t.service.runCycle();
     return id;
   };
 
-  it('records, per question, the typed score with its hidden errors, clear errors and prompts (never derived from each other), and sums the counters', async () => {
+  it('0.94.0: records the counters of each question and COMPUTES its score from the exam\'s deductions (typed scores are ignored), never below 0', async () => {
     const t = world();
     const id = await t.started();
-    await submit(t, id, 's1', [8, 9, 10], { errors: [counts(2, 0, 1), counts(0, 1, 0), counts(3, 2, 4)] });
+    await submit(t, id, 's1', [1, 1, 1], { errors: [counts(2, 0, 1), counts(0, 1, 0), counts(3, 2, 4)] });
     const [result] = (await t.service.getResults(id)).results;
-    expect(result!.total).toBe(27); // the typed scores, untouched by the counters
+    expect(result!.total).toBe(23.25); // 10 - 1.25, 10 - 1, 10 - 4.5; the typed [1, 1, 1] is ignored
     expect(result!.questions).toEqual([
-      { question: 1, score: 8, hiddenErrors: 2, clearErrors: 0, prompts: 1 },
+      { question: 1, score: 8.75, hiddenErrors: 2, clearErrors: 0, prompts: 1 },
       { question: 2, score: 9, hiddenErrors: 0, clearErrors: 1, prompts: 0 },
-      { question: 3, score: 10, hiddenErrors: 3, clearErrors: 2, prompts: 4 },
+      { question: 3, score: 5.5, hiddenErrors: 3, clearErrors: 2, prompts: 4 },
     ]);
     expect(result!.errorTotals).toEqual({ hiddenErrors: 5, clearErrors: 3, prompts: 5 });
   });
@@ -552,10 +563,10 @@ describe('0.83.0: error counters per question and the approval of the results (o
     const approved = await t.service.approveResults(id, MANAGER);
     expect(approved.resultsApprovedAt).toEqual(t.clock.now());
     expect(t.events.map((e) => e.eventType)).toEqual(['ExamResultsApproved']);
-    expect(t.events[0]!.payload).toMatchObject({ examId: id, approvedResults: [{ studentId: 's1', total: 27 }], absentStudentIds: ['s2', 's3'], maxTotal: 30, actorId: MANAGER });
+    expect(t.events[0]!.payload).toMatchObject({ examId: id, approvedResults: [{ studentId: 's1', total: 23.25 }], absentStudentIds: ['s2', 's3'], maxTotal: 30, actorId: MANAGER });
     expect(JSON.stringify(t.events[0]!.payload)).not.toMatch(/hiddenErrors|"scores"/);
     await refused(t.service.approveResults(id, MANAGER), 'EXAM_RESULTS_ALREADY_APPROVED');
-    expect((await t.service.getResults(id)).results[0]!.total).toBe(27); // nothing about a result changed
+    expect((await t.service.getResults(id)).results[0]!.total).toBe(23.25); // nothing about a result changed
 
     const other = world();
     const ended = await completed(other);
@@ -570,9 +581,9 @@ describe('0.83.0: error counters per question and the approval of the results (o
     const asParent = (await t.service.listStudentOutcomes('s1', page, 'PARENT')).items[0]!;
     expect(asParent).toMatchObject({ outcome: 'EXAMINED', resultApproved: false, result: null });
     expect(await t.service.listStudentOutcomes('s2', page, 'PARENT')).toMatchObject({ items: [], total: 0 }); // the absence is not shown yet
-    expect((await t.service.listStudentOutcomes('s1', page, 'MANAGER')).items[0]!.result).toMatchObject({ total: 27, errorTotals: { hiddenErrors: 5, clearErrors: 3, prompts: 5 } });
+    expect((await t.service.listStudentOutcomes('s1', page, 'MANAGER')).items[0]!.result).toMatchObject({ total: 23.25, errorTotals: { hiddenErrors: 5, clearErrors: 3, prompts: 5 } });
     await t.service.approveResults(id, MANAGER);
-    expect((await t.service.listStudentOutcomes('s1', page, 'PARENT')).items[0]).toMatchObject({ resultApproved: true, result: { total: 27, maxTotal: 30, questions: [{ question: 1, score: 8, hiddenErrors: 2 }, {}, {}] } });
+    expect((await t.service.listStudentOutcomes('s1', page, 'PARENT')).items[0]).toMatchObject({ resultApproved: true, result: { total: 23.25, maxTotal: 30, questions: [{ question: 1, score: 8.75, hiddenErrors: 2 }, {}, {}] } });
     expect((await t.service.listStudentOutcomes('s2', page, 'PARENT')).items[0]).toMatchObject({ outcome: 'ABSENT', resultApproved: true, result: null });
   });
 
@@ -587,3 +598,32 @@ describe('0.83.0: error counters per question and the approval of the results (o
     expect((await t.service.listStudentOutcomesForReport({ studentId: 's1' }))[0]!.resultsApproved).toBe(true);
   });
 });
+
+describe('0.94.0: points per error set by the School Manager (owner decision of 2026-12-21)', () => {
+  const counts = (hiddenErrors: number, clearErrors: number, prompts: number) => ({ hiddenErrors, clearErrors, prompts });
+
+  it('creating an exam REQUIRES the three deductions, each 0..maxScore (rounded to two decimals); they are kept on the exam', async () => {
+    const t = world();
+    for (const bad of [undefined, null, {}, { hiddenError: 1, clearError: 1 }, { hiddenError: -1, clearError: 1, prompt: 1 }, { hiddenError: 1, clearError: 11, prompt: 1 }, { hiddenError: '1', clearError: 1, prompt: 1 }]) {
+      await refused(t.service.createExam(MANAGER, t.config({ errorDeductions: bad }) as never), 'EXAM_INVALID_ERROR_DEDUCTIONS');
+    }
+    const exam = await t.service.createExam(MANAGER, t.config({ errorDeductions: { hiddenError: 0.333, clearError: 10, prompt: 0 } }) as never);
+    expect(exam.errorDeductions).toEqual({ hiddenError: 0.33, clearError: 10, prompt: 0 });
+  });
+
+  it('the deductions can be changed while DRAFT / SCHEDULED, and must stay within a changed maximum score', async () => {
+    const t = world();
+    const exam = await t.service.createExam(MANAGER, t.config() as never);
+    expect((await t.service.updateExam(exam.id, MANAGER, { errorDeductions: { hiddenError: 1, clearError: 2, prompt: 0.5 } })).errorDeductions).toEqual({ hiddenError: 1, clearError: 2, prompt: 0.5 });
+    await refused(t.service.updateExam(exam.id, MANAGER, { maxScore: 1 }), 'EXAM_INVALID_ERROR_DEDUCTIONS');
+    await refused(t.service.updateExam(exam.id, MANAGER, { errorDeductions: { hiddenError: 1 } }), 'EXAM_INVALID_ERROR_DEDUCTIONS');
+  });
+
+  it('a question never goes below 0, and the scores need not be sent', async () => {
+    const t = world();
+    const id = await t.started();
+    await t.service.submitResult(id, 'user-teacher-1', { studentId: 's1', errors: [counts(0, 0, 0), counts(0, 15, 0), counts(1, 1, 1)] });
+    expect((await t.service.getResults(id)).results[0]!.scores).toEqual([10, 0, 8.25]);
+  });
+});
+

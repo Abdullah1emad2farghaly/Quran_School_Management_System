@@ -52,3 +52,6 @@ An unknown session is Module 24's `CLASS_SESSION_NOT_FOUND` (404), not a Smart G
 
 ## What the next modules must do
 Attendance (26), Memorization (27), Revision (28), Evaluations (29) and the Module 30 teacher actions call `getSmartGuard().check(...)` from their protected routes after their own checks, and map a `SMART_GUARD_*` error to the standard error response (already localized). They decide which of their actions are protected.
+
+## 0.94.0: GPS only for the Teacher's own check-in (owner decision of 2026-12-21)
+Smart Guard runs its GPS steps (reading, 50 m distance, 20 m accuracy) ONLY for the Teacher's check-in (`POST /attendance/sessions/{id}/teacher/check-in`). Every other Teacher action (recording students' attendance, memorization and revision records and corrections, evaluations, exam results) calls Smart Guard with `requireGps: false`: a GPS reading may still be sent but is ignored, and ownership (the session's Teacher / the exam's examiner), the time window (15 minutes before the start to 30 minutes after the scheduled end; exams: their own window), the cancelled session and the ACTIVE school are still checked. The `SMART_GUARD_GPS_*` / `SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE` errors can therefore only come from the check-in.

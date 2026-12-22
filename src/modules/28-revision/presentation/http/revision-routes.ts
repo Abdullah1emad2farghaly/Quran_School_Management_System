@@ -57,6 +57,10 @@ function listRequest(req: Request): StudentRecordsRequest {
  *   PUT  /revision/records/:id                revision.record.correct    the session's TEACHER, through Smart Guard, only during that session
  *   GET  /revision/ayahs                             quran.structure.read           ANY authenticated role: the approved Quran ayahs (Module 21, paginated) for the revision selection UI; the same dataset in Memorization and Revision
  *   GET  /revision/students/:id/records       revision.student.read      SCHOOL_MANAGER of the school | the student's own PARENT
+ *   GET  /revision/groups/:id/syllabi          revision.session.read      SCHOOL_MANAGER of the school | the group's TEACHER                       (0.93.0)
+ *   PUT  /revision/groups/:id/syllabus         revision.syllabus.manage   SCHOOL_MANAGER of the school: define or change a syllabus                 (0.93.0)
+ *   POST /revision/groups/:id/syllabus/stop    revision.syllabus.manage   SCHOOL_MANAGER of the school: stop a syllabus (kept)                      (0.93.0)
+ *   (0.93.0: the Teacher's revision REPEAT marks are session actions, so they are on Module 42: `/recitation/sessions/:id/revision-repeats[/cancel]`.)
  * 0.85.0 (owner decision of 2026-12-14): reading a session, defining the next assignment and recording are done through ONE endpoint for memorization AND revision,
  * Module 42 `/recitation/sessions/:id[/assignments|/records]`, which calls this module's service unchanged (the former `/revision/sessions/...` routes were removed).
  * There is deliberately NO endpoint that deletes anything, lets a School Manager record or correct, or reads the histories yet (Module 35). The caller always comes from the
@@ -70,6 +74,7 @@ export function createRevisionRouter(deps: RevisionRouterDeps): Router {
   const onStudent = { target: (req: Request) => ({ type: STUDENT_TARGET_TYPE, id: req.params.id as string }) };
   const onAssignmentGroup = { target: async (req: Request) => ({ type: GROUP_TARGET_TYPE, id: await h.groupIdOfAssignment(req.params.id as string) }) };
   const onRecordGroup = { target: async (req: Request) => ({ type: GROUP_TARGET_TYPE, id: await h.groupIdOfRecord(req.params.id as string) }) };
+  const onGroup = { target: (req: Request) => ({ type: GROUP_TARGET_TYPE, id: req.params.id as string }) };
   const id = param('id').isUUID().withMessage('INVALID_VALUE');
   /** The range has two forms (see `RevisionRangeResolver`); the route only requires an object, the resolver and Module 22 validate its parts and values. */
   const range: ValidationChain[] = [body('range').exists({ values: 'null' }).withMessage('REQUIRED_FIELD').bail().isObject().withMessage('INVALID_VALUE')];
@@ -80,6 +85,10 @@ export function createRevisionRouter(deps: RevisionRouterDeps): Router {
   router.get('/students/:id/records', auth, validate(id), guard(RevisionPermissions.READ_STUDENT, onStudent), handle(async (req, res) => sendPaginated(res, await h.listStudent(req.params.id as string, listRequest(req)))));
   router.put('/assignments/:id', auth, validate(id, ...range), guard(RevisionPermissions.MANAGE_ASSIGNMENT, onAssignmentGroup), handle(async (req, res) => sendSuccess(res, await h.modifyAssignment(req.params.id as string, callerUserId(req), req.body))));
   router.post('/assignments/:id/cancel', auth, validate(id), guard(RevisionPermissions.MANAGE_ASSIGNMENT, onAssignmentGroup), handle(async (req, res) => sendSuccess(res, await h.cancelAssignment(req.params.id as string, callerUserId(req)))));
+  // 0.93.0: the revision syllabus (the School Manager). The body's parts are validated by the service (its own error codes).
+  router.get('/groups/:id/syllabi', auth, validate(id), guard(RevisionPermissions.READ_SESSION, onGroup), handle(async (req, res) => sendSuccess(res, await h.listSyllabi(req.params.id as string))));
+  router.put('/groups/:id/syllabus', auth, validate(id, ...range), guard(RevisionPermissions.MANAGE_SYLLABUS, onGroup), handle(async (req, res) => sendSuccess(res, await h.setSyllabus(req.params.id as string, callerUserId(req), req.body))));
+  router.post('/groups/:id/syllabus/stop', auth, validate(id), guard(RevisionPermissions.MANAGE_SYLLABUS, onGroup), handle(async (req, res) => sendSuccess(res, await h.stopSyllabus(req.params.id as string, callerUserId(req), req.body))));
   router.put('/records/:id', auth, validate(id, ...range, reason), guard(RevisionPermissions.CORRECT, onRecordGroup), handle(async (req, res) => sendSuccess(res, await h.correctRecord(req.params.id as string, callerUserId(req), req.body))));
   return router;
 }

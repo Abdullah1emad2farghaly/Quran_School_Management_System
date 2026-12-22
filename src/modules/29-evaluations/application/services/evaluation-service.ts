@@ -141,7 +141,7 @@ export class EvaluationService {
     const teacher = await this.teachers.findByUserId(userId);
     if (!teacher) throw smartGuardError('SMART_GUARD_NOT_SESSION_TEACHER');
     // Smart Guard checks ownership, the window (start - 15 min .. end + 30 min), GPS and a non-cancelled session.
-    await this.smartGuard.check({ teacherId: teacher.id, sessionId, gps: input.gps });
+    await this.smartGuard.check({ teacherId: teacher.id, sessionId, gps: input.gps, requireGps: false }); // 0.94.0: no GPS
     const session = await this.sessions.getSession(sessionId);
     await this.assertCurrentlyAssigned(session.groupId, entries.map((e) => e.studentId));
     const studentIds = entries.map((e) => e.studentId);

@@ -43,6 +43,9 @@ export function sameQuranRange(a: MemorizationRange, b: MemorizationRange): bool
 
 export const ASSIGNMENT_STATUSES = ['ACTIVE', 'CANCELLED'] as const;
 export type AssignmentStatus = (typeof ASSIGNMENT_STATUSES)[number];
+/** 0.94.0: where an assignment comes from. MANUAL: the Teacher defined it. REPEAT: the Teacher pressed «إعادة», so the same range as this session's assignment was given again. */
+export const MEMORIZATION_ASSIGNMENT_ORIGINS = ['MANUAL', 'REPEAT'] as const;
+export type MemorizationAssignmentOrigin = (typeof MEMORIZATION_ASSIGNMENT_ORIGINS)[number];
 export const ASSIGNMENT_ACTIONS = ['DEFINED', 'MODIFIED', 'CANCELLED'] as const;
 export type AssignmentAction = (typeof ASSIGNMENT_ACTIONS)[number];
 

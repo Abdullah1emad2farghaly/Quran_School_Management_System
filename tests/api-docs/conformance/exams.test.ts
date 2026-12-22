@@ -39,7 +39,8 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     const t2Auth = await loginInitial(await phoneOf(teacher2.userId));
     const pAuth = await loginInitial(await phoneOf(parent.userId));
     const p2Auth = await loginInitial(await phoneOf(parent2.userId));
-    const base = { schoolId: school.id, startAt: START, endAt: END, questionCount: 3, maxScore: 10, groupIds: [group.id], examinerTeacherIds: [teacher1.id] };
+    // 0.94.0: the points of each error are required (hidden 0.5, clear 1, prompt 0.25)
+    const base = { schoolId: school.id, startAt: START, endAt: END, questionCount: 3, maxScore: 10, errorDeductions: { hiddenError: 0.5, clearError: 1, prompt: 0.25 }, groupIds: [group.id], examinerTeacherIds: [teacher1.id] };
     const post = (path: string, auth: Record<string, string> | undefined, body?: unknown) => { const r = request(app).post(`${EXAMS}${path}`); return (auth ? r.set(auth) : r).send(body as never); };
     const get = (path: string, auth?: Record<string, string>) => { const r = request(app).get(`${EXAMS}${path}`); return auth ? r.set(auth) : r; };
     const created = async (over: Record<string, unknown> = {}) => (api.conforms(await post('', mAuth, { ...base, ...over })).body.data as { id: string });
@@ -48,6 +49,10 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     // ---- create: 400, 401, 403, 422
     api.conforms(await post('', mAuth, { schoolId: school.id }));
     api.conforms(await post('', mAuth, { ...base, questionCount: 0 }));
+    api.conforms(await post('', mAuth, { ...base, errorDeductions: undefined })); // 400: 0.94.0 the deductions are required
+    const tooMuch = await post('', mAuth, { ...base, errorDeductions: { hiddenError: 0.5, clearError: 11, prompt: 0 } });
+    expect(tooMuch.body.error.code).toBe('EXAM_INVALID_ERROR_DEDUCTIONS'); // more than the maximum score of a question
+    api.conforms(tooMuch);
     const noTarget = await post('', mAuth, { ...base, groupIds: [] });
     expect(noTarget.body.error.code).toBe('EXAM_TARGET_REQUIRED');
     api.conforms(noTarget);
@@ -138,12 +143,8 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     const again = await record(s1.id, [1, 1, 1]);
     expect(again.body.error.code).toBe('EXAM_RESULT_ALREADY_RECORDED');
     api.conforms(again);
-    api.conforms(await record(s2.id, [1, 2])); // EXAM_INVALID_SCORES
-    api.conforms(await record(s2.id, [1, 2, 11])); // EXAM_SCORE_OUT_OF_RANGE
-    api.conforms(await post(`/${exam.id}/results`, tAuth, { studentId: s2.id, scores: [1, 2, 3], errors: zeros([1, 2, 3]) })); // SMART_GUARD_GPS_REQUIRED
-    const far = await record(s2.id, [1, 2, 3], { gps: { ...GPS, latitude: 31 } });
-    expect(far.body.error.code).toBe('SMART_GUARD_OUTSIDE_SCHOOL_GEOFENCE');
-    api.conforms(far);
+    api.conforms(await record(s2.id, [1, 2])); // 400 EXAM_INVALID_ERROR_COUNTS (two counters for three questions)
+    // 0.94.0: typed scores and GPS are no longer checked (scores are computed; no GPS for exam results)
     const notTarget = await record(outsider.id, [1, 2, 3]);
     expect(notTarget.body.error.code).toBe('EXAM_STUDENT_NOT_TARGET');
     api.conforms(notTarget);
@@ -157,8 +158,9 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     expect(api.conforms(await get(`/${exam.id}/groups`, tAuth)).body.data[0]).toMatchObject({ total: 3, pending: 2 });
     // the School Manager reads all recorded results
     const results = api.conforms(await get(`/${exam.id}/results`, mAuth));
-    expect(results.body.data.results).toEqual([expect.objectContaining({ studentId: s1.id, scores: [8, 9.5, 7.56], total: 25.06, maxTotal: 30, errorTotals: { hiddenErrors: 3, clearErrors: 2, prompts: 3 } })]);
-    expect(results.body.data.results[0].questions[0]).toEqual({ question: 1, score: 8, hiddenErrors: 2, clearErrors: 0, prompts: 1 });
+    // 0.94.0: computed from the counters: 10 - 1.25, 10 - 1, 10 - 2 (the typed [8, 9.5, 7.555] is ignored)
+    expect(results.body.data.results).toEqual([expect.objectContaining({ studentId: s1.id, scores: [8.75, 9, 8], total: 25.75, maxTotal: 30, errorTotals: { hiddenErrors: 3, clearErrors: 2, prompts: 3 } })]);
+    expect(results.body.data.results[0].questions[0]).toEqual({ question: 1, score: 8.75, hiddenErrors: 2, clearErrors: 0, prompts: 1 });
     const tooEarlyApproval = await post(`/${exam.id}/approve-results`, mAuth); // 422: not COMPLETED yet
     expect(tooEarlyApproval.body.error.code).toBe('EXAM_RESULTS_NOT_COMPLETED');
     api.conforms(tooEarlyApproval);
@@ -213,7 +215,7 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     // 0.83.0: before the approval the Parent sees only "examined" (no score) and no absence
     expect(api.conforms(await get(`/students/${s1.id}`, pAuth)).body.data[0]).toMatchObject({ outcome: 'EXAMINED', resultApproved: false, result: null });
     expect(api.conforms(await get(`/students/${s2.id}`, pAuth)).body.data).toEqual([]);
-    expect(api.conforms(await get(`/students/${s1.id}`, mAuth)).body.data[0]).toMatchObject({ resultApproved: false, result: { total: 25.06 } });
+    expect(api.conforms(await get(`/students/${s1.id}`, mAuth)).body.data[0]).toMatchObject({ resultApproved: false, result: { total: 25.75 } });
     api.conforms(await post(`/${exam.id}/approve-results`, tAuth)); // 403: an examiner
     api.conforms(await post(`/${exam.id}/approve-results`, pAuth)); // 403
     api.conforms(await post(`/${exam.id}/approve-results`, undefined)); // 401
@@ -225,7 +227,7 @@ describe('Module 30 endpoints conform to their OpenAPI documentation (real respo
     api.conforms(twice);
     // the Parent sees ONLY their own children's recorded result / ABSENT status
     const own = api.conforms(await get(`/students/${s1.id}`, pAuth));
-    expect(own.body.data[0]).toMatchObject({ outcome: 'EXAMINED', result: { scores: [8, 9.5, 7.56], total: 25.06, maxTotal: 30 } });
+    expect(own.body.data[0]).toMatchObject({ outcome: 'EXAMINED', result: { scores: [8.75, 9, 8], total: 25.75, maxTotal: 30 } });
     expect(api.conforms(await get(`/students/${s2.id}`, pAuth)).body.data[0]).toMatchObject({ outcome: 'ABSENT', result: null });
     api.conforms(await get(`/students/${s3.id}`, pAuth)); // another family's child: 403
     api.conforms(await get(`/students/${s1.id}`, p2Auth)); // 403

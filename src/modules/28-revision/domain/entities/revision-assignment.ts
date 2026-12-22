@@ -1,7 +1,7 @@
 import { AggregateRoot, newUuid, type Clock } from '../../../00-shared-kernel/public';
 import { createDomainEvent } from '../../../06-domain-events-outbox/public';
 import { REVISION_ASSIGNMENT_AGGREGATE_TYPE, RevisionEventTypes, type RevisionAssignmentEventPayload } from '../events/revision-events';
-import { GROUP_SUBJECT_KEY, type AssignmentAction, type AssignmentStatus, type RevisionRange } from '../value-objects/revision-range';
+import { GROUP_SUBJECT_KEY, type AssignmentAction, type AssignmentOrigin, type AssignmentStatus, type RevisionRange } from '../value-objects/revision-range';
 
 export interface RevisionAssignmentSnapshot {
   readonly id: string;
@@ -15,6 +15,10 @@ export interface RevisionAssignmentSnapshot {
   readonly definedByUserId: string;
   readonly range: RevisionRange;
   readonly status: AssignmentStatus;
+  /** 0.93.0: MANUAL (the Teacher), SYLLABUS (the next portion of the revision syllabus) or SYLLABUS_REPEAT (the same assignment again, the Teacher marked a repeat). */
+  readonly origin: AssignmentOrigin;
+  /** 0.93.0: the revision syllabus a SYLLABUS / SYLLABUS_REPEAT assignment came from; null for MANUAL. */
+  readonly syllabusId: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -45,18 +49,21 @@ export class RevisionAssignment extends AggregateRoot<string> {
 
   static define(input: {
     schoolId: string; groupId: string; studentId: string | null; definedInSessionId: string; teacherId: string; actorUserId: string; range: RevisionRange; clock: Clock;
+    /** 0.93.0: omitted = MANUAL (the Teacher). */
+    origin?: AssignmentOrigin; syllabusId?: string | null;
   }): { assignment: RevisionAssignment; history: AssignmentHistoryEntry } {
     const now = input.clock.now();
     const assignment = new RevisionAssignment({
       id: newUuid(), schoolId: input.schoolId, groupId: input.groupId, studentId: input.studentId, definedInSessionId: input.definedInSessionId, definedByTeacherId: input.teacherId,
-      definedByUserId: input.actorUserId, range: input.range, status: 'ACTIVE', createdAt: now, updatedAt: now,
+      definedByUserId: input.actorUserId, range: input.range, status: 'ACTIVE', origin: input.origin ?? 'MANUAL', syllabusId: input.syllabusId ?? null, createdAt: now, updatedAt: now,
     });
     assignment.publish(RevisionEventTypes.ASSIGNMENT_DEFINED, input.clock);
     return { assignment, history: assignment.entry('DEFINED', null, input.range, input.actorUserId, now) };
   }
 
-  static rehydrate(snapshot: RevisionAssignmentSnapshot): RevisionAssignment {
-    return new RevisionAssignment(snapshot);
+  /** 0.93.0: a snapshot stored before the syllabus existed has no origin: it is MANUAL. */
+  static rehydrate(snapshot: Omit<RevisionAssignmentSnapshot, 'origin' | 'syllabusId'> & Partial<Pick<RevisionAssignmentSnapshot, 'origin' | 'syllabusId'>>): RevisionAssignment {
+    return new RevisionAssignment({ ...snapshot, origin: snapshot.origin ?? 'MANUAL', syllabusId: snapshot.syllabusId ?? null });
   }
 
   get snapshot(): RevisionAssignmentSnapshot {

@@ -85,15 +85,12 @@ describe('Module 28 endpoints conform to their OpenAPI documentation (real respo
     const recordUrl = `${REVISION}/records/${recorded.body.data.results[0].record.id}`;
     api.conforms(await request(app).put(recordUrl).set(tAuth).send({ gps: GPS })); // 400 range missing
     api.conforms(await request(app).put(recordUrl).set(tAuth).send({ gps: GPS, range: OTHER_RANGE, reason: 'a'.repeat(501) })); // 400
-    const noGpsFix = await request(app).put(recordUrl).set(tAuth).send({ range: OTHER_RANGE });
-    expect(noGpsFix.body.error.code).toBe('SMART_GUARD_GPS_REQUIRED');
-    api.conforms(noGpsFix);
     api.conforms(await request(app).put(recordUrl).send({ gps: GPS, range: OTHER_RANGE })); // 401
     api.conforms(await request(app).put(recordUrl).set(mAuth).send({ gps: GPS, range: OTHER_RANGE })); // 403 a School Manager cannot correct
     api.conforms(await request(app).put(recordUrl).set(t2Auth).send({ gps: GPS, range: OTHER_RANGE })); // 403
     api.conforms(await request(app).put(`${REVISION}/records/${UNKNOWN}`).set(tAuth).send({ gps: GPS, range: OTHER_RANGE })); // 404
     api.conforms(await request(app).put(`${REVISION}/records/not-a-uuid`).set(tAuth).send({ gps: GPS, range: OTHER_RANGE })); // 400
-    const fixed = api.conforms(await request(app).put(recordUrl).set(tAuth).send({ gps: GPS, range: OTHER_RANGE, reason: 'سبق لسان' }));
+    const fixed = api.conforms(await request(app).put(recordUrl).set(tAuth).send({ range: OTHER_RANGE, reason: 'سبق لسان' })); // 0.94.0: no GPS
     expect(fixed.status).toBe(200);
     expect(fixed.body.data.outcome).toBe('CORRECTED');
     expect(fixed.body.data.record.range.first).toEqual({ surah: 2, ayah: 4 });
@@ -144,8 +141,55 @@ describe('Module 28 endpoints conform to their OpenAPI documentation (real respo
     expect(api.conforms(await request(app).get(`${REVISION}/ayahs`).set(await login({ phone: '01090000001', password: 'secret1' }))).status).toBe(403);
   });
 
+  it('the revision syllabus (0.93.0): set, list and stop (School Manager), with their error responses', async () => {
+    const { app, t, login, loginInitial } = await createRevisionApi();
+    const school = await t.newSchool('مدرسة أ');
+    const school2 = await t.newSchool('مدرسة ب');
+    const manager = await t.newSchoolManager(school.id);
+    const mAuth = await login(manager);
+    const m2Auth = await login(await t.newSchoolManager(school2.id));
+    const teacher = await t.newTeacher(school.id, manager.id);
+    const group = await t.newGroup(school.id, manager.id, { teacherId: teacher.id });
+    const tAuth = await loginInitial((await t.h.identity.findById(teacher.userId))!.phone);
+    const url = `${REVISION}/groups/${group.id}`;
+    const SYLLABUS = { range: { parts: [{ fromSurah: 2, toSurah: 2 }, { fromSurah: 3, toSurah: 3 }] }, unit: 'AYAHS', amount: 4 };
+
+    const none = api.conforms(await request(app).get(`${url}/syllabi`).set(mAuth));
+    expect(none.status).toBe(200);
+    expect(none.body.data).toEqual([]);
+    api.conforms(await request(app).get(`${url}/syllabi`)); // 401
+    api.conforms(await request(app).get(`${url}/syllabi`).set(m2Auth)); // 403 another school
+    api.conforms(await request(app).get(`${REVISION}/groups/not-a-uuid/syllabi`).set(mAuth)); // 400
+
+    api.conforms(await request(app).put(`${url}/syllabus`).set(mAuth).send({ unit: 'AYAHS', amount: 4 })); // 400 range required
+    const badUnit = api.conforms(await request(app).put(`${url}/syllabus`).set(mAuth).send({ ...SYLLABUS, unit: 'LINES' }));
+    expect(badUnit.body.error.code).toBe('REVISION_SYLLABUS_UNIT_INVALID');
+    const overlap = api.conforms(await request(app).put(`${url}/syllabus`).set(mAuth).send({ ...SYLLABUS, range: { parts: [{ fromSurah: 2, toSurah: 2 }, { fromSurah: 2, toSurah: 3 }] } }));
+    expect(overlap.body.error.code).toBe('REVISION_RANGE_PARTS_OVERLAP');
+    const perStudent = api.conforms(await request(app).put(`${url}/syllabus`).set(mAuth).send({ ...SYLLABUS, studentId: UNKNOWN }));
+    expect(perStudent.status).toBe(422); // a collective group has one syllabus
+    api.conforms(await request(app).put(`${url}/syllabus`).set(tAuth).send(SYLLABUS)); // 403 a Teacher does not set it
+    api.conforms(await request(app).put(`${url}/syllabus`).set(m2Auth).send(SYLLABUS)); // 403 another school
+    api.conforms(await request(app).put(`${url}/syllabus`).send(SYLLABUS)); // 401
+    const created = api.conforms(await request(app).put(`${url}/syllabus`).set(mAuth).send(SYLLABUS));
+    expect(created.status).toBe(200);
+    expect(created.body.data).toMatchObject({ outcome: 'CREATED', syllabus: { groupId: group.id, studentId: null, unit: 'AYAHS', amount: 4, position: 0, totalAyahs: 10, status: 'ACTIVE' } });
+    expect(created.body.data.syllabus.range.parts).toHaveLength(2);
+    expect(api.conforms(await request(app).put(`${url}/syllabus`).set(mAuth).send({ ...SYLLABUS, amount: 2 })).body.data.outcome).toBe('CHANGED');
+    const listed = api.conforms(await request(app).get(`${url}/syllabi`).set(tAuth)); // the group's Teacher reads it
+    expect(listed.body.data).toHaveLength(1);
+
+    api.conforms(await request(app).post(`${url}/syllabus/stop`).set(tAuth).send({})); // 403
+    api.conforms(await request(app).post(`${url}/syllabus/stop`).send({})); // 401
+    const stopped = api.conforms(await request(app).post(`${url}/syllabus/stop`).set(mAuth).send({}));
+    expect(stopped.status).toBe(200);
+    expect(stopped.body.data.status).toBe('STOPPED');
+    const again = api.conforms(await request(app).post(`${url}/syllabus/stop`).set(mAuth).send({}));
+    expect(again.body.error.code).toBe('REVISION_SYLLABUS_NOT_FOUND');
+  });
+
   it('exercised every documented operation of Module 28', () => {
-    expect(api.operationCount('28')).toBe(5); // 0.85.0: 8 - the three session operations moved to Module 42 (/recitation)
+    expect(api.operationCount('28')).toBe(8); // 0.85.0: 8 - the three session operations moved to Module 42 (/recitation); 0.93.0: + the three syllabus operations
     api.assertAllExercised('28');
   });
 });

@@ -1,6 +1,6 @@
 import type { UnitOfWork } from '../../../00-shared-kernel/public';
 import type { AssignmentDto as MemorizationAssignmentDto, MemorizationService, RecordBatchResultDto as MemorizationBatchDto, SessionMemorizationDto } from '../../../27-memorization/public';
-import type { AssignmentDto as RevisionAssignmentDto, RecordBatchResultDto as RevisionBatchDto, RevisionService, SessionRevisionDto } from '../../../28-revision/public';
+import type { AssignmentDto as RevisionAssignmentDto, RecordBatchResultDto as RevisionBatchDto, RevisionService, SessionRepeatsDto, SessionRevisionDto } from '../../../28-revision/public';
 import { recitationError } from '../../domain/errors/recitation-errors';
 
 /**
@@ -10,8 +10,9 @@ import { recitationError } from '../../domain/errors/recitation-errors';
  * The only thing it adds is ONE transaction around both parts: either everything of the request is saved, or nothing (the owner's decision). Both services open their
  * transaction with the same Unit of Work, whose nested `run` JOINS the active transaction, so a refusal of any part rolls back the parts already done.
  */
-export type RecitationMemorization = Pick<MemorizationService, 'getSessionMemorization' | 'defineAssignment' | 'recordMemorization' | 'findGroupIdOfSession'>;
-export type RecitationRevision = Pick<RevisionService, 'getSessionRevision' | 'defineAssignment' | 'recordRevision'>;
+/** 0.94.0: + `repeatAssignment` (the memorization «إعادة»). */
+export type RecitationMemorization = Pick<MemorizationService, 'getSessionMemorization' | 'defineAssignment' | 'recordMemorization' | 'findGroupIdOfSession' | 'repeatAssignment'>;
+export type RecitationRevision = Pick<RevisionService, 'getSessionRevision' | 'defineAssignment' | 'recordRevision' | 'markRepeat' | 'unmarkRepeat'>;
 
 export interface SessionRecitationServiceDeps {
   readonly memorization: RecitationMemorization;
@@ -104,6 +105,25 @@ export class SessionRecitationService {
       }
       return { sessionId, memorization: memorizationOut, revision: revisionOut };
     });
+  }
+
+  /**
+   * 0.93.0 (owner decision of 2026-12-20): the session's Teacher marks / withdraws a REVISION repeat (the whole GROUP-mode group, or students of an INDIVIDUAL group). A revision-only
+   * session action, delegated unchanged to Module 28 (`markRepeat` / `unmarkRepeat`: its rules, window and errors).
+   */
+  /**
+   * 0.94.0 (owner decision of 2026-12-21): the memorization «إعادة»: the session's Teacher gives the same range as this session's memorization assignment as the next session's
+   * assignment (the whole GROUP-mode group, or students of an INDIVIDUAL group). Delegated unchanged to Module 27 (`repeatAssignment`: its rules, window and errors).
+   */
+  async repeatMemorization(sessionId: string, userId: string, input: { readonly studentIds?: unknown }): Promise<{ sessionId: string; assignments: MemorizationAssignmentDto[] }> {
+    return { sessionId, assignments: await this.deps.memorization.repeatAssignment(sessionId, userId, { studentIds: input.studentIds }) };
+  }
+
+  markRevisionRepeat(sessionId: string, userId: string, input: { readonly studentIds?: unknown }): Promise<SessionRepeatsDto> {
+    return this.deps.revision.markRepeat(sessionId, userId, { studentIds: input.studentIds });
+  }
+  unmarkRevisionRepeat(sessionId: string, userId: string, input: { readonly studentIds?: unknown }): Promise<SessionRepeatsDto> {
+    return this.deps.revision.unmarkRepeat(sessionId, userId, { studentIds: input.studentIds });
   }
 
   /** The group of a session, for the route guard (Module 27's lookup; the same session row for revision). */

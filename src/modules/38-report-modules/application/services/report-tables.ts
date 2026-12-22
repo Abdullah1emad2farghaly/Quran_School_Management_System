@@ -516,17 +516,19 @@ const SS = {
   ar: {
     sheet: 'تقرير الحصص', date: 'التاريخ', group: 'الحلقة', teacher: 'المعلم', attendance: 'الحضور', present: 'حاضر', absent: 'غائب',
     memAssigned: 'الحفظ المطلوب', memRecited: 'الحفظ المسمَّع', memMatch: 'مطابق للحفظ المطلوب', revAssigned: 'المراجعة المطلوبة', revRecited: 'المراجعة المسمَّعة', revMatch: 'مطابق للمراجعة المطلوبة',
-    MEMORIZATION: 'درجة الحفظ', REVISION: 'درجة المراجعة', PERFORMANCE: 'درجة الأداء', TAJWEED: 'درجة التجويد', note: 'ملاحظة المعلم', yes: 'نعم', no: 'لا', student: 'الطالب',
+    MEMORIZATION: 'درجة الحفظ', REVISION: 'درجة المراجعة', PERFORMANCE: 'درجة الأداء', TAJWEED: 'درجة التجويد', note: 'ملاحظة المعلم', yes: 'نعم', no: 'لا', student: 'الطالب', repeat: 'إعادة',
   },
   en: {
     sheet: 'Sessions report', date: 'Date', group: 'Group', teacher: 'Teacher', attendance: 'Attendance', present: 'Present', absent: 'Absent',
     memAssigned: 'Memorization assigned', memRecited: 'Memorization recited', memMatch: 'Matched the memorization assignment', revAssigned: 'Revision assigned', revRecited: 'Revision recited', revMatch: 'Matched the revision assignment',
-    MEMORIZATION: 'Memorization score', REVISION: 'Revision score', PERFORMANCE: 'Performance score', TAJWEED: 'Tajweed score', note: "Teacher's note", yes: 'Yes', no: 'No', student: 'Student',
+    MEMORIZATION: 'Memorization score', REVISION: 'Revision score', PERFORMANCE: 'Performance score', TAJWEED: 'Tajweed score', note: "Teacher's note", yes: 'Yes', no: 'No', student: 'Student', repeat: 'Repeat',
   },
 } as const;
 
 /** `البقرة 2:1 → 2:5` (one surah) or `البقرة 2:280 → الفاتحة 1:3`: the stored first and last ayah, never recomputed. */
 export function rangeText(range: ReportRange, surahNames: ReadonlyMap<number, string>): string {
+  // 0.93.0: a revision range of several parts is written part by part.
+  if (range.parts && range.parts.length > 1) return range.parts.map((part) => rangeText(part, surahNames)).join(' + ');
   const name = (surah: number) => surahNames.get(surah) ?? String(surah);
   const head = `${name(range.first.surah)} ${range.first.surah}:${range.first.ayah}`;
   return range.first.surah === range.last.surah ? `${head} → ${range.last.surah}:${range.last.ayah}` : `${head} → ${name(range.last.surah)} ${range.last.surah}:${range.last.ayah}`;
@@ -539,7 +541,7 @@ export function rangeText(range: ReportRange, surahNames: ReadonlyMap<number, st
 export function studentSessionsReportTable(report: StudentSessionsReport, language: ReportLanguage, surahNames: ReadonlyMap<number, string>): ReportTable {
   const t = SS[language];
   const join = (values: readonly string[]) => values.join(' ؛ ');
-  const assigned = (r: SessionRecitation) => join(r.assigned.map((a) => rangeText(a.range, surahNames)));
+  const assigned = (r: SessionRecitation) => join(r.assigned.map((a) => `${rangeText(a.range, surahNames)}${a.isRepeat ? ` (${t.repeat})` : ''}`));
   const recited = (r: SessionRecitation) => join(r.recited.map((x) => rangeText(x.range, surahNames)));
   const matched = (r: SessionRecitation) => join(r.recited.map((x) => (x.matchesAssignment === null ? '' : x.matchesAssignment ? t.yes : t.no)));
   const score = (value: number | null | undefined) => (value === null || value === undefined ? '' : value);

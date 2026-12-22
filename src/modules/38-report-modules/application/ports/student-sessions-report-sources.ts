@@ -49,8 +49,8 @@ export interface StudentSessionsReportSources {
   revisionRecordsOfStudent(studentId: string): Promise<ReportRecordFact[]>;
   evaluationsOfStudent(studentId: string): Promise<ReportEvaluationFact[]>;
   /** For each session, the assignments scheduled for this student in it (Modules 27 / 28, their own rule). */
-  scheduledMemorization(studentId: string, sessionIds: readonly string[]): Promise<ReadonlyMap<string, ReadonlyArray<{ assignmentId: string; range: ReportRange }>>>;
-  scheduledRevision(studentId: string, sessionIds: readonly string[]): Promise<ReadonlyMap<string, ReadonlyArray<{ assignmentId: string; range: ReportRange }>>>;
+  scheduledMemorization(studentId: string, sessionIds: readonly string[]): Promise<ReadonlyMap<string, ReadonlyArray<{ assignmentId: string; range: ReportRange; isRepeat?: boolean }>>>;
+  scheduledRevision(studentId: string, sessionIds: readonly string[]): Promise<ReadonlyMap<string, ReadonlyArray<{ assignmentId: string; range: ReportRange; isRepeat?: boolean }>>>;
   teacherNames(teacherIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
   /** The Arabic surah names by number (Module 21), for the CSV / Excel files. */
   surahNames(): Promise<ReadonlyMap<number, string>>;

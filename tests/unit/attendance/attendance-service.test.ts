@@ -22,7 +22,7 @@ describe('the assigned Teacher records students in one atomic batch through Smar
   it('calls Smart Guard ONCE for the whole batch with the Teacher record, the session and the GPS reading', async () => {
     const t = createAttendanceFakes();
     await batch(t, present(...STUDENTS));
-    expect(t.state.guardCalls).toEqual([{ teacherId: TEACHER.teacherId, sessionId: 'session-1', gps: GPS }]);
+    expect(t.state.guardCalls).toEqual([{ teacherId: TEACHER.teacherId, sessionId: 'session-1', gps: GPS, requireGps: false }]); // 0.94.0: no GPS
   });
 
   it('when Smart Guard refuses, nothing is written and nothing is published', async () => {
@@ -141,6 +141,7 @@ describe('the Teacher\'s own attendance', () => {
     const result = await t.service.checkInTeacher('session-1', TEACHER.userId, { gps: GPS });
     expect(result.results[0]).toMatchObject({ outcome: 'RECORDED', subjectId: TEACHER.teacherId, record: { subjectType: 'TEACHER', status: 'PRESENT', recordedByRole: 'TEACHER' } });
     expect(t.state.guardCalls).toHaveLength(1);
+    expect(t.state.guardCalls[0]).toMatchObject({ gps: GPS, requireGps: true }); // 0.94.0: the ONLY Teacher action that needs GPS
     expect((await t.service.checkInTeacher('session-1', TEACHER.userId, { gps: GPS })).results[0]!.outcome).toBe('UNCHANGED');
   });
 

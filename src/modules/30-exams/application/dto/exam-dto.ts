@@ -1,6 +1,6 @@
 import type { Exam } from '../../domain/entities/exam';
 import type { ExamResultSnapshot } from '../../domain/entities/exam-result';
-import { errorTotalsOf, fromHundredths, toHundredths, type ExamStatus, type QuestionErrorCounts } from '../../domain/value-objects/exam-rules';
+import { errorTotalsOf, fromHundredths, toHundredths, type ErrorDeductions, type ExamStatus, type QuestionErrorCounts } from '../../domain/value-objects/exam-rules';
 import type { ExamStudentRow, ExamStudentStatus } from '../ports/exam-repository';
 
 export interface ExaminerDto {
@@ -24,6 +24,8 @@ export interface ExamDto {
   readonly createdAt: Date;
   /** 0.83.0: when the School Manager approved the results (null: not approved yet). */
   readonly resultsApprovedAt: Date | null;
+  /** 0.94.0: the points each error costs (the scores are computed from the counters); null = an exam created before 0.94.0 whose scores the examiner types. */
+  readonly errorDeductions: ErrorDeductions | null;
 }
 
 /** The schedule a Parent sees: when, for which school, and the status. Nothing about targets, examiners or other students. */
@@ -155,7 +157,7 @@ export function toExamDto(exam: Exam): ExamDto {
   return {
     id: s.id, schoolId: s.schoolId, status: s.status, wholeSchool: s.wholeSchool, groupIds: [...s.groupIds], startAt: s.startAt, endAt: s.endAt, questionCount: s.questionCount, maxScore: s.maxScore, maxTotal: maxTotalOf(exam),
     examiners: s.examiners.filter((e) => e.releasedAt === null).map((e) => ({ teacherId: e.teacherId, assignedAt: e.assignedAt })), createdAt: s.createdAt,
-    resultsApprovedAt: s.resultsApprovedAt ?? null,
+    resultsApprovedAt: s.resultsApprovedAt ?? null, errorDeductions: s.errorDeductions ?? null,
   };
 }
 
