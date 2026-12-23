@@ -55,3 +55,27 @@ export interface EvaluationReport {
   readonly rows: readonly EvaluationReportRow[];
   readonly totals: EvaluationReportTotals;
 }
+
+/** 0.96.0: one category of an evaluation FACT row: the exact count and sum (hundredths of a point), before any rounding. */
+export interface EvaluationFactCategory {
+  readonly category: keyof EvaluationCategoryScores;
+  readonly count: number;
+  readonly sumHundredths: number;
+}
+
+/** 0.96.0: the same row as `EvaluationReportRow`, with exact sums instead of rounded averages (for Module 43, which aggregates rows). Only categories that have a score are listed. */
+export interface EvaluationFactRow {
+  readonly studentId: string;
+  readonly studentName: string | null;
+  readonly schoolId: string;
+  readonly schoolName: string | null;
+  readonly groupId: string;
+  readonly groupName: string | null;
+  readonly evaluations: number;
+  readonly categories: readonly EvaluationFactCategory[];
+}
+
+export interface EvaluationFacts {
+  readonly period: ReportPeriodDto;
+  readonly rows: readonly EvaluationFactRow[];
+}

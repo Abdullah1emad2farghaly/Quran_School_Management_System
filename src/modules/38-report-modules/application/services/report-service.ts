@@ -7,9 +7,11 @@ import type { RevisionReportQuery } from '../../../28-revision/public';
 import type { EvaluationReportQuery } from '../../../29-evaluations/public';
 import type { AttendanceCounts, AttendanceReport, AttendanceReportRequest, AttendanceReportRow } from '../dto/attendance-report';
 import type { MemorizationCounts, MemorizationReport, MemorizationReportRequest, MemorizationReportRow } from '../dto/memorization-report';
-import type { EvaluationReport, EvaluationReportRequest, EvaluationReportRow, EvaluationReportTotals } from '../dto/evaluation-report';
+import type { EvaluationFacts, EvaluationReport, EvaluationReportRequest, EvaluationReportRow, EvaluationReportTotals } from '../dto/evaluation-report';
+import type { EvaluationReportRow as EvaluationCountRow } from '../../../29-evaluations/public';
+import type { ResolvedReportPeriod } from '../../../37-reports-core/public';
 import type { RevisionCounts, RevisionReport, RevisionReportRequest, RevisionReportRow } from '../dto/revision-report';
-import type { PaymentReport, PaymentReportRequest, PaymentReportRow, PaymentReportTotals } from '../dto/payment-report';
+import type { PaymentReport, PaymentReportRequest, PaymentReportRow, PaymentReportTotals, ReportPeriodDto } from '../dto/payment-report';
 import type { AttendanceReportSources } from '../ports/attendance-report-sources';
 import type { MemorizationReportSources } from '../ports/memorization-report-sources';
 import type { EvaluationReportSources } from '../ports/evaluation-report-sources';
@@ -57,6 +59,19 @@ export interface ReportServiceDeps {
 
 const monthOf = (date: string | null): string | undefined => (date === null ? undefined : date.slice(0, 7));
 const periodOf = <K extends string>(p: { kind: K; startDate: string | null; endDate: string | null }) => ({ kind: p.kind, startDate: p.startDate, endDate: p.endDate });
+/** The authorized rows of the EVALUATION report before they are rounded (shared by `evaluationReport` and `evaluationFacts`). */
+type EvaluationCountsInScope =
+  | { readonly kind: 'EMPTY'; readonly period: ReportPeriodDto }
+  | {
+      readonly kind: 'ROWS';
+      readonly resolved: ResolvedReportPeriod;
+      readonly period: ReportPeriodDto;
+      readonly counts: readonly EvaluationCountRow[];
+      readonly facts: ReadonlyMap<string, { fullName: string; joinDate: string }>;
+      readonly schoolNames: ReadonlyMap<string, string>;
+      readonly groupNames: ReadonlyMap<string, string>;
+    };
+
 
 /**
  * 0.73.0: the `administrativeUnitId` filter can narrow a scope to NO school (a region of the organization without schools). The aggregated reports then answer with no rows and
@@ -624,13 +639,14 @@ export class ReportService {
    * An evaluation belongs to the period of its session's scheduled start (Africa/Cairo). Student rows follow the student effective start (§67): nothing before the join date is reported, and a student who
    * joined after the period ended has no rows. The same chain as every report: authorize -> period -> filters inside the scope -> only then read.
    */
-  async evaluationReport(requester: ReportRequester, request: EvaluationReportRequest): Promise<EvaluationReport> {
+  /** The shared, authorized part of the EVALUATION report (scope, targets, §67 windows, names). */
+  private async evaluationCountsInScope(requester: ReportRequester, request: EvaluationReportRequest): Promise<EvaluationCountsInScope> {
     const sources = this.deps.evaluation;
     const scope = await this.deps.scopes.authorize(requester, 'EVALUATION');
     const period = this.deps.periods.resolvePeriod(request.period);
     if (isEmptyNarrowedScope(scope)) {
       rejectTargetsOfEmptyScope(request);
-      return { type: 'EVALUATION', period: periodOf(period), generatedAt: this.clock.now().toISOString(), rows: [], totals: { evaluations: 0, scores: scoresOf(emptyCategoryTotals()) } };
+      return { kind: 'EMPTY', period: periodOf(period) };
     }
     const targets = restrictToScope(scope, {
       ...(request.schoolId !== undefined ? { schoolIds: [request.schoolId] } : {}),
@@ -700,6 +716,40 @@ export class ReportService {
       sources.schoolNames([...new Set(counts.map((c) => c.schoolId))]),
       sources.groupNames([...new Set(counts.map((c) => c.groupId))]),
     ]);
+    return { kind: 'ROWS', resolved: period, period: periodOf(period), counts, facts, schoolNames, groupNames };
+  }
+
+  /**
+   * 0.96.0 (Module 43, QSMS Intelligence): the EVALUATION report's authorized rows with the EXACT per-category counts and sums (hundredths), before any rounding, so a consumer can
+   * aggregate several rows (per group, school...) without averaging averages. Authorized, scoped and windowed (§67) exactly like `evaluationReport` (it is the same code path);
+   * the report's public JSON is unchanged.
+   */
+  async evaluationFacts(requester: ReportRequester, request: EvaluationReportRequest): Promise<EvaluationFacts> {
+    const inScope = await this.evaluationCountsInScope(requester, request);
+    if (inScope.kind === 'EMPTY') return { period: inScope.period, rows: [] };
+    const { period, counts, facts, schoolNames, groupNames } = inScope;
+    return {
+      period,
+      rows: counts.map((c) => ({
+        studentId: c.studentId,
+        studentName: facts.get(c.studentId)?.fullName ?? null,
+        schoolId: c.schoolId,
+        schoolName: schoolNames.get(c.schoolId) ?? null,
+        groupId: c.groupId,
+        groupName: groupNames.get(c.groupId) ?? null,
+        evaluations: c.evaluations,
+        categories: c.categories.map((x) => ({ category: x.category, count: x.count, sumHundredths: x.sumHundredths })),
+      })),
+    };
+  }
+
+  async evaluationReport(requester: ReportRequester, request: EvaluationReportRequest): Promise<EvaluationReport> {
+    const inScope = await this.evaluationCountsInScope(requester, request);
+    if (inScope.kind === 'EMPTY') {
+      return { type: 'EVALUATION', period: inScope.period, generatedAt: this.clock.now().toISOString(), rows: [], totals: { evaluations: 0, scores: scoresOf(emptyCategoryTotals()) } };
+    }
+    const { counts, facts, schoolNames, groupNames } = inScope;
+    const period = inScope.resolved;
 
     const ordered = counts
       .map((c): EvaluationReportRow => {

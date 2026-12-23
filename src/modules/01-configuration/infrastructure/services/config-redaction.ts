@@ -16,5 +16,6 @@ export function redactConfig(config: AppConfig): AppConfig {
     },
     otp: { ...config.otp, hmacSecret: mask(config.otp.hmacSecret) },
     push: { ...config.push, vapidPrivateKey: mask(config.push.vapidPrivateKey) },
+    ai: { ...config.ai, token: mask(config.ai.token) },
   };
 }

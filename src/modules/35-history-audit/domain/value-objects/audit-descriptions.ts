@@ -74,6 +74,8 @@ export const AUDIT_EVENT_DESCRIPTIONS: Readonly<Record<string, AuditText>> = Obj
   RevisionSyllabusDefined: { ar: 'حدّد {actor} منهج مراجعة في الحلقة {groupId}', en: '{actor} set a revision syllabus in the group {groupId}' },
   RevisionSyllabusChanged: { ar: 'عدّل {actor} منهج المراجعة في الحلقة {groupId}', en: '{actor} changed the revision syllabus in the group {groupId}' },
   RevisionSyllabusStopped: { ar: 'أوقف {actor} منهج المراجعة في الحلقة {groupId}', en: '{actor} stopped the revision syllabus in the group {groupId}' },
+  IntelligenceAlertPolicyChanged: { ar: 'غيّر {actor} سماح المدارس بتخصيص قواعد التنبيه', en: '{actor} changed whether schools may customise alert rules' },
+  IntelligenceAlertRulesChanged: { ar: 'عدّل {actor} قواعد التنبيه', en: '{actor} changed the alert rules' },
   // Exams (Module 30)
   ExamScheduled: { ar: 'جدول {actor} اختبارًا في المدرسة {schoolId} يبدأ {startAt}', en: '{actor} scheduled an exam at the school {schoolId} starting {startAt}' },
   ExamUpdated: { ar: 'عدّل {actor} الاختبار ({changedFields})', en: '{actor} changed the exam ({changedFields})' },

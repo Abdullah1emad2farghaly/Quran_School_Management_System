@@ -28,6 +28,7 @@ import { AUDIT_ERROR_MESSAGES } from '../../modules/35-history-audit/public';
 import { SUBSCRIPTION_ERROR_MESSAGES } from '../../modules/33-subscriptions/public';
 import { PAYMENT_ERROR_MESSAGES } from '../../modules/34-payments-collection/public';
 import { REPORT_ERROR_MESSAGES } from '../../modules/37-reports-core/public';
+import { INTELLIGENCE_ERROR_MESSAGES } from '../../modules/43-intelligence/public';
 import { REVISION_ERROR_MESSAGES } from '../../modules/28-revision/public';
 import { RECITATION_ERROR_MESSAGES } from '../../modules/42-session-recitation/public';
 import { UNIFIED_ADDRESS_ERROR_MESSAGES } from '../../modules/15-unified-address/public';
@@ -72,4 +73,5 @@ export function registerAllErrorMessages(): void {
   registerErrorMessages(PAYMENT_ERROR_MESSAGES);
   registerErrorMessages(REPORT_ERROR_MESSAGES);
   registerErrorMessages(AUDIT_ERROR_MESSAGES);
+  registerErrorMessages(INTELLIGENCE_ERROR_MESSAGES);
 }

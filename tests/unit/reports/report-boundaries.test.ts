@@ -45,6 +45,7 @@ describe('Module 37 boundaries (first slice)', () => {
   it('only the composition root (src/config), Module 37 itself and the Module 38 report and report-selector services use the scope resolver; no module imports another module\'s non-public path', () => {
     const src = path.resolve(__dirname, '../../../src');
     const users = sourceFiles(src).filter((f) => !f.split(path.sep).join('/').includes('/37-reports-core/') && /ReportScopeResolver|PublicReportScopeSources/.test(readFileSync(f, 'utf8')));
-    expect(users.map((f) => path.relative(src, f).split(path.sep).join('/')).sort()).toEqual(['config/report-modules.ts', 'config/reports.ts', 'modules/38-report-modules/application/services/report-selector-service.ts', 'modules/38-report-modules/application/services/report-service.ts']);
+    // 0.96.0: Module 43 (QSMS Intelligence) receives the resolver from the composition root (config/intelligence.ts); the module itself never imports it.
+    expect(users.map((f) => path.relative(src, f).split(path.sep).join('/')).sort()).toEqual(['config/intelligence.ts', 'config/report-modules.ts', 'config/reports.ts', 'modules/38-report-modules/application/services/report-selector-service.ts', 'modules/38-report-modules/application/services/report-service.ts']);
   });
 });

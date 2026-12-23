@@ -23,4 +23,6 @@ Each module lives in `src/modules/NN-name/` with `domain/`, `application/`, `inf
 
 **0.85.0 (owner decision of 2026-12-14):** Module 42 *Session Recitation* (`src/modules/42-session-recitation/`): ONE endpoint (`/api/v1/recitation`) to read, record and assign the memorization AND the revision of a session. It owns no rule, data or table; it delegates unchanged to Modules 27 and 28 inside one transaction. See `docs/SESSION-RECITATION.md`.
 
+**0.96.0 (owner decisions of 2026-12-23):** Module 43 *QSMS Intelligence* (`src/modules/43-intelligence/`), Phase 1: deterministic analytics (overview, rankings, comparisons, trends), proactive insights and configurable alert rules under `/api/v1/intelligence`. It reads facts only through Module 38's ReportService (Module 37 scope) and counts through Modules 16/18/19/20; it owns only its alert-settings tables. Phase 2 (self-hosted AI) is not built. See `docs/INTELLIGENCE.md` and `docs/INTELLIGENCE-INFRASTRUCTURE.md`.
+
 **0.65.0:** Module 16 also owns the Region Manager assignment lifecycle (`REGION_MANAGER`); Module 10 owns the session's active role AND active entity; Module 12 enforces the entity in every decision; Module 41 stays the single source of the hierarchy. See `docs/REGION-MANAGER.md`.

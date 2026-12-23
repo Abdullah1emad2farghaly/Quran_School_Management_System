@@ -33,6 +33,7 @@ export const AUDIT_ENTITY_TYPE_NAMES: Readonly<Record<string, AuditEntityTypeNam
   RevisionAssignment: { ar: 'مقرر مراجعة', en: 'Revision assignment' },
   RevisionRecord: { ar: 'تسميع مراجعة', en: 'Revision record' },
   RevisionSyllabus: { ar: 'منهج مراجعة', en: 'Revision syllabus' },
+  IntelligenceAlertSettings: { ar: 'إعدادات تنبيهات التحليلات', en: 'Intelligence alert settings' },
   Evaluation: { ar: 'تقييم', en: 'Evaluation' },
   Exam: { ar: 'اختبار', en: 'Exam' },
   ExamResult: { ar: 'نتيجة اختبار', en: 'Exam result' },

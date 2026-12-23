@@ -31,6 +31,7 @@ import { createExamRouter } from '../../src/modules/30-exams/public';
 import { createNotificationRouter } from '../../src/modules/31-notifications-core/public';
 import { createExcelImportRouter } from '../../src/modules/36-excel-import/public';
 import { createReportRouter, createReportSelectorRouter } from '../../src/modules/38-report-modules/public';
+import { createIntelligenceRouter } from '../../src/modules/43-intelligence/public';
 import { dereference } from './support/schema-validation';
 import { operationsOf, type OperationRef } from './support/lint';
 
@@ -99,6 +100,8 @@ function buildApp() {
   app.use('/reports/schools', createReportSelectorRouter({ getSelectors: getService, requireAuthentication: stubAuth } as never));
   app.use('/reports', createReportRouter({ getReports: getService, requireAuthentication: stubAuth } as never));
   app.use('/sessions', createSessionRouter({ getService, requireAuthentication: stubAuth, requirePermission: () => pass } as never));
+  // 0.96.0: Module 43, QSMS Intelligence.
+  app.use('/intelligence', createIntelligenceRouter({ getAnalytics: getService, getInsights: getService, getAlertSettings: getService, getConversations: getService, requireAuthentication: stubAuth } as never));
   app.use(notFoundHandler);
   app.use(errorHandler);
   return app;

@@ -12,6 +12,24 @@ export interface TeacherReportDelegates {
   attendanceReport(requester: ReportRequester, request: { period: { kind: string; startDate: string; endDate: string }; groupId: string }): Promise<AttendanceReport>;
 }
 
+/**
+ * 0.97.1 (performance only, no rule changed): the stints are independent reads of the existing reports, so up to STINTS_AT_ONCE run at the same time instead of one after the
+ * other (each stint is several database round trips; on a remote database a Teacher with several stints exceeded the client's 15 s timeout). Results keep the stints' order.
+ */
+const STINTS_AT_ONCE = 4;
+async function mapInOrder<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await work(items[i]!);
+    }
+  });
+  await Promise.all(lanes);
+  return out;
+}
+
 export interface TeacherReportBuilderDeps {
   readonly scopes: StudentReportScopes;
   readonly periods: ReportPeriodService;
@@ -84,20 +102,20 @@ export async function buildTeacherReport(
 
   // 0.82.0: the own-session summary covers EVERY stint of the period (not just the page); the page's stints reuse the same figures.
   const ownByStint = new Map<(typeof entries)[number], { present: number; absent: number; total: number }>();
-  for (const stint of entries) ownByStint.set(stint, await ownAttendanceOf(stint));
+  const ownFigures = await mapInOrder(entries, STINTS_AT_ONCE, ownAttendanceOf);
+  entries.forEach((stint, i) => ownByStint.set(stint, ownFigures[i]!));
   const ownSessions = [...ownByStint.values()].reduce((sum, c) => ({ present: sum.present + c.present, absent: sum.absent + c.absent, total: sum.total + c.total }), { present: 0, absent: 0, total: 0 });
   const substituteGroups: TeacherSubstituteGroup[] = substituteRows
     .map((r) => ({ schoolId: r.schoolId, schoolName: schoolNames.get(r.schoolId) ?? null, groupId: r.groupId, groupName: substituteGroupNames.get(r.groupId) ?? null, sessions: r.sessions }))
     .sort((a, b) => (a.schoolName ?? '').localeCompare(b.schoolName ?? '') || a.schoolId.localeCompare(b.schoolId) || (a.groupName ?? '').localeCompare(b.groupName ?? '') || a.groupId.localeCompare(b.groupId));
 
-  const groups: TeacherTaughtGroup[] = [];
-  for (const stint of pageResult.items) {
+  const groups: TeacherTaughtGroup[] = await mapInOrder(pageResult.items, STINTS_AT_ONCE, async (stint): Promise<TeacherTaughtGroup> => {
     const base = stintRequestOf(stint);
     const stintPeriod = base.period;
     const taughtFrom = stintPeriod.startDate;
     const group = await delegates.groupReport(requester, base);
     const teacherAttendance = ownByStint.get(stint) ?? (await ownAttendanceOf(stint));
-    groups.push({
+    return {
       groupId: stint.groupId,
       groupName: stint.groupName,
       schoolId: stint.schoolId,
@@ -113,8 +131,8 @@ export async function buildTeacherReport(
       revision: group.totals.revision,
       evaluations: group.totals.evaluations,
       exams: group.totals.exams,
-    });
-  }
+    };
+  });
 
   const report: TeacherReport = {
     type: 'TEACHER',

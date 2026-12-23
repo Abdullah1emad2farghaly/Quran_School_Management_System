@@ -128,3 +128,15 @@ Fix: the evaluations' embedded assignments use Modules 27 / 28's own serializers
 
 ## 0.95.0 addendum
 Module 10: no device (session) limit per account; migration `20261222100000-auth-sessions-unlimited`. IMPLEMENTED, UNVERIFIED. See `docs/PROJECT-CHANGELOG.md` 0.95.0 and `docs/SESSIONS.md`.
+
+## 0.96.0 addendum
+Module 43 QSMS Intelligence, Phase 1 (analytics engine, insights, configurable alert rules; migration `20261223100000-intelligence-alert-settings`). Phase 2 (self-hosted AI conversation) NOT started: needs the AI server measured (`docs/INTELLIGENCE-INFRASTRUCTURE.md`). IMPLEMENTED, UNVERIFIED. See `docs/INTELLIGENCE.md`.
+
+## 0.97.0 addendum
+Module 43 Phase 2: self-hosted AI conversations (Ollama adapter, allowlisted tools, checked phrasing, conversation storage, quota, retention; migration `20261223200000-intelligence-conversations`). AI OFF until the server is provisioned and a model is chosen with `npm run ai:benchmark`. IMPLEMENTED, UNVERIFIED. See `docs/INTELLIGENCE-AI.md`.
+
+## Owner verification (2026-12-23)
+The owner reported that ALL tests pass locally on 0.97.0 after applying 0.94.1–0.97.0 (`npm test`, the migrations and `npm run test:db` were the requested steps; no counts given). 0.94.1, 0.95.0, 0.96.0 and 0.97.0 are therefore VERIFIED by the owner's local run. Still pending: the production migration and deployment; Phase 2's AI server provisioning and model benchmark (the AI stays off).
+
+## 0.97.1 addendum
+TEACHER report performance: the stints' report reads run up to 4 at a time instead of sequentially (client timeout seen on the deployed frontend). No behavior change. UNVERIFIED.

@@ -56,6 +56,30 @@ export interface AppConfig {
      */
     readonly enabled: boolean;
   };
+  /**
+   * QSMS Intelligence Phase 2 (0.97.0): the SELF-HOSTED AI runtime (Ollama) the backend calls. Off unless `QSMS_AI_ENABLED=true`. The browser never sees any of it.
+   * When off or unreachable, every analytics endpoint keeps working; only the conversation answers "AI unavailable".
+   */
+  readonly ai: {
+    readonly enabled: boolean;
+    /** `QSMS_AI_BASE_URL`: the Ollama URL (behind the authenticating proxy), e.g. https://ai.example.org. Required when enabled. */
+    readonly baseUrl: string;
+    /** `QSMS_AI_TOKEN`: the proxy's bearer token. A SECRET: never logged, returned or documented with a real value. Required in production when enabled. */
+    readonly token: string;
+    /** `QSMS_AI_MODEL`: the model name in Ollama (chosen after the benchmark). Required when enabled. */
+    readonly model: string;
+    /** `QSMS_AI_TIMEOUT_MS` (default 120000): one model call. */
+    readonly timeoutMs: number;
+    /** `QSMS_AI_MAX_CONCURRENCY` (default 1) model calls at once in this process, and `QSMS_AI_MAX_QUEUE` (default 4) waiting; beyond that the answer is "busy". */
+    readonly maxConcurrency: number;
+    readonly maxQueue: number;
+    /** `QSMS_AI_DAILY_MESSAGES_PER_USER` (default 30, owner decision of 2026-12-23): questions per user in any 24 hours. */
+    readonly dailyMessagesPerUser: number;
+    /** `QSMS_AI_PHRASING` (default true, owner decision): the model may phrase the explanation of the computed facts (checked; the template is used otherwise). */
+    readonly phrasing: boolean;
+    /** `QSMS_AI_CONVERSATION_RETENTION_DAYS` (default 90, owner decision): a conversation with no activity for this long is deleted. */
+    readonly conversationRetentionDays: number;
+  };
   readonly push: {
     /** Web Push (Module 31). True only when ALL three VAPID settings are present and valid; otherwise push is disabled (in-app notifications still work). */
     readonly enabled: boolean;

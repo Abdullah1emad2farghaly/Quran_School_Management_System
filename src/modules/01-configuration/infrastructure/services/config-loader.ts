@@ -225,6 +225,44 @@ export function loadConfig(source: EnvSource): AppConfig {
     maxFileSize: readInt('MAX_FILE_SIZE', DEFAULT_MAX_FILE_SIZE, 1, Number.MAX_SAFE_INTEGER),
   };
 
+  // QSMS Intelligence Phase 2: the self-hosted AI runtime (Ollama). Off by default.
+  const rawAi = read('QSMS_AI_ENABLED');
+  let aiEnabled = false;
+  if (rawAi !== undefined) {
+    if (rawAi === 'true') aiEnabled = true;
+    else if (rawAi !== 'false') issues.push('QSMS_AI_ENABLED: must be "true" or "false"');
+  }
+  const rawPhrasing = read('QSMS_AI_PHRASING');
+  let aiPhrasing = true;
+  if (rawPhrasing !== undefined) {
+    if (rawPhrasing === 'false') aiPhrasing = false;
+    else if (rawPhrasing !== 'true') issues.push('QSMS_AI_PHRASING: must be "true" or "false"');
+  }
+  const ai = {
+    enabled: aiEnabled,
+    baseUrl: (read('QSMS_AI_BASE_URL') ?? '').replace(/\/+$/, ''),
+    token: read('QSMS_AI_TOKEN') ?? '',
+    model: read('QSMS_AI_MODEL') ?? '',
+    timeoutMs: readInt('QSMS_AI_TIMEOUT_MS', 120_000, 1000, 600_000),
+    maxConcurrency: readInt('QSMS_AI_MAX_CONCURRENCY', 1, 1, 16),
+    maxQueue: readInt('QSMS_AI_MAX_QUEUE', 4, 0, 100),
+    dailyMessagesPerUser: readInt('QSMS_AI_DAILY_MESSAGES_PER_USER', 30, 1, 10_000),
+    phrasing: aiPhrasing,
+    conversationRetentionDays: readInt('QSMS_AI_CONVERSATION_RETENTION_DAYS', 90, 1, 3650),
+  };
+  if (ai.enabled) {
+    if (!ai.model) issues.push('QSMS_AI_MODEL: required when QSMS_AI_ENABLED=true');
+    let url: URL | undefined;
+    try {
+      url = ai.baseUrl ? new URL(ai.baseUrl) : undefined;
+    } catch {
+      url = undefined;
+    }
+    if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')) issues.push('QSMS_AI_BASE_URL: required when QSMS_AI_ENABLED=true (an http(s) URL)');
+    else if (isProduction && url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) issues.push('QSMS_AI_BASE_URL: must use https in production (except localhost)');
+    if (isProduction && ai.token.length < MIN_PRODUCTION_SECRET_LENGTH) issues.push(`QSMS_AI_TOKEN: must be at least ${MIN_PRODUCTION_SECRET_LENGTH} characters in production when the AI is enabled`);
+  }
+
   const port = readInt('PORT', 3000, 1, 65535);
 
   if (isProduction) {
@@ -274,5 +312,6 @@ export function loadConfig(source: EnvSource): AppConfig {
     realtime,
     redis,
     files,
+    ai,
   });
 }

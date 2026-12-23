@@ -17,6 +17,7 @@
     "test:db": "vitest run --config vitest.db.config.ts",
     "api:verify": "vitest run tests/api-docs",
     "api:export": "tsx scripts/export-openapi.ts",
+    "ai:benchmark": "tsx scripts/intelligence-ai-benchmark.ts",
     "db:migrate": "sequelize-cli db:migrate",
     "db:migrate:undo": "sequelize-cli db:migrate:undo",
     "db:seed": "sequelize-cli db:seed:all",

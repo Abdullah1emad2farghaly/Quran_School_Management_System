@@ -49,11 +49,15 @@ export const AUDIT_MODULE_LABELS: Readonly<Record<string, AuditText>> = Object.f
   exams: { ar: 'الاختبارات', en: 'Exams' },
   subscriptions: { ar: 'الاشتراكات', en: 'Subscriptions' },
   payments: { ar: 'المدفوعات', en: 'Payments' },
+  intelligence: { ar: 'تحليلات QSMS', en: 'QSMS Intelligence' },
 });
 
 /** The keys of `before` / `after`: every payload key of the audited events (a unit test reads the event payload types and fails if one has no label). */
 export const AUDIT_FIELD_LABELS: Readonly<Record<string, AuditText>> = Object.freeze({
   absentStudentIds: { ar: 'الطلاب الغائبون', en: 'Absent students' },
+  allowSchoolOverride: { ar: 'السماح للمدارس بتخصيص التنبيهات', en: 'Schools may customise alerts' },
+  disabledRuleCodes: { ar: 'قواعد التنبيه الموقوفة', en: 'Disabled alert rules' },
+  enabledRuleCodes: { ar: 'قواعد التنبيه المفعّلة', en: 'Enabled alert rules' },
   actorRole: { ar: 'دور المنفذ', en: 'Actor role' },
   administrativeUnitId: { ar: 'الوحدة الإدارية', en: 'Administrative unit' },
   aggregateId: { ar: 'السجل', en: 'Record' },

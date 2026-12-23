@@ -13,11 +13,18 @@ import { ExamService, InMemoryExamRepository } from '../../src/modules/30-exams/
 import { InMemoryAttendanceRepository, type ActorRole, type AttendanceStatus, type SubjectType } from '../../src/modules/26-attendance/public';
 import { PublicAttendanceReportSources, PublicMemorizationReportSources, PublicEvaluationReportSources, PublicPaymentReportSources, PublicGroupReportSources, PublicParentReportSources, PublicRevisionReportSources, PublicStudentReportSources, PublicTeacherReportSources, ReportService, createReportRouter } from '../../src/modules/38-report-modules/public';
 import type { StudentSessionsReportSources } from '../../src/modules/38-report-modules/public';
+import { InMemoryOutboxStore, OutboxService } from '../../src/modules/06-domain-events-outbox/public';
+import {
+  AlertSettingsService, AnalyticsService, ConversationService, InMemoryAlertSettingsRepository, InMemoryConversationRepository, InsightService, PublicIntelligenceDirectory, PublicIntelligenceReports, PublicIntelligenceScopes, createIntelligenceRouter,
+} from '../../src/modules/43-intelligence/public';
+import { ScriptedRuntime } from './intelligence-fakes';
 import { createEntitySessions } from './entity-sessions';
 import { createPaymentsHarness } from './payments-harness';
 
 export const REPORTS = '/api/v1/reports';
 export const AUTH = '/api/v1/auth';
+/** 0.96.0: Module 43 (QSMS Intelligence) is mounted on the same app, over the same real ReportService and scope resolver. */
+export const INTELLIGENCE = '/api/v1/intelligence';
 
 /**
  * The real Reports and Auth routers over the in-memory Payments harness (real sessions, real Module 37 scope resolver, real Modules 16/33/34 services behind the public contracts).
@@ -94,17 +101,18 @@ export async function createReportsApi() {
     groupNames: (ids) => t.groups.listNamesByIds(ids),
     schoolNames: (ids) => scopeOfStudent.schoolNames(ids),
   };
+  // 0.73.0: the `administrativeUnitId` filter uses the PRODUCTION adapter over the harness's real Modules 13, 16 and 41 services.
+  const scopeResolver = new ReportScopeResolver(
+    sources,
+    new PublicReportScopeSources({
+      geography: t.administrativeUnits,
+      organizationCountries: t.organizations,
+      regionAssignments: t.regions,
+      schoolsInUnit: t.service,
+    } as unknown as ConstructorParameters<typeof PublicReportScopeSources>[0]),
+  );
   const reports = new ReportService({
-    // 0.73.0: the `administrativeUnitId` filter uses the PRODUCTION adapter over the harness's real Modules 13, 16 and 41 services.
-    scopes: new ReportScopeResolver(
-      sources,
-      new PublicReportScopeSources({
-        geography: t.administrativeUnits,
-        organizationCountries: t.organizations,
-        regionAssignments: t.regions,
-        schoolsInUnit: t.service,
-      } as unknown as ConstructorParameters<typeof PublicReportScopeSources>[0]),
-    ),
+    scopes: scopeResolver,
     periods: new ReportPeriodService({ clock: t.clock }),
     payments: new PublicPaymentReportSources({ schools: t.service, subscriptions: t.subscriptions, payments: t.payments }),
     attendance: new PublicAttendanceReportSources({
@@ -147,6 +155,24 @@ export async function createReportsApi() {
   app.use(requestContextMiddleware);
   app.use(express.json());
   app.use(REPORTS, createReportRouter({ getReports: () => reports, requireAuthentication }));
+  // 0.96.0: QSMS Intelligence with the PRODUCTION adapters over the same real services (Modules 16, 18, 19, 20, 37, 38).
+  const intelligenceDirectory = new PublicIntelligenceDirectory({ schools: t.service, groups: t.groups, students: t.students, teachers: t.teachers } as never);
+  const intelligenceScopes = new PublicIntelligenceScopes(scopeResolver, intelligenceDirectory);
+  const intelligenceReports = new PublicIntelligenceReports(reports);
+  const alertRepository = new InMemoryAlertSettingsRepository();
+  const intelligenceOutbox = new InMemoryOutboxStore();
+  const alertSettings = new AlertSettingsService({
+    scopes: intelligenceScopes, directory: intelligenceDirectory, repository: alertRepository, unitOfWork: { run: (work) => work({} as never) }, outbox: new OutboxService(intelligenceOutbox, t.clock), clock: t.clock,
+  });
+  const analytics = new AnalyticsService({ scopes: intelligenceScopes, reports: intelligenceReports, directory: intelligenceDirectory, clock: t.clock });
+  const insights = new InsightService({ scopes: intelligenceScopes, reports: intelligenceReports, directory: intelligenceDirectory, settings: alertSettings, clock: t.clock });
+  // 0.97.0: Phase 2 conversations with a SCRIPTED model (no live AI in automated tests).
+  const intelligenceAi = new ScriptedRuntime();
+  const conversations = new ConversationService({
+    scopes: intelligenceScopes, analytics, insights, directory: intelligenceDirectory, runtime: intelligenceAi, repository: new InMemoryConversationRepository(),
+    unitOfWork: { run: (work) => work({} as never) }, options: { dailyMessagesPerUser: 30, retentionDays: 90, phrasing: true }, clock: t.clock,
+  });
+  app.use(INTELLIGENCE, createIntelligenceRouter({ getAnalytics: () => analytics, getInsights: () => insights, getAlertSettings: () => alertSettings, getConversations: () => conversations, requireAuthentication }));
   app.use(
     AUTH,
     createAuthRouter({
@@ -239,5 +265,5 @@ export async function createReportsApi() {
       });
     }
   };
-  return { app, t, login, firstLoginAndChange, reports, attendanceRepo, recordAttendance, memorizationRepo, recordMemorization, revisionRepo, recordRevision, evaluationRepo, recordEvaluation, examRepo, recordExam };
+  return { app, t, login, firstLoginAndChange, reports, intelligence: { analytics, insights, alertSettings, conversations }, intelligenceAi, intelligenceOutbox, attendanceRepo, recordAttendance, memorizationRepo, recordMemorization, revisionRepo, recordRevision, evaluationRepo, recordEvaluation, examRepo, recordExam };
 }

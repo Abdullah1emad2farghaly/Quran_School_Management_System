@@ -24,6 +24,7 @@ import { getExamService } from '../../config/exams';
 import { getNotificationService, getPushSubscriptionService } from '../../config/notifications';
 import { getPaymentService } from '../../config/payments';
 import { getReportSelectorService, getReportService } from '../../config/report-modules';
+import { getIntelligenceAlertSettingsService, getIntelligenceAnalyticsService, getIntelligenceConversationService, getIntelligenceInsightService } from '../../config/intelligence';
 import { getCollectorService, getSubscriptionGroupService, getSubscriptionService } from '../../config/subscriptions';
 import { getMemorizationService } from '../../config/memorization';
 import { getRevisionService } from '../../config/revision';
@@ -52,6 +53,7 @@ import { createNotificationRouter } from '../../modules/31-notifications-core/pu
 import { createSubscriptionRouter } from '../../modules/33-subscriptions/public';
 import { createPaymentRouter } from '../../modules/34-payments-collection/public';
 import { createReportRouter, createReportSelectorRouter } from '../../modules/38-report-modules/public';
+import { createIntelligenceRouter } from '../../modules/43-intelligence/public';
 import { createMemorizationRouter } from '../../modules/27-memorization/public';
 import { createRevisionRouter } from '../../modules/28-revision/public';
 import { createRecitationRouter } from '../../modules/42-session-recitation/public';
@@ -110,6 +112,17 @@ export function buildApiRouter(): Router {
   // The report SELECTORS are mounted BEFORE the reports so `/reports/schools/...` reaches them (the report router has no `/schools` route).
   router.use('/reports/schools', createReportSelectorRouter({ getSelectors: getReportSelectorService, requireAuthentication }));
   router.use('/reports', createReportRouter({ getReports: getReportService, requireAuthentication }));
+  // 0.96.0: Module 43, QSMS Intelligence (Phase 1: deterministic analytics, insights and alert settings).
+  router.use(
+    '/intelligence',
+    createIntelligenceRouter({
+      getAnalytics: getIntelligenceAnalyticsService,
+      getInsights: getIntelligenceInsightService,
+      getAlertSettings: getIntelligenceAlertSettingsService,
+      getConversations: getIntelligenceConversationService, // 0.97.0: Phase 2
+      requireAuthentication,
+    }),
+  );
   router.use('/notifications', createNotificationRouter({ getNotifications: getNotificationService, getPush: getPushSubscriptionService, requireAuthentication }));
   router.use('/excel-imports', createExcelImportRouter({ getService: getExcelImportService, getSchools: getSchoolService, requireAuthentication, requirePermission }));
   router.use('/quran', createQuranRouter({ getService: getQuranStructureService, requireAuthentication, requirePermission }));

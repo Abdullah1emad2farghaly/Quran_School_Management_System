@@ -81,6 +81,9 @@ export const AUDITED_EVENTS: Readonly<Record<string, AuditedEvent>> = Object.fre
   RevisionSyllabusDefined: { module: 'revision', action: 'CREATE' },
   RevisionSyllabusChanged: { module: 'revision', action: 'UPDATE' },
   RevisionSyllabusStopped: { module: 'revision', action: 'STATUS_CHANGE' },
+  // 0.96.0: QSMS Intelligence alert settings (Module 43).
+  IntelligenceAlertPolicyChanged: { module: 'intelligence', action: 'UPDATE' },
+  IntelligenceAlertRulesChanged: { module: 'intelligence', action: 'UPDATE' },
   // exams (30)
   ExamScheduled: { module: 'exams', action: 'CREATE' },
   ExamUpdated: { module: 'exams', action: 'UPDATE' },

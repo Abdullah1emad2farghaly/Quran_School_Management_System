@@ -5,7 +5,7 @@ export type { PaymentReport, PaymentReportRow, PaymentReportTotals, PaymentRepor
 export type { AttendanceCounts, AttendanceReport, AttendanceReportRequest, AttendanceReportRow, AttendanceSubjectType } from '../application/dto/attendance-report';
 export type { MemorizationCounts, MemorizationReport, MemorizationReportRequest, MemorizationReportRow } from '../application/dto/memorization-report';
 export type { RevisionCounts, RevisionReport, RevisionReportRequest, RevisionReportRow } from '../application/dto/revision-report';
-export type { EvaluationCategoryScores, EvaluationCategoryStats, EvaluationReport, EvaluationReportRequest, EvaluationReportRow, EvaluationReportTotals } from '../application/dto/evaluation-report';
+export type { EvaluationCategoryScores, EvaluationCategoryStats, EvaluationFactCategory, EvaluationFactRow, EvaluationFacts, EvaluationReport, EvaluationReportRequest, EvaluationReportRow, EvaluationReportTotals } from '../application/dto/evaluation-report';
 export type {
   StudentAttendanceRow, StudentAttendanceSection, StudentEvaluationRow, StudentEvaluationSection, StudentExamCounts, StudentExamResultRow, StudentExamResultsSection, StudentGroupHistoryRow, StudentRecordsRow,
   StudentRecordsSection, StudentReport, StudentReportRequest, StudentReportSections, StudentReportStudent, StudentSubscriptionRow, StudentSubscriptionsSection,
